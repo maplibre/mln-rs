@@ -47,7 +47,7 @@ static mln_render_target wayland_target(
 // session once the call succeeds.
 static mln_status start_attach(
   mln_map map, mln_test_wayland* wayland, void* surface, mln_gpu_device device,
-  mln_render_driver_kind driver, mln_test_completion* completion,
+  mln_render_driver_kind driver, mln_test_rpc* completion,
   mln_test_render_fixture* fixture
 ) {
   const mln_render_target target = wayland_target(wayland, surface);
@@ -57,12 +57,11 @@ static mln_status start_attach(
   options.frame_wake = mln_test_pulse_wake();
   fixture->map = map;
   fixture->driver = driver;
-  const mln_status status = mln_map_attach_target(
-    map, &target, device, &options, &completion->descriptor, MLN_TEST_DIAGNOSTIC
+  const mln_status status = mln_test_attach_target(
+    map, &target, device, &options, completion, MLN_TEST_DIAGNOSTIC
   );
   if (status != MLN_STATUS_OK) {
     fixture->map = MLN_HANDLE_NULL;
-    mln_test_completion_reject(completion);
   }
   return status;
 }
@@ -74,24 +73,23 @@ static void attach(
   mln_test_render_fixture* fixture
 ) {
   const mln_gpu_device device = mln_test_create_presenting_device();
-  mln_test_completion completion = mln_test_completion_default(0);
+  mln_test_rpc completion = mln_test_rpc_open();
   const mln_status attached = start_attach(
     map, wayland, surface, device, MLN_RENDER_DRIVER_CORE_WORKER, &completion,
     fixture
   );
   mln_handle_dispose(device, NULL);
   MLN_TEST_OK(attached);
-  MLN_TEST_OK(mln_test_render_fixture_finish_operation(fixture, &completion));
-  mln_test_completion_destroy(&completion);
+  MLN_TEST_OK(mln_test_render_rpc_wait(fixture, &completion));
+  mln_test_rpc_close(&completion);
 }
 
 static void render_frame(const mln_test_render_fixture* fixture) {
   mln_test_render_demand_forced(fixture, 0);
-  const mln_render_frame_batch batch =
-    mln_test_render_wait_for_results(fixture);
-  const mln_render_frame_result result = mln_test_render_batch_result(batch, 0);
-  mln_handle_dispose(batch, NULL);
-  TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_RENDERED, result.disposition);
+  mln_test_frame_batch* batch = mln_test_render_wait_for_results(fixture);
+  const mln_msg_frame_result result = mln_test_render_batch_result(batch, 0);
+  mln_test_free_frames(batch);
+  TEST_ASSERT_EQUAL_UINT32(MLN_FRAME_DISPOSITION_RENDERED, result.disposition);
 }
 
 static void set_surface(
@@ -101,9 +99,7 @@ static void set_surface(
   const mln_render_target target = wayland_target(wayland, surface);
   MLN_TEST_RENDER_AWAIT(
     MLN_STATUS_OK, fixture,
-    mln_map_set_target(
-      fixture->map, &target, &completion.descriptor, MLN_TEST_DIAGNOSTIC
-    )
+    mln_test_set_target(fixture->map, &target, &completion, MLN_TEST_DIAGNOSTIC)
   );
 }
 
@@ -155,25 +151,17 @@ static void a_session_presents_to_a_surface_at_its_size(void) {
     render_frame(&fixture);
     expect_red_frame(wayland, surfaces[0], window_size, window_size);
 
-    MLN_TEST_RENDER_AWAIT(
-      MLN_STATUS_OK, &fixture,
-      mln_map_resize(
-        fixture.map,
-        (mln_logical_extent){.width = 96, .height = 48, .scale_factor = 1.0},
-        &completion.descriptor, MLN_TEST_DIAGNOSTIC
-      )
-    );
+    MLN_TEST_OK(mln_test_render_resize(
+      &fixture,
+      (mln_msg_logical_extent){.width = 96, .height = 48, .scale_factor = 1.0}
+    ));
     render_frame(&fixture);
     expect_red_frame(wayland, surfaces[0], 96, 48);
 
-    MLN_TEST_RENDER_AWAIT(
-      MLN_STATUS_OK, &fixture,
-      mln_map_resize(
-        fixture.map,
-        (mln_logical_extent){.width = 48, .height = 24, .scale_factor = 2.0},
-        &completion.descriptor, MLN_TEST_DIAGNOSTIC
-      )
-    );
+    MLN_TEST_OK(mln_test_render_resize(
+      &fixture,
+      (mln_msg_logical_extent){.width = 48, .height = 24, .scale_factor = 2.0}
+    ));
     render_frame(&fixture);
     expect_red_frame(wayland, surfaces[0], 96, 48);
   }
@@ -198,12 +186,7 @@ static void a_session_presents_to_each_surface_that_it_gets(void) {
     render_frame(&fixture);
     expect_red_frame(wayland, surfaces[0], window_size, window_size);
 
-    MLN_TEST_RENDER_AWAIT(
-      MLN_STATUS_OK, &fixture,
-      mln_map_release_target(
-        fixture.map, &completion.descriptor, MLN_TEST_DIAGNOSTIC
-      )
-    );
+    MLN_TEST_OK(mln_test_render_run(&fixture, mln_rpc_release_target));
     set_surface(&fixture, wayland, surfaces[1]);
     render_frame(&fixture);
     expect_red_frame(wayland, surfaces[1], window_size, window_size);
@@ -235,12 +218,7 @@ static void a_session_presents_to_a_hidden_surface_and_detaches(void) {
       render_frame(&fixture);
       expect_red_frame(wayland, surfaces[0], window_size, window_size);
     }
-    MLN_TEST_RENDER_AWAIT(
-      MLN_STATUS_OK, &fixture,
-      mln_map_detach_target(
-        fixture.map, &completion.descriptor, MLN_TEST_DIAGNOSTIC
-      )
-    );
+    MLN_TEST_OK(mln_test_map_detach_target(fixture.map));
   }
   release_session(&fixture);
   stop_wayland(wayland, surfaces, 1);
@@ -257,7 +235,7 @@ static void a_wayland_surface_rejects_the_callers_graphics_thread(void) {
     mln_test_wayland_start(&wayland);
     surfaces[0] = mln_test_wayland_create_surface(wayland);
     mln_test_render_fixture fixture = {0};
-    mln_test_completion completion = mln_test_completion_default(0);
+    mln_test_rpc completion = mln_test_rpc_open();
     MLN_TEST_STATUS(
       MLN_STATUS_UNSUPPORTED,
       start_attach(
@@ -265,7 +243,7 @@ static void a_wayland_surface_rejects_the_callers_graphics_thread(void) {
         MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD, &completion, &fixture
       )
     );
-    mln_test_completion_destroy(&completion);
+    mln_test_rpc_close(&completion);
     TEST_ASSERT_EQUAL_UINT64(MLN_HANDLE_NULL, fixture.map);
   }
   stop_wayland(wayland, surfaces, 1);
@@ -275,9 +253,9 @@ static void a_wayland_surface_rejects_the_callers_graphics_thread(void) {
 // A device that presents to Wayland surfaces says so.
 static void the_presenting_device_reports_wayland_surfaces(void) {
   const mln_gpu_device device = mln_test_create_presenting_device();
-  mln_gpu_device_capabilities capabilities = {.size = sizeof(capabilities)};
+  mln_msg_gpu_device_capabilities capabilities = {0};
   MLN_TEST_OK(
-    mln_gpu_device_get_capabilities(device, &capabilities, MLN_TEST_DIAGNOSTIC)
+    mln_test_gpu_device_capabilities(device, &capabilities, MLN_TEST_DIAGNOSTIC)
   );
   mln_handle_dispose(device, NULL);
   TEST_ASSERT_NOT_EQUAL_UINT32(

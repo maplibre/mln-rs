@@ -1911,7 +1911,7 @@ fn layout_resource_and_late_style_image_dependency_resolve_in_two_stages() {
 
         fn prepare(&mut self, cx: &mut mln_plugin::PrepareCx<'_, ()>, _out: &mut mln_plugin::Draws<'_>) {
             if cx.tile_count() > 0 {
-                let pixels = cx.style_image_pixels("late-badge").map(<[u8]>::to_vec);
+                let pixels = cx.style_image_pixels("late-badge").map(Cow::into_owned);
                 self.0.lock().prepared_images.push(pixels);
             }
         }

@@ -1,6 +1,6 @@
 // A process that exits after abandoning two Metal sessions mid-frame, one on a
 // core worker and one on a host graphics thread, with its runtime, maps,
-// session handles, resource provider, wakes, and log callback all live. See
+// session handles, resource provider, wakes, and log subscription all live. See
 // render_probe.h.
 
 #include "render_probe.h"
@@ -8,7 +8,7 @@
 static mln_status attach(
   mln_map map, const mln_test_graphics_context* context,
   const mln_test_graphics_texture_info* texture,
-  const mln_render_attach_options* options, const mln_completion* completion
+  const mln_render_attach_options* options, uint64_t mailbox
 ) {
   const mln_gpu_device_descriptor host = {
     .size = sizeof(mln_gpu_device_descriptor),
@@ -30,9 +30,8 @@ static mln_status attach(
       .texture_count = 1,
     },
   };
-  const mln_status status = mln_map_attach_target(
-    map, &target, device, options, completion, NULL
-  );
+  const mln_status status =
+    probe_attach(map, &target, device, options, mailbox);
   mln_handle_dispose(device, NULL);
   return status;
 }

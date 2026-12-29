@@ -1,7 +1,7 @@
 //! Plugin ABI hot paths: expression evaluation, projection coordinate batches,
 //! geometry-tile layout, and per-frame drawing, each measured both in-process
 //! (`mln_engine::RegistryBuilder`) and across the memory-isolated C Plugin ABI
-//! (`mln_plugin_c` -> `libmaplibre_native_c`).
+//! (`mln_plugin_guest` -> `libmaplibre_native_c`).
 
 use std::borrow::Cow;
 use std::hint::black_box;
@@ -112,16 +112,8 @@ fn build_in_process_registry() -> PluginRegistry {
 fn build_c_abi_registry() -> PluginRegistry {
     use core::ffi::c_void;
 
-    use mln_plugin_abi::raw::{BufferView, Diagnostic, PluginEntryFn, STATUS_OK, Status};
-    use mln_plugin_c::PluginRegistrar;
-
-    #[repr(C)]
-    #[derive(Clone, Copy)]
-    struct LibraryPathModule {
-        path: BufferView,
-        symbol: BufferView,
-        config: BufferView,
-    }
+    use mln_plugin_guest::PluginRegistrar;
+    use mln_rpc::plugin::raw::{BufferView, Diagnostic, PluginEntryFn, STATUS_OK, Status};
 
     #[repr(C)]
     #[derive(Clone, Copy)]
@@ -131,43 +123,45 @@ fn build_c_abi_registry() -> PluginRegistry {
         config: BufferView,
     }
 
-    #[repr(C)]
-    #[derive(Clone, Copy)]
-    struct WebModule {
-        module: u32,
-        config: BufferView,
-    }
-
-    #[repr(C)]
-    #[derive(Clone, Copy)]
-    union ModuleData {
-        library_path: LibraryPathModule,
-        entry_point: EntryPointModule,
-        web_module: WebModule,
-    }
-
-    #[repr(C)]
-    struct PluginModule {
-        size: u32,
-        kind: u32,
-        data: ModuleData,
-    }
-
-    const MODULE_KIND_ENTRY_POINT: u32 = 2;
-
     unsafe extern "C" {
-        fn mln_registry_builder_create(
-            include_builtins: bool,
-            out_builder: *mut u64,
-            out_diagnostic: *mut Diagnostic,
+        fn mln_call_sync(
+            opcode: u32,
+            handle: u64,
+            request: BufferView,
+            payload: BufferView,
+            reply: *mut mln_rpc::raw::Reply,
+            diagnostic: *mut Diagnostic,
         ) -> Status;
+        fn mln_reply_free(reply: *mut mln_rpc::raw::Reply);
         fn mln_handle_dispose(handle: u64, out_diagnostic: *mut Diagnostic) -> Status;
-        fn mln_registry_builder_load_plugin(
+        fn mln_registry_load_entry(
             builder: u64,
-            plugin: *const PluginModule,
+            plugin: *const EntryPointModule,
             out_diagnostic: *mut Diagnostic,
         ) -> Status;
-        fn mln_registry_builder_build(builder: u64, out_registry: *mut u64, out_diagnostic: *mut Diagnostic) -> Status;
+    }
+
+    fn handle_call(operation: &str, receiver: u64, input: &[u8]) -> u64 {
+        let opcode = mln_rpc::api::METHODS.iter().find(|m| m.name == operation).expect("registry operation").opcode;
+        let mut reply = mln_rpc::raw::Reply::default();
+        let mut diag = Diagnostic::new();
+        // SAFETY: the request is borrowed through the call and the reply through decoding.
+        unsafe {
+            let status = mln_call_sync(
+                opcode,
+                receiver,
+                BufferView::from_slice(input),
+                BufferView::EMPTY,
+                &raw mut reply,
+                &raw mut diag,
+            );
+            assert_eq!(status, STATUS_OK);
+            assert!(reply.message.length > 0);
+            let bytes = core::slice::from_raw_parts(reply.message.data, reply.message.length);
+            let handle = mln_rpc::decode_wire(bytes);
+            mln_reply_free(&raw mut reply);
+            handle.expect("registry handle")
+        }
     }
 
     fn register_all(reg: &mut PluginRegistrar<'_>) -> mln_plugin::Result<()> {
@@ -179,37 +173,24 @@ fn build_c_abi_registry() -> PluginRegistry {
     }
 
     unsafe extern "C" fn entry(
-        host: *const mln_plugin_abi::raw::PluginHost,
+        host: *const mln_rpc::plugin::raw::PluginHost,
         user_data: *mut c_void,
         config: BufferView,
         out_diagnostic: *mut Diagnostic,
     ) -> Status {
         // SAFETY: host upholds `mln_plugin_entry_fn` contract.
-        unsafe { mln_plugin_c::__private::run_native_entry(host, user_data, config, out_diagnostic, register_all) }
+        unsafe { mln_plugin_guest::__private::run_native_entry(host, user_data, config, out_diagnostic, register_all) }
     }
 
     let mut diag = Diagnostic::new();
-    let mut builder = 0u64;
-    // SAFETY: `builder` starts at 0 and `diag` is valid for writes.
-    assert_eq!(unsafe { mln_registry_builder_create(true, &raw mut builder, &raw mut diag) }, STATUS_OK);
+    let options = mln_rpc::encode_wire(&true).expect("include builtins");
+    let builder = handle_call("create_registry_builder", 0, &options);
 
-    let module = PluginModule {
-        size: size_of::<PluginModule>() as u32,
-        kind: MODULE_KIND_ENTRY_POINT,
-        data: ModuleData {
-            entry_point: EntryPointModule {
-                entry: Some(entry),
-                user_data: core::ptr::null_mut(),
-                config: BufferView::from_slice(&[]),
-            },
-        },
-    };
+    let module = EntryPointModule { entry: Some(entry), user_data: core::ptr::null_mut(), config: BufferView::EMPTY };
     // SAFETY: `builder`, `module`, and `diag` are valid for the call.
-    assert_eq!(unsafe { mln_registry_builder_load_plugin(builder, &raw const module, &raw mut diag) }, STATUS_OK);
+    assert_eq!(unsafe { mln_registry_load_entry(builder, &raw const module, &raw mut diag) }, STATUS_OK);
 
-    let mut reg_handle = 0u64;
-    // SAFETY: `builder` is live and `reg_handle` starts at 0.
-    assert_eq!(unsafe { mln_registry_builder_build(builder, &raw mut reg_handle, &raw mut diag) }, STATUS_OK);
+    let reg_handle = handle_call("build_registry", builder, &[]);
     let extracted = maplibre_native_c::extract_registry(reg_handle).expect("extract C registry");
     // SAFETY: `builder` and `reg_handle` are live; `extracted` retains the `Arc<RegistryEntry>`.
     unsafe {

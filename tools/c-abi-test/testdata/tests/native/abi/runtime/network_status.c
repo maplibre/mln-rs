@@ -14,7 +14,7 @@ static void restoring_network_mode(void (*body)(void)) {
   if (TEST_PROTECT()) {
     body();
   }
-  (void)mln_network_set_mode(MLN_NETWORK_MODE_ONLINE, NULL);
+  (void)mln_test_set_network_mode(MLN_NETWORK_MODE_ONLINE, NULL);
 }
 
 #define NETWORK_STATUS_CASE(name)                                 \
@@ -22,9 +22,11 @@ static void restoring_network_mode(void (*body)(void)) {
   static void name(void) { restoring_network_mode(name##_body); } \
   static void name##_body(void)
 
-static mln_network_state current_network_state(void) {
-  mln_network_state state = {.size = sizeof(state)};
-  MLN_TEST_OK(mln_network_get_state(&state, NULL));
+static mln_msg_network_state current_network_state(void) {
+  mln_rpc_client client = {0};
+  mln_msg_network_state state;
+  MLN_TEST_OK(mln_rpc_network_state(&client, &state, NULL));
+  mln_rpc_close(&client);
   return state;
 }
 
@@ -37,21 +39,33 @@ static uint32_t current_network_mode(void) {
 }
 
 NETWORK_STATUS_CASE(the_network_mode_rejects_a_value_that_names_no_mode) {
-  MLN_TEST_OK(mln_network_set_mode(MLN_NETWORK_MODE_OFFLINE, NULL));
+  MLN_TEST_OK(mln_test_set_network_mode(MLN_NETWORK_MODE_OFFLINE, NULL));
   mln_diagnostic diagnostic = {.size = sizeof(diagnostic)};
-  MLN_TEST_INVALID(mln_network_set_mode(0, &diagnostic));
-  TEST_ASSERT_NOT_NULL(strstr(diagnostic.message, "network mode"));
+  MLN_TEST_INVALID(mln_test_set_network_mode(127, &diagnostic));
+  TEST_ASSERT_GREATER_THAN_size_t(0, strlen(diagnostic.message));
+  // A valid mode followed by an extra byte must not change the policy.
+  const uint8_t malformed[] = {MLN_NETWORK_MODE_ONLINE, 1};
+  const mln_buffer_view message = {malformed, sizeof(malformed)};
+  const mln_buffer_view payload = {0};
+  mln_reply reply = {0};
+  MLN_TEST_INVALID(
+    mln_call_sync(MLN_OP_SET_NETWORK_MODE, 0, message, payload, &reply, NULL)
+  );
+  mln_reply_free(&reply);
   TEST_ASSERT_EQUAL_UINT32(MLN_NETWORK_MODE_OFFLINE, current_network_mode());
   TEST_ASSERT_EQUAL_UINT32(
     MLN_NETWORK_STATUS_OFFLINE, current_network_status()
   );
 
-  MLN_TEST_INVALID(mln_network_get_state(NULL, &diagnostic));
-  TEST_ASSERT_NOT_NULL(strstr(diagnostic.message, "out_state"));
+  const mln_buffer_view empty = {0};
+  MLN_TEST_INVALID(
+    mln_call_sync(MLN_OP_NETWORK_STATE, 0, empty, empty, NULL, &diagnostic)
+  );
+  TEST_ASSERT_NOT_NULL(strstr(diagnostic.message, "reply"));
 }
 
 NETWORK_STATUS_CASE(automatic_mode_starts_and_stops_with_a_runtime) {
-  MLN_TEST_OK(mln_network_set_mode(MLN_NETWORK_MODE_AUTOMATIC, NULL));
+  MLN_TEST_OK(mln_test_set_network_mode(MLN_NETWORK_MODE_AUTOMATIC, NULL));
   TEST_ASSERT_EQUAL_UINT32(MLN_NETWORK_MODE_AUTOMATIC, current_network_mode());
   // Without a live runtime, automatic mode assumes online.
   TEST_ASSERT_EQUAL_UINT32(MLN_NETWORK_STATUS_ONLINE, current_network_status());
@@ -71,8 +85,9 @@ static const char cached_style_json[] =
   "{\"version\":8,\"sources\":{},\"layers\":[]}";
 
 static void load_style_with_cache(const char* url, const char* cache_path) {
-  mln_runtime_options options = {.size = sizeof(mln_runtime_options)};
-  options.cache_path = mln_buffer_view_from_cstr(cache_path);
+  mln_msg_create_runtime options = {0};
+  options.cache_path =
+    (mln_msg_option_string){true, mln_buffer_view_from_cstr(cache_path)};
   mln_runtime runtime = mln_test_create_runtime_with_options(options);
   mln_map map = mln_test_create_map(runtime);
   MLN_TEST_OK(mln_test_map_set_style_url(map, url));
@@ -100,7 +115,7 @@ NETWORK_STATUS_CASE(a_cached_style_reloads_from_the_database_while_offline) {
   );
   mln_test_http_server_stop(server);
 
-  MLN_TEST_OK(mln_network_set_mode(MLN_NETWORK_MODE_OFFLINE, NULL));
+  MLN_TEST_OK(mln_test_set_network_mode(MLN_NETWORK_MODE_OFFLINE, NULL));
   load_style_with_cache(url, cache_path);
   (void)remove(cache_path);
 }

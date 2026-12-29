@@ -1,14 +1,14 @@
 # shellcheck shell=bash
-# Sourced by the browser builds' tasks (web:build, c-web:build and web:size),
+# Sourced by the browser builds' tasks (web:build, wasm:build and web:size),
 # so that each module is built one way, and the module web:size measures is
 # the one the release build ships.
 #
 # `web_build <checkout> <target dir> <profile> <build> [cargo flag]...` builds
 # one of the browser builds for wasm32-unknown-unknown with cargo:
 #
-# - c-webgpu or c-gl: the C library's browser package for that backend;
-# - c-shaper-webgpu or c-shaper-gl: the font-face shaper (ffi/web-shaper) for
-#   the C library's package, built separately so its `font-face-shaper` feature
+# - wasm-webgpu or wasm-gl: the Wasm transport for that backend;
+# - wasm-shaper-webgpu or wasm-shaper-gl: the font-face shaper (ffi/web-shaper) for
+#   the Wasm package, built separately so its `font-face-shaper` feature
 #   does not unify into the main module;
 # - demo: the browser demo (examples/web) with WebGPU;
 # - demo-webgl: the browser demo with WebGL2, for browsers without WebGPU;
@@ -30,11 +30,11 @@
 # Release map builds also enable MIR move elimination
 # (`-Z mir-move-elimination=yes`) to avoid redundant stack copies; shapers
 # leave it off because shrinking helpers pushes `skrifa` and `read-fonts`
-# routines past LLVM's inlining threshold. The
-# C library's release builds (`c-webgpu`, `c-gl`) and shapers also use
-# immediate-abort panics (`-C panic=immediate-abort`) and strip derived
-# `Debug` formatting (`-Z fmt-debug=none`), while the browser demo keeps panic
-# messages and debug formatting.
+# routines past LLVM's inlining threshold. The Wasm transport's release builds
+# (`wasm-webgpu`, `wasm-gl`) and shapers also use immediate-abort panics
+# (`-C panic=immediate-abort`) and strip derived `Debug` formatting
+# (`-Z fmt-debug=none`), while the browser demo keeps panic messages and debug
+# formatting.
 #
 # `web_bind <target dir> <profile> <crate> <out dir> [flag]...` makes
 # wasm-bindgen's output for a crate's module into the out directory. In a
@@ -62,21 +62,21 @@ web_build() {
     local hot_crates=()
     shift 4
     case "$build" in
-        c-webgpu)
-            packages=(-p mln-rs-c --no-default-features --features "mln-rs-c/webgpu,mln-rs-c/mvt,mln-rs-c/pmtiles,mln-rs-c/spatial-expressions,mln-rs-c/locale,mln-rs-c/mlt,mln-rs-c/layers,mln-rs-c/video,mln-rs-c/plugins")
+        wasm-webgpu | wasm-gl | c-webgpu | c-gl)
+            local transport=mln-rs-wasm
+            local backend="${build#wasm-}"
+            backend="${backend#c-}"
+            # web:size can also build a revision that shipped Wasm from ffi/c.
+            if [[ ! -f "$checkout/ffi/wasm/Cargo.toml" ]]; then
+                transport=mln-rs-c
+            fi
+            packages=(-p "$transport" --no-default-features --features "${backend},mvt,pmtiles,spatial-expressions,locale,mlt,layers,video,plugins")
             hint_unused+=(hotpath)
             hot_crates=("${MAP_HOT_CRATES[@]}")
             immediate_abort=true
             mir_move_elimination=true
             ;;
-        c-gl)
-            packages=(-p mln-rs-c --no-default-features --features "mln-rs-c/gl,mln-rs-c/mvt,mln-rs-c/pmtiles,mln-rs-c/spatial-expressions,mln-rs-c/locale,mln-rs-c/mlt,mln-rs-c/layers,mln-rs-c/video,mln-rs-c/plugins")
-            hint_unused+=(hotpath)
-            hot_crates=("${MAP_HOT_CRATES[@]}")
-            immediate_abort=true
-            mir_move_elimination=true
-            ;;
-        c-shaper-webgpu | c-shaper-gl)
+        wasm-shaper-webgpu | wasm-shaper-gl | c-shaper-webgpu | c-shaper-gl)
             packages=(-p mln-rs-web-shaper)
             hot_crates=("${SHAPER_HOT_CRATES[@]}")
             immediate_abort=true

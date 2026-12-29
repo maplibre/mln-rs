@@ -15,14 +15,18 @@
 #include <stdint.h>
 
 #include "base.h"
-#include "completion.h"
-#include "map.h"
 #include "wake.h"
 #include "web.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+/** A size in logical pixels, which the map's scale factor turns into pixels. */
+typedef struct mln_logical_size {
+  uint32_t width;
+  uint32_t height;
+} mln_logical_size;
 
 /** A Vulkan non-dispatchable handle, such as a `VkImage`, as an integer. */
 typedef uint64_t mln_vulkan_non_dispatchable_handle
@@ -38,22 +42,9 @@ typedef uint64_t mln_vulkan_non_dispatchable_handle
 typedef enum mln_render_driver_kind : uint32_t {
   /** A library thread. */
   MLN_RENDER_DRIVER_CORE_WORKER = 1U,
-  /** Your thread, when it calls mln_map_service_driver_work(). */
+  /** Your thread, when it calls `service_driver_work`. */
   MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD = 2U,
 } mln_render_driver_kind;
-
-/** Something that an attached render target can do. */
-typedef enum MLN_BINDING("kind=bitmask") mln_render_capability_flag : uint32_t {
-  /** mln_map_acquire_frame() can take the frames it renders. */
-  MLN_RENDER_CAPABILITY_FRAME_ACQUISITION = 1U << 0U,
-  /** mln_map_read_texture() can copy its texture to memory. */
-  MLN_RENDER_CAPABILITY_READBACK = 1U << 1U,
-  /** It shows frames on a surface. */
-  MLN_RENDER_CAPABILITY_PRESENTATION = 1U << 2U,
-} mln_render_capability_flag;
-
-/** A set of mln_render_capability_flag bits. */
-typedef uint32_t mln_render_capability_flags;
 
 /**
  * Locks or unlocks the Vulkan queue that you share with the maps attached to a
@@ -75,8 +66,8 @@ typedef void (*mln_queue_lock_callback)(void* user_data);
  * don't submit to the queue yourself.
  *
  * Don't hold the lock while you call the library. A call such as
- * mln_map_abandon_target(), mln_map_release(), mln_handle_dispose(), or
- * mln_map_service_driver_work() can wait for graphics work, which takes the
+ * `abandon_target`, map release, mln_handle_dispose(), or
+ * `service_driver_work` can wait for graphics work, which takes the
  * lock.
  */
 typedef struct mln_queue_lock {
@@ -216,7 +207,7 @@ typedef struct mln_render_attach_options {
    */
   mln_gpu_sync_kind_flags producer_sync_kinds;
   /**
-   * Called when frame results are waiting for mln_map_drain_frame_results().
+   * Called when frame results are waiting for `drain_frame_results`.
    * It isn't called again until a drain takes them. A call that the wake's
    * queue holds is skipped when a drain takes the results before the queue
    * runs it.
@@ -231,20 +222,20 @@ typedef struct mln_render_attach_options {
   mln_wake redraw_wake;
   /**
    * Called when a target driven by MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD
-   * has work for mln_map_service_driver_work(). It isn't called again until a
+   * has work for `service_driver_work`. It isn't called again until a
    * service runs. It's never called on your graphics thread during a service:
    * the service runs the work that comes while it runs, so you can call
-   * mln_map_service_driver_work() from the wake. A call that the wake's queue
+   * `service_driver_work` from the wake. A call that the wake's queue
    * holds is skipped when a service runs before the queue runs it.
    */
   mln_wake driver_work_wake;
   /**
    * Whether an exported ring keeps the depth and stencil of each frame for
    * you, so that you can draw into the frame depth-tested against the map, as
-   * mln_frame_transform says. The texture of the device's API, such as
+   * `FrameTransform` says. The texture of the device's API, such as
    * MLN_ACQUIRED_FRAME_TEXTURE_KIND_VULKAN, has a frame's depth texture on the
    * device, and MLN_ACQUIRED_FRAME_TEXTURE_KIND_OPAQUE_FD shares it across APIs
-   * when mln_gpu_device_capabilities.depth_export_kinds has the ring's kind.
+   * when GpuDeviceCapabilities.depth_export_kinds has the ring's kind.
    * Keeping depth costs memory bandwidth, most on tile-based GPUs. A borrowed
    * ring keeps depth in the textures that you give it instead, a DXGI exported
    * ring on OpenGL keeps none, and the other targets keep none, so an attach to
@@ -252,31 +243,6 @@ typedef struct mln_render_attach_options {
    */
   bool keep_depth;
 } mln_render_attach_options;
-
-/** What an attached render target supports. */
-typedef struct mln_render_capabilities {
-  uint32_t size;
-  mln_render_driver_kind driver;
-  /** How many textures the target's texture ring has. */
-  uint32_t texture_ring_depth;
-  mln_render_capability_flags flags;
-  /**
-   * The kind of mln_gpu_sync that mln_acquired_frame_get_producer_sync()
-   * reports.
-   */
-  mln_gpu_sync_kind producer_sync_kind;
-  /**
-   * The kinds of mln_gpu_sync that mln_acquired_frame_release() accepts.
-   * They depend on the target and on what the device supports.
-   */
-  mln_gpu_sync_kind_flags consumer_sync_kinds;
-  /**
-   * How an exported ring shares its textures, which says which
-   * mln_acquired_frame_texture_kind an acquired frame's shared texture has, or
-   * MLN_GPU_EXPORT_KIND_NONE for another target.
-   */
-  mln_gpu_export_kind export_kind;
-} mln_render_capabilities;
 
 /** A point in GPU work that the other side waits for before using a texture. */
 typedef struct mln_gpu_sync {
@@ -363,7 +329,7 @@ typedef uint32_t mln_render_target_kind_flags;
 
 /**
  * An image that the session allocates, renders at the map's scale factor, and
- * reads back with mln_map_read_texture().
+ * reads back with `read_texture`.
  */
 typedef struct mln_offscreen_target {
   mln_logical_size logical_size MLN_BINDING("required=true");
@@ -385,7 +351,7 @@ typedef struct mln_metal_layer_target {
  *
  * On an OpenGL device, the session sets the window's pixel format, so don't
  * set one yourself. While the window is minimized, frame demands finish with
- * MLN_RENDER_RESULT_TARGET_NOT_READY.
+ * `TargetNotReady`.
  */
 typedef struct mln_win32_window_target {
   mln_logical_size logical_size MLN_BINDING("required=true");
@@ -427,10 +393,10 @@ typedef struct mln_wayland_surface_target {
  * The session takes its own reference to the window, so you can release yours
  * once the call returns. When the platform destroys the window, such as in
  * `SurfaceHolder.Callback.surfaceDestroyed`, release the target with
- * mln_map_release_target(), or give the map another window with
- * mln_map_set_target(), without waiting for that to complete.
+ * `release_target`, or give the map another window with
+ * `set_target`, without waiting for that to complete.
  * A frame to the destroyed window finishes with
- * MLN_RENDER_RESULT_TARGET_NOT_READY, or with MLN_RENDER_RESULT_RENDERED if
+ * `TargetNotReady`, or with `Rendered` if
  * the window went away while the frame was presenting.
  */
 typedef struct mln_android_window_target {
@@ -536,11 +502,11 @@ typedef struct mln_open_gl_surface_target {
  * MLN_TEXTURE_RING_MAX_DEPTH distinct textures.
  *
  * Give the ring `depth_textures` to draw into each frame depth-tested against
- * the map, as mln_frame_transform says: one for each of `textures`, at the
+ * the map, as `FrameTransform` says: one for each of `textures`, at the
  * same index, or none. Each frame clears the one at its slot, renders the
  * map's depth and stencil into it, and stores them. They must have the size of
  * `textures`, one pixel format of
- * mln_gpu_device_capabilities.depth_stencil_formats, one sample,
+ * GpuDeviceCapabilities.depth_stencil_formats, one sample,
  * `MTLTextureUsageRenderTarget`, and a storage mode other than
  * `MTLStorageModeMemoryless`.
  */
@@ -591,7 +557,7 @@ typedef enum mln_vulkan_image_owner : uint32_t {
  * MLN_TEXTURE_RING_MAX_DEPTH distinct images.
  *
  * Give the ring `depth_textures` to draw into each frame depth-tested against
- * the map, as mln_frame_transform says: one for each of `textures`, at the
+ * the map, as `FrameTransform` says: one for each of `textures`, at the
  * same index, or none. Each frame clears the one at its slot, renders the
  * map's depth and stencil into it, stores them, and leaves it in
  * `depth_final_layout`, with `owner` as for the color image. They must have the
@@ -616,7 +582,7 @@ typedef struct mln_vulkan_borrowed_textures_target {
   size_t depth_texture_count;
   /**
    * The depth images' `VkFormat`, of
-   * mln_gpu_device_capabilities.depth_stencil_formats.
+   * GpuDeviceCapabilities.depth_stencil_formats.
    */
   uint32_t depth_format;
   /** The `VkImageLayout` that each frame leaves its depth image in. */
@@ -633,11 +599,11 @@ typedef struct mln_vulkan_borrowed_textures_target {
  * ring holds up to MLN_TEXTURE_RING_MAX_DEPTH distinct textures.
  *
  * Give the ring `depth_textures` to draw into each frame depth-tested against
- * the map, as mln_frame_transform says: one for each of `textures`, at the
+ * the map, as `FrameTransform` says: one for each of `textures`, at the
  * same index, or none. Each frame clears the one at its slot, and renders the
  * map's depth and stencil into it. They must be `GL_TEXTURE_2D` textures in the
  * share group, with storage of the size of `textures` in a format of
- * mln_gpu_device_capabilities.depth_stencil_formats.
+ * GpuDeviceCapabilities.depth_stencil_formats.
  */
 typedef struct mln_open_gl_borrowed_textures_target {
   mln_logical_size logical_size MLN_BINDING("required=true");
@@ -666,11 +632,11 @@ typedef struct mln_open_gl_borrowed_textures_target {
  * textures.
  *
  * Give the ring `depth_textures` to draw into each frame depth-tested against
- * the map, as mln_frame_transform says: one for each of `textures`, at the
+ * the map, as `FrameTransform` says: one for each of `textures`, at the
  * same index, or none. Each frame clears the one at its slot, and renders the
  * map's depth and stencil into it. They must be distinct `GL_TEXTURE_2D`
  * textures of your context, with storage of the size of `textures` in a format
- * of mln_gpu_device_capabilities.depth_stencil_formats.
+ * of GpuDeviceCapabilities.depth_stencil_formats.
  */
 typedef struct mln_web_gl_borrowed_textures_target {
   mln_logical_size logical_size MLN_BINDING("required=true");
@@ -702,11 +668,11 @@ typedef struct mln_web_gl_borrowed_textures_target {
  * there.
  *
  * Give the ring `depth_textures` to draw into each frame depth-tested against
- * the map, as mln_frame_transform says: one for each of `textures`, at the
+ * the map, as `FrameTransform` says: one for each of `textures`, at the
  * same index, or none. Each frame clears the one at its slot, renders the
  * map's depth and stencil into it, stores them, and leaves it in
  * `depth_state`. They must have the size of `textures`, one format of
- * mln_gpu_device_capabilities.depth_stencil_formats
+ * GpuDeviceCapabilities.depth_stencil_formats
  * (DXGI_FORMAT_D24_UNORM_S8_UINT or DXGI_FORMAT_D32_FLOAT_S8X24_UINT), one
  * sample, and `D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL`.
  */
@@ -775,13 +741,13 @@ typedef struct mln_dma_buf_format {
  * you, in one of the ways that you can import.
  *
  * Each texture has the size in pixels of `logical_size` at the map's scale
- * factor. mln_map_resize() gives the ring textures of the new size,
+ * factor. The resize command gives the ring textures of the new size,
  * and a frame that you hold keeps its texture of the old size until you
  * release or dispose of it.
  *
  * The ring shares its textures in the first kind of `export_kinds` that the
  * device exports, in this order, and
- * mln_render_capabilities.export_kind reports it:
+ * render_capabilities.export_kind reports it:
  *
  * - MLN_GPU_EXPORT_KIND_IO_SURFACE: IOSurfaces of the pixel format
  *   kCVPixelFormatType_32BGRA, which Metal names MTLPixelFormatBGRA8Unorm.
@@ -811,7 +777,7 @@ typedef struct mln_dma_buf_format {
  *   GL_DEVICE_UUID_EXT. Get each frame's memory as
  *   MLN_ACQUIRED_FRAME_TEXTURE_KIND_OPAQUE_FD.
  *
- * mln_gpu_device_capabilities.export_kinds reports the kinds that a device
+ * GpuDeviceCapabilities.export_kinds reports the kinds that a device
  * exports. Attach with MLN_RENDER_DRIVER_CORE_WORKER. Without a device, the
  * session renders on the first of the platform's backends whose device exports
  * one of `export_kinds`.
@@ -914,7 +880,7 @@ typedef union mln_render_target_data {
  *
  * Every target has a size in logical pixels, which sets the map's size. The
  * session renders it at the map's scale factor. A borrowed or exported ring
- * hands each frame to you: acquire it with mln_map_acquire_frame(),
+ * hands each frame to you: acquire it with `acquire_frame`,
  * and release it with your GPU's synchronization once you have read it.
  *
  * The session uses the objects that the descriptor names until a replacement
@@ -929,477 +895,33 @@ typedef struct mln_render_target {
   mln_render_target_data data MLN_BINDING("tag=kind");
 } mln_render_target;
 
-/** How a frame demand finished. */
-typedef enum mln_render_result : uint32_t {
-  MLN_RENDER_RESULT_RENDERED = 0,
-  /** The map had nothing new to draw. */
-  MLN_RENDER_RESULT_NO_UPDATE = 1,
-  /**
-   * The target couldn't take a frame, such as while a window is hidden or
-   * destroyed, or after mln_map_release_target(). Demand a frame again later.
-   */
-  MLN_RENDER_RESULT_TARGET_NOT_READY = 2,
-  /** A later demand with the same flags replaced this one. */
-  MLN_RENDER_RESULT_SUPERSEDED = 3,
-  /**
-   * Rendering failed, and mln_map_get_render_failure() reports why. Once
-   * mln_map_detach_target() completes or mln_map_abandon_target() returns, you
-   * can attach a new target.
-   */
-  MLN_RENDER_RESULT_FAILED = 4,
-} mln_render_result;
-
-/** Where a map's render target is in its life. */
-typedef enum mln_render_state : uint32_t {
-  MLN_RENDER_STATE_ATTACHING = 1U,
-  MLN_RENDER_STATE_ATTACHED = 2U,
-  MLN_RENDER_STATE_DETACHING = 3U,
-  MLN_RENDER_STATE_DETACHED = 4U,
-  MLN_RENDER_STATE_FAILED = 5U,
-  MLN_RENDER_STATE_ABANDONED = 6U,
-} mln_render_state;
-
 /**
- * How a frame demand behaves.
- *
- * Without flags, a demand draws a frame when the map changed since the last
- * one, and otherwise finishes with MLN_RENDER_RESULT_NO_UPDATE. A map attached
- * to a surface target shows each frame that it draws.
- */
-typedef enum MLN_BINDING("kind=bitmask") mln_frame_demand_flag : uint32_t {
-  /**
-   * Draws a frame even when nothing changed since the last one. It can't be
-   * combined with MLN_FRAME_DEMAND_WAIT_FOR_UPDATE.
-   */
-  MLN_FRAME_DEMAND_FORCE = 1U << 0U,
-  /**
-   * When the map has nothing new to draw, waits for its next update instead of
-   * finishing with MLN_RENDER_RESULT_NO_UPDATE.
-   */
-  MLN_FRAME_DEMAND_WAIT_FOR_UPDATE = 1U << 2U,
-} mln_frame_demand_flag;
-
-/** A set of mln_frame_demand_flag bits. */
-typedef uint32_t mln_frame_demand_flags;
-
-/**
- * The token of the frame results of the demand that a map holds for an image
- * of mln_map_request_still_image(), which says how that demand runs. Your own
- * demands can't use it.
+ * Reserved for the demand a static or tile map holds for a still image.
+ * Host demands cannot replace this demand or use its token. A barrier or
+ * target change ends the demand. The map retries it on the next target
+ * until the image completes or the map is released.
  */
 #define MLN_FRAME_DEMAND_TOKEN_STILL_IMAGE UINT64_MAX
 
 /**
  * The token of the frame results of the demands of a map's frame pacing, which
- * mln_map_set_frame_pacing() sets. Your own demands can't use it.
+ * the set_frame_pacing command sets. Your own demands can't use it.
  */
 #define MLN_FRAME_DEMAND_TOKEN_PACED UINT64_C(0xFFFFFFFFFFFFFFFE)
 
-/** A demand for one frame. */
-typedef struct mln_frame_demand {
-  uint32_t size;
-  mln_frame_demand_flags flags;
-  /**
-   * A value of your choice that the demand's frame result carries, other than
-   * MLN_FRAME_DEMAND_TOKEN_STILL_IMAGE and MLN_FRAME_DEMAND_TOKEN_PACED.
-   */
-  uint64_t token;
-} mln_frame_demand;
-
-/** How one frame demand finished. */
-typedef struct mln_render_frame_result {
-  uint32_t size;
-  mln_render_result disposition;
-  /**
-   * The token of your demand, MLN_FRAME_DEMAND_TOKEN_PACED for a demand of the
-   * map's frame pacing, or MLN_FRAME_DEMAND_TOKEN_STILL_IMAGE for the map's
-   * demand of a still image.
-   */
-  uint64_t token;
-  /**
-   * The map update that a rendered frame shows. The frame includes a command's
-   * change when this is at least the command's
-   * mln_completion_result.render_update_generation.
-   */
-  uint64_t map_update_generation;
-  uint64_t generation;
-  uint64_t frame_generation;
-  bool needs_repaint;
-  /** The camera and extent that a rendered frame shows. */
-  mln_map_view view;
-  /**
-   * Where a rendered frame drew the map, for drawing into its frame with
-   * depth. All zero for a demand that rendered nothing.
-   */
-  mln_frame_transform frame_transform;
-  mln_render_mode mode;
-} mln_render_frame_result;
-
-/** The frame results that mln_map_drain_frame_results() took. */
-typedef struct mln_render_frame_batch_view {
-  uint32_t size;
-  uint32_t result_size;
-  const mln_render_frame_result* results
-    MLN_BINDING("length=result_count;stride=result_size");
-  size_t result_count;
-} mln_render_frame_batch_view MLN_BINDING("kind=slice");
-
-/** The state of a map's rendering at one moment. */
-typedef struct mln_render_snapshot {
-  uint32_t size;
-  mln_render_state state;
-  /** The target's logical size, and the map's scale factor. */
-  mln_logical_extent extent;
-  /**
-   * Grows strictly monotonically on each attach, resize, or target replacement
-   * across the life of the map.
-   */
-  uint64_t generation;
-  uint64_t frame_generation;
-  uint32_t acquired_frame_count;
-  /**
-   * MLN_STATUS_OK until rendering fails. Then MLN_STATUS_TARGET_LOST when it
-   * failed because it lost its target, or MLN_STATUS_NATIVE_ERROR when it
-   * failed for another reason.
-   */
-  mln_status failure_status;
-  /**
-   * Whether the map has an attached target to render to. It's false before
-   * attaching, after detaching or abandoning, and from when
-   * mln_map_release_target() completes until you give the map a new target.
-   */
-  bool has_target;
-} mln_render_snapshot;
-
-/** What mln_map_abandon_target() did with the target's graphics objects. */
-typedef enum mln_render_abandon_disposition : uint32_t {
-  MLN_RENDER_ABANDON_DISPOSITION_CLEAN = 0U,
-  /**
-   * It kept some objects that it couldn't destroy safely. They stay allocated
-   * until the process exits.
-   */
-  MLN_RENDER_ABANDON_DISPOSITION_QUARANTINED = 1U,
-} mln_render_abandon_disposition;
-
-/** The outcome of mln_map_abandon_target(). */
-typedef struct mln_render_abandon_result {
-  uint32_t size;
-  mln_render_abandon_disposition disposition;
-  uint32_t quarantined_resource_count;
-  uint32_t reserved MLN_BINDING("kind=reserved");
-} mln_render_abandon_result;
-
 /**
- * Attaches a render target to `map` so that the map renders into `target`.
+ * Platform objects lent for one render submission. The library copies the
+ * descriptors before returning. Keep the underlying graphics objects alive
+ * as specified by their individual types.
  *
- * The map renders on `device`. When `device` is null, the map creates a device
- * with the default options, and releases it when the target detaches or the
- * map is released.
- *
- * If attaching fails, the map stays in MLN_RENDER_STATE_FAILED so
- * mln_map_get_render_failure() can read the error; call mln_map_detach_target()
- * or mln_map_abandon_target() before attaching another target.
- *
- * Returns:
- * - MLN_STATUS_INVALID_ARGUMENT when a borrowed ring has depth textures, but
- *   not one for each of its textures.
- * - MLN_STATUS_INVALID_STATE when the map already has an attached target, or a
- *   window is minimized or has no client area.
- * - MLN_STATUS_UNSUPPORTED when the device's
- *   mln_gpu_device_capabilities.target_kinds lacks the target's kind, or, for
- *   a null `device`, when no backend of this build renders to it, when
- *   `options` sets `keep_depth` for a target other than an exported ring, or
- *   when a borrowed ring's depth format isn't one of the device's
- *   mln_gpu_device_capabilities.depth_stencil_formats.
- *
- * Completes with:
- * - MLN_STATUS_INVALID_STATE when a window was minimized or had no client
- *   area when the attach ran.
- * - MLN_STATUS_UNSUPPORTED when the GPU or the graphics driver can't present
- *   to the window.
- * - MLN_STATUS_NATIVE_ERROR when `device` is null and the platform can't
- *   create a device, or when the library can't create its graphics context or
- *   present to the window.
+ * For attach_target supply both pointers. A successful submission transfers
+ * the wake registrations even if the asynchronous attach fails.
+ * For set_target supply only the target and leave options null.
  */
-MLN_BINDING("execution=lifecycle")
-MLN_API mln_status mln_map_attach_target(
-  mln_map map, const mln_render_target* target,
-  mln_gpu_device device MLN_BINDING("nullable=true"),
-  const mln_render_attach_options* options, const mln_completion* completion,
-  mln_diagnostic* out_diagnostic
-) MLN_NOEXCEPT;
-
-/**
- * Replaces the window, surface, or ring that `map` renders to, and resizes the
- * map to it.
- *
- * Use it to give the map a target again after mln_map_release_target(), to
- * move it to another window or surface, or to give a ring new textures, such
- * as of a new size. The map renders to `target` with the device that it
- * attached with. Once the replacement completes, the map no longer uses the
- * old target. A borrowed ring takes only a ring of the kind it attached with,
- * with as many textures, with depth textures only when it attached with them,
- * and with the same formats, final layouts, and owner. An exported ring takes
- * only an exported ring of the kind it attached with, with as many textures,
- * and allocates new ones of `target`'s size. Release every acquired frame of a
- * ring first. For a borrowed ring, the replacement completes with an
- * mln_gpu_sync: wait for it before you reuse or destroy the textures that the
- * new ring doesn't have, as mln_map_release_target() says. When it lets go of
- * no textures, such as after a release, the sync is MLN_GPU_SYNC_CPU_COMPLETE.
- * For another target, the completion has no value.
- *
- * Returns:
- * - MLN_STATUS_INVALID_ARGUMENT when a ring gets more or fewer textures than
- *   it attached with, a borrowed ring gets depth textures but not one for
- *   each texture, or an exported ring gets export kinds without its own.
- * - MLN_STATUS_INVALID_STATE when the map has no attached target, or a window
- *   is minimized or has no client area.
- * - MLN_STATUS_UNSUPPORTED when the map renders offscreen, when `target` is
- *   offscreen, when a map that presents gets a ring, a borrowed ring gets
- *   anything else, or an exported ring gets anything else, or when no backend
- *   of this build renders to the target's kind.
- *
- * Completes with:
- * - MLN_STATUS_INVALID_STATE when a window was minimized or had no client
- *   area when the replacement ran.
- * - MLN_STATUS_UNSUPPORTED when the map's device can't render to `target`, the
- *   new target needs a different color format or pre-rotation support than the
- *   old one, or a borrowed ring's new textures differ from the old ones in
- *   their formats, final layouts, or owner, or in having depth textures.
- *   Detach and attach a new target instead.
- * - MLN_STATUS_NATIVE_ERROR when the library can't render to the new target.
- *
- * Lifetimes:
- * The object that the sync names belongs to the map, as
- * mln_map_release_target() says.
- */
-MLN_BINDING("execution=operation;result=mln_gpu_sync;nullable=true")
-MLN_API mln_status mln_map_set_target(
-  mln_map map, const mln_render_target* target,
-  const mln_completion* completion, mln_diagnostic* out_diagnostic
-) MLN_NOEXCEPT;
-
-/**
- * Reads what the map's attached render target supports.
- *
- * Returns:
- * - MLN_STATUS_INVALID_STATE when no render target has been attached to the
- *   map.
- */
-MLN_API mln_status mln_map_get_render_capabilities(
-  mln_map map,
-  mln_render_capabilities* out_capabilities MLN_BINDING("direction=out"),
-  mln_diagnostic* out_diagnostic
-) MLN_NOEXCEPT;
-
-/** Reads the current state of the map's rendering. */
-MLN_BINDING("execution=snapshot")
-MLN_API mln_status mln_map_get_render_snapshot(
-  mln_map map, mln_render_snapshot* out_snapshot MLN_BINDING("direction=out"),
-  mln_diagnostic* out_diagnostic
-) MLN_NOEXCEPT;
-
-/**
- * Reads the message of the error that made rendering fail.
- *
- * mln_render_snapshot.failure_status reports the error's status. The message
- * is empty while rendering hasn't failed, and doesn't change once it fails
- * until a new target is attached.
- *
- * Lifetimes:
- * The function writes the message and a terminating NUL to `out_message` only
- * when `message_capacity` is greater than the message's length. It always
- * sets `out_message_length` to the length without the NUL.
- */
-MLN_API mln_status mln_map_get_render_failure(
-  mln_map map,
-  char* out_message MLN_BINDING(
-    "direction=out;length=message_capacity;result_length=out_message_length"
-  ),
-  size_t message_capacity,
-  size_t* out_message_length MLN_BINDING("direction=out"),
-  mln_diagnostic* out_diagnostic
-) MLN_NOEXCEPT;
-
-/**
- * Asks the map to render a frame.
- *
- * The frame shows the map commands that you sent before the call, and the
- * map's camera animations as they are at the time of the call. Demand each
- * frame when the display is ready for it, so that animations move evenly.
- * mln_map_set_frame_pacing() does that for you.
- *
- * You can call it once mln_map_attach_target() returns. While the attach runs,
- * the demand waits for it to complete. Every demand finishes with one frame
- * result that carries its token, and mln_map_drain_frame_results() takes it. A
- * demand without MLN_FRAME_DEMAND_FORCE replaces each pending demand with the
- * same flags.
- *
- * Returns:
- * - MLN_STATUS_INVALID_ARGUMENT when `demand.token` is
- *   MLN_FRAME_DEMAND_TOKEN_STILL_IMAGE or MLN_FRAME_DEMAND_TOKEN_PACED.
- * - MLN_STATUS_TARGET_LOST or MLN_STATUS_NATIVE_ERROR, as
- *   mln_render_snapshot.failure_status reports, when rendering has failed.
- * - MLN_STATUS_INVALID_STATE when the map has no attached target, or you
- *   detached or abandoned it, or disposed of a frame from every texture of its
- *   ring.
- */
-MLN_API mln_status mln_map_demand_frame(
-  mln_map map, const mln_frame_demand* demand, mln_diagnostic* out_diagnostic
-) MLN_NOEXCEPT;
-
-/** The optional settings of a map's frame pacing. */
-typedef enum MLN_BINDING(
-  "kind=bitmask"
-) mln_frame_pacing_option_field : uint32_t {
-  MLN_FRAME_PACING_OPTION_MAXIMUM_FRAMES_PER_SECOND = 1U << 0U,
-  MLN_FRAME_PACING_OPTION_VIEW = 1U << 1U,
-} mln_frame_pacing_option_field;
-
-/** A set of mln_frame_pacing_option_field bits. */
-typedef uint32_t mln_frame_pacing_option_fields;
-
-/** Options for mln_map_set_frame_pacing(). */
-typedef struct mln_frame_pacing_options {
-  uint32_t size;
-  mln_frame_pacing_option_fields fields;
-  /**
-   * The most frames per second that the library demands, greater than zero.
-   * It skips display refreshes to stay within it. By default, it can demand a
-   * frame at every refresh.
-   */
-  uint32_t maximum_frames_per_second MLN_BINDING(
-    "mask=fields;bit=MLN_FRAME_PACING_OPTION_MAXIMUM_FRAMES_PER_SECOND"
-  );
-  /**
-   * The `NSView*` on macOS, or the `UIView*` on iOS and tvOS, that shows the
-   * map's frames, to pace them to its window's display rather than the main
-   * one. On iOS and tvOS, set the pacing again when the scene moves to another
-   * screen, as `windowScene:didUpdateEffectiveGeometry:` reports.
-   */
-  void* view MLN_BINDING("mask=fields;bit=MLN_FRAME_PACING_OPTION_VIEW");
-} mln_frame_pacing_options;
-
-/**
- * Paces the map's frames to the display.
- *
- * At the first display refresh after the map has something new to draw (or
- * immediately when an update lands just after an active follow-up refresh),
- * the library demands a frame without flags and with
- * MLN_FRAME_DEMAND_TOKEN_PACED, unless you demanded one first. Each call
- * replaces the map's pacing, and a null `options` stops it. You can call it
- * once mln_map_attach_target() returns.
- *
- * On iOS, macOS, and tvOS, the library uses a `CADisplayLink` on a thread of
- * its own. With mln_frame_pacing_options.view, call it on the main thread.
- * The library asks the system for the frame rate limit's refresh rate, or
- * without a limit, for up to the display's highest. On iPhone, a rate above 60
- * needs `CADisableMinimumFrameDurationOnPhone` in the app's `Info.plist`.
- *
- * On Android, the library uses `AChoreographer` on a thread of its own, from
- * any thread. `AChoreographer` can stop while the phone's display is off,
- * even while a Surface on another display, such as an Android Auto
- * projection, still shows the map. The library then keeps demanding frames
- * from a timer on that thread, within the frame rate limit, until vsyncs
- * arrive again.
- *
- * On OpenHarmony, the library uses `OH_NativeVSync`, from any thread.
- *
- * Returns:
- * - MLN_STATUS_INVALID_ARGUMENT when `options` sets `maximum_frames_per_second`
- *   to 0, or sets `view` to null.
- * - MLN_STATUS_UNSUPPORTED on the other platforms, such as visionOS, Linux, and
- *   Windows, where the library has no source of display refreshes, on macOS
- *   before 14, and when `options` sets `view` on a platform other than macOS,
- *   iOS, and tvOS.
- * - MLN_STATUS_TARGET_LOST or MLN_STATUS_NATIVE_ERROR, as
- *   mln_render_snapshot.failure_status reports, when rendering has failed.
- * - MLN_STATUS_INVALID_STATE when the map has no attached target, when you
- *   attached it with a redraw wake, or detached or abandoned it, and when
- *   `options` sets `view` off the main thread or, on iOS and tvOS, to a view
- *   in no window.
- * - MLN_STATUS_NATIVE_ERROR on iOS, macOS, and tvOS when the system has no
- *   display to follow, and on Android and OpenHarmony when the system can't
- *   report the display's refreshes to the process.
- */
-MLN_API mln_status mln_map_set_frame_pacing(
-  mln_map map,
-  const mln_frame_pacing_options* options MLN_BINDING("nullable=true"),
-  mln_diagnostic* out_diagnostic
-) MLN_NOEXCEPT;
-
-/**
- * Takes the frame results that the map has queued.
- *
- * When no result is queued, it succeeds and writes the null handle and an
- * empty view.
- *
- * Lifetimes:
- * `out_view` stays valid until you pass `out_batch` to mln_handle_dispose().
- */
-MLN_BINDING("execution=event_batch")
-MLN_API mln_status mln_map_drain_frame_results(
-  mln_map map,
-  mln_render_frame_batch* out_batch MLN_BINDING("direction=out;nullable=true"),
-  mln_render_frame_batch_view* out_view MLN_BINDING("direction=out"),
-  mln_diagnostic* out_diagnostic
-) MLN_NOEXCEPT;
-
-/**
- * Takes the newest rendered frame from the map's texture ring, if one is
- * ready.
- *
- * Older frames that you haven't acquired are dropped, and the map can render
- * over a frame before you acquire it. While you hold a frame in every texture
- * of the ring, new frames wait until you release one. When no frame is ready,
- * it succeeds and writes the null handle.
- *
- * Returns:
- * - MLN_STATUS_UNSUPPORTED when the map's render capabilities lack
- *   MLN_RENDER_CAPABILITY_FRAME_ACQUISITION.
- * - MLN_STATUS_TARGET_LOST or MLN_STATUS_NATIVE_ERROR, as
- *   mln_render_snapshot.failure_status reports, when rendering has failed.
- * - MLN_STATUS_INVALID_STATE when the map has no attached target, or you
- *   detached or abandoned it.
- */
-MLN_API mln_status mln_map_acquire_frame(
-  mln_map map,
-  mln_acquired_frame* out_frame MLN_BINDING("direction=out;nullable=true"),
-  mln_diagnostic* out_diagnostic
-) MLN_NOEXCEPT;
-
-/**
- * Reads the frame result of an acquired frame.
- *
- * It succeeds until you release or dispose of the frame, whatever the map's
- * render state.
- */
-MLN_API mln_status mln_acquired_frame_get_result(
-  mln_acquired_frame frame,
-  mln_render_frame_result* out_result MLN_BINDING("direction=out"),
-  mln_diagnostic* out_diagnostic
-) MLN_NOEXCEPT;
-
-/**
- * Reads what to wait for before you read an acquired frame's texture.
- *
- * Returns:
- * - MLN_STATUS_TARGET_LOST when rendering failed, or you detached, abandoned,
- *   or disposed the target or map.
- *
- * Lifetimes:
- * The object that `out_sync` names belongs to the map's target, so don't close
- * or destroy it; for MLN_GPU_SYNC_SYNC_FD, pass a duplicate from `dup` to any
- * API that takes ownership of the descriptor. It stays valid until you release
- * or dispose of the frame, or the target or map is abandoned or disposed. A
- * view from mln_acquired_frame_view_begin() keeps it valid until
- * mln_acquired_frame_view_end().
- */
-MLN_BINDING("view_owner=frame")
-MLN_API mln_status mln_acquired_frame_get_producer_sync(
-  mln_acquired_frame frame, mln_gpu_sync* out_sync MLN_BINDING("direction=out"),
-  mln_diagnostic* out_diagnostic
-) MLN_NOEXCEPT;
+typedef struct mln_render_input {
+  const mln_render_target* target;
+  const mln_render_attach_options* options MLN_BINDING("nullable=true");
+} mln_render_input;
 
 /**
  * Gives an acquired frame back to the map once you're done reading it.
@@ -1411,7 +933,7 @@ MLN_API mln_status mln_acquired_frame_get_producer_sync(
  * target's share group, rendering fails.
  *
  * Returns:
- * - MLN_STATUS_UNSUPPORTED when mln_render_capabilities.consumer_sync_kinds
+ * - MLN_STATUS_UNSUPPORTED when render_capabilities.consumer_sync_kinds
  *   lacks the kind of `consumer_completion`.
  *
  * Lifetimes:
@@ -1428,7 +950,7 @@ MLN_API mln_status mln_acquired_frame_release(
  * them.
  *
  * Until mln_acquired_frame_view_end() ends the view,
- * mln_acquired_frame_release() and mln_map_abandon_target() fail with
+ * mln_acquired_frame_release() and `abandon_target` fail with
  * MLN_STATUS_BUSY.
  *
  * Returns:
@@ -1447,161 +969,6 @@ MLN_API mln_status mln_acquired_frame_view_begin(
 /** Ends a view that mln_acquired_frame_view_begin() began. */
 MLN_API void mln_acquired_frame_view_end(
   void* scope MLN_BINDING("kind=context")
-) MLN_NOEXCEPT;
-
-/**
- * Lets go of the map's surface or textures, and keeps the rest of the attached
- * renderer.
- *
- * Use it when the platform takes a surface away, such as when your app goes to
- * the background. Release every acquired frame first. Frame demands that are
- * still pending, and later ones until you give the map a new target, finish
- * with MLN_RENDER_RESULT_TARGET_NOT_READY. Once the release of a window or
- * surface completes, you can destroy it. An Android or OpenHarmony window can
- * go away sooner, as mln_android_window_target and mln_ohos_window_target say.
- *
- * For a borrowed ring, the release completes with an mln_gpu_sync of
- * mln_render_capabilities.producer_sync_kind, or MLN_GPU_SYNC_CPU_COMPLETE
- * when the map has no textures since an earlier release. Wait for it before
- * you reuse or destroy the textures, as you wait for an acquired frame's
- * producer sync: for MLN_GPU_SYNC_QUEUE_ORDER, destroy them once work that you
- * submit to the queue after the completion has finished. The map's GPU work on
- * the textures, and its waits for the consumer syncs that you released its
- * frames with, end there, so keep those syncs until then too. The map keeps
- * nothing of the released textures: a texture that a later target gives it
- * again is a new one, even one that you disposed of a frame of. For another
- * target, the completion has no value.
- *
- * Returns:
- * - MLN_STATUS_UNSUPPORTED when the map renders offscreen.
- * - MLN_STATUS_INVALID_STATE when the map has no attached target.
- *
- * Completes with:
- * - MLN_STATUS_TARGET_LOST when the map loses its target before the release
- *   runs.
- * - MLN_STATUS_NATIVE_ERROR when the map can't submit its work on a borrowed
- *   ring's textures. It keeps them then.
- *
- * Lifetimes:
- * The object that the sync names belongs to the map's target. It stays valid
- * until the next release or replacement of its target completes, until a
- * detach or release of the map completes, or until an abandon of the target
- * returns.
- */
-MLN_BINDING("execution=operation;result=mln_gpu_sync;nullable=true")
-MLN_API mln_status mln_map_release_target(
-  mln_map map, const mln_completion* completion, mln_diagnostic* out_diagnostic
-) MLN_NOEXCEPT;
-
-/**
- * Ends the map's pending frame demands and waits for its earlier render work.
- *
- * Frame demands that haven't started, including those that wait for a map
- * update, finish with MLN_RENDER_RESULT_NO_UPDATE.
- *
- * Completes with:
- * - MLN_STATUS_TARGET_LOST when the map loses its target before the barrier
- *   runs.
- */
-MLN_BINDING("execution=operation")
-MLN_API mln_status mln_map_render_barrier(
-  mln_map map, const mln_completion* completion, mln_diagnostic* out_diagnostic
-) MLN_NOEXCEPT;
-
-/**
- * Frees memory that the map's renderer can rebuild, such as caches. Shaders
- * that failed to build are built again when the map next draws them, which
- * the freed memory may let succeed.
- *
- * Completes with:
- * - MLN_STATUS_TARGET_LOST when the map loses its target before the work runs.
- */
-MLN_BINDING("execution=operation")
-MLN_API mln_status mln_map_reduce_memory_use(
-  mln_map map, const mln_completion* completion, mln_diagnostic* out_diagnostic
-) MLN_NOEXCEPT;
-
-/**
- * Clears the data that the map's renderer holds, such as loaded tiles, and
- * draws the map again.
- *
- * Completes with:
- * - MLN_STATUS_TARGET_LOST when the map loses its target before the work runs.
- */
-MLN_BINDING("execution=operation")
-MLN_API mln_status mln_map_clear_data(
-  mln_map map, const mln_completion* completion, mln_diagnostic* out_diagnostic
-) MLN_NOEXCEPT;
-
-/**
- * Runs the map's ready graphics work on your graphics thread.
- *
- * Use it with MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD, and call it from the
- * same thread every time. Call it each time
- * mln_render_attach_options.driver_work_wake is called, even while you demand
- * no frames, until a detach, release, or disposal finishes. It returns once no
- * work is ready.
- *
- * It accepts a released or disposed map until its target teardown finishes.
- *
- * Returns:
- * - MLN_STATUS_BUSY when called while a service of the map already runs on
- *   this thread, from a callback that the service runs.
- */
-MLN_BINDING("after_release=true")
-MLN_API mln_status mln_map_service_driver_work(
-  mln_map map, mln_diagnostic* out_diagnostic
-) MLN_NOEXCEPT;
-
-/**
- * Detaches the map's render target and frees its graphics objects.
- *
- * Release every acquired frame first. Pending frame demands finish with
- * MLN_RENDER_RESULT_TARGET_NOT_READY. Once the detach completes, the library
- * no longer uses your graphics objects, and you can attach another target to
- * the map.
- *
- * Completes with:
- * - MLN_STATUS_TARGET_LOST when the map loses its target before the detach
- *   runs.
- */
-MLN_BINDING("execution=lifecycle")
-MLN_API mln_status mln_map_detach_target(
-  mln_map map, const mln_completion* completion, mln_diagnostic* out_diagnostic
-) MLN_NOEXCEPT;
-
-/**
- * Stops rendering right away, without running pending graphics work.
- *
- * Use it when the target's graphics objects are going away and a detach can't
- * finish first. Pending work completes with MLN_STATUS_TARGET_LOST, and
- * pending frame demands finish with MLN_RENDER_RESULT_TARGET_NOT_READY. Once
- * the call returns, the library no longer uses your graphics objects, and you
- * can attach another target to the map.
- *
- * Abandon keeps OpenGL and WebGPU objects until the process exits, and reports
- * how many it kept. Detach the target instead to free them. With
- * `keep_graphics`, abandon makes no graphics call and keeps every graphics
- * object until the process exits, so you can call it after the graphics
- * objects behind the target are gone, such as during your runtime's shutdown.
- *
- * A call from another thread waits for a render call that a library thread is
- * running for the map. A target driven by
- * MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD that you abandon from another
- * thread keeps its graphics objects, as with `keep_graphics`, because only its
- * graphics thread may free them.
- *
- * Returns:
- * - MLN_STATUS_BUSY from a callback that the map's rendering runs on this
- *   thread, such as a completion delivered inside a render call; call it again
- *   once the callback returns. Also while mln_map_service_driver_work() runs
- *   for the map on another thread, or while a view that
- *   mln_acquired_frame_view_begin() began on one of its frames is open.
- */
-MLN_API mln_status mln_map_abandon_target(
-  mln_map map, bool keep_graphics,
-  mln_render_abandon_result* out_result MLN_BINDING("direction=out"),
-  mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
 
 #ifdef __cplusplus

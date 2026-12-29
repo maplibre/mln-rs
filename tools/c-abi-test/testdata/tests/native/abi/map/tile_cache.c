@@ -1,4 +1,4 @@
-// mln_map_create_options.tile_cache_enabled sets whether each source keeps the
+// mln_msg_create_map.tile_cache_enabled sets whether each source keeps the
 // tiles that leave the view. Each case renders a still image of one view, one
 // of a view elsewhere, and one of the first view again, and counts the tile
 // requests that the last image loads: a tile the source kept is only
@@ -27,23 +27,23 @@ typedef struct tile_server {
 } tile_server;
 
 static void serve_tile(
-  void* user_data, const mln_resource_request_info* request,
-  mln_resource_request handle
+  void* user_data, const mln_view_notice* notice, mln_buffer_view bulk
 ) {
+  (void)bulk;
+  uint64_t handle;
+  const mln_msg_resource_request* request = mln_test_resource(notice, &handle);
+  if (!request) return;
   tile_server* server = user_data;
-  const bool revalidation =
-    (request->fields & MLN_RESOURCE_REQUEST_PRIOR_EXPIRES) != 0U;
-  if (request->kind == MLN_RESOURCE_KIND_TILE && !revalidation) {
+  const bool revalidation = request->prior_expires_unix_ms.present;
+  if (request->resource_type == MLN_RESOURCE_TYPE_TILE && !revalidation) {
     atomic_fetch_add(&server->tile_loads, 1);
   }
-  const mln_resource_response response = {
-    .size = sizeof(mln_resource_response),
-    .fields = MLN_RESOURCE_RESPONSE_EXPIRES,
-    .status = revalidation ? MLN_RESOURCE_RESPONSE_STATUS_NOT_MODIFIED
-                           : MLN_RESOURCE_RESPONSE_STATUS_OK,
-    .bytes = server->bytes,
-    .byte_count = server->byte_count,
-    .expires_unix_ms = 4102444800000,
+  const mln_test_response response = {
+    .metadata.outcome.kind = revalidation ? MLN_RESOURCE_OUTCOME_NOT_MODIFIED
+                                          : MLN_RESOURCE_OUTCOME_DATA,
+    .body.data = server->bytes,
+    .body.size = revalidation ? 0 : server->byte_count,
+    .metadata.expires_unix_ms = {true, 4102444800000},
   };
   mln_test_request_answer(handle, &response);
 }
@@ -52,15 +52,13 @@ static void render_at(
   const mln_test_render_fixture* fixture, mln_map map, double latitude,
   double longitude
 ) {
-  mln_camera_update update = {
-    .size = sizeof(mln_camera_update),
-    .camera = {.size = sizeof(mln_camera_options)}
-  };
-  update.camera.fields = MLN_CAMERA_OPTION_CENTER | MLN_CAMERA_OPTION_ZOOM;
-  update.camera.center = (mln_lat_lng){latitude, longitude};
-  update.camera.zoom = 10.0;
-  MLN_TEST_AWAIT_OK(
-    mln_map_update_camera(map, &update, &completion.descriptor, NULL)
+  mln_msg_camera_update update = {0};
+  update.camera.center.present = true;
+  update.camera.zoom.present = true;
+  update.camera.center.value = (mln_msg_wire_lat_lng){latitude, longitude};
+  update.camera.zoom.value = 10.0;
+  MLN_TEST_RPC_OK(
+    mln_rpc_update_camera(&rpc.client, map, update, rpc.mailbox, 1, NULL)
   );
   MLN_TEST_OK(mln_test_render_still_image(fixture, map));
 }
@@ -79,25 +77,19 @@ static int render_and_return(
   atomic_store(&server->tile_loads, 0);
 
   mln_runtime runtime = mln_test_create_runtime();
-  MLN_TEST_AWAIT_OK(mln_runtime_set_maximum_ambient_cache_size(
-    runtime, 0, &completion.descriptor, NULL
+  MLN_TEST_RPC_OK(mln_rpc_set_maximum_ambient_cache_size(
+    &rpc.client, runtime, 0, rpc.mailbox, 1, NULL
   ));
-  const mln_resource_provider provider = {
-    .size = sizeof(mln_resource_provider),
-    .callback = serve_tile,
-    .user_data = server,
-  };
-  MLN_TEST_AWAIT_OK(mln_runtime_set_resource_provider(
-    runtime, &provider, &completion.descriptor, NULL
-  ));
+  mln_test_host host;
+  mln_test_serve(runtime, &host, serve_tile, server);
 
-  mln_map_create_options options = mln_test_map_options();
+  mln_msg_create_map options = mln_test_map_options();
   options.initial_extent =
-    (mln_logical_extent){.width = 256, .height = 256, .scale_factor = 1.0};
-  options.map_mode = MLN_MAP_MODE_STATIC;
+    (mln_msg_logical_extent){.width = 256, .height = 256, .scale_factor = 1.0};
+  options.map_mode = MLN_WIRE_MAP_MODE_STATIC;
   if (tile_cache_enabled != NULL) {
-    options.fields |= MLN_MAP_CREATE_OPTION_TILE_CACHE_ENABLED;
-    options.tile_cache_enabled = *tile_cache_enabled;
+    options.tile_cache_enabled.present = true;
+    options.tile_cache_enabled.value = *tile_cache_enabled;
   }
   mln_map map = mln_test_create_map_with_options(runtime, &options);
   mln_test_load_style_and_wait(map, MLN_BUFFER_LITERAL(tile_cache_style_json));
@@ -114,6 +106,7 @@ static int render_and_return(
   mln_test_render_fixture_destroy(&fixture);
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
+  mln_test_host_close(&host);
   free(server->bytes);
   return first;
 }

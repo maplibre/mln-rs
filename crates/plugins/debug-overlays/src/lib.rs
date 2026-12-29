@@ -12,7 +12,7 @@
 //!
 //! Built solely on [`mln_plugin`], they register identically on an
 //! in-process `mln_engine::RegistryBuilder` and on a C Plugin ABI host
-//! (`mln_plugin_c::RegistryBuilder`).
+//! (`mln_plugin_guest::PluginRegistrar`).
 
 #![forbid(unsafe_code)]
 #![cfg_attr(

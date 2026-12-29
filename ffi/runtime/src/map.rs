@@ -160,13 +160,24 @@ impl Map {
     /// Fails as [`snapshot`](Self::snapshot) does.
     pub fn snapshot_and_event_mask(&self) -> Result<(MapSnapshot, EventMask), Error> {
         let (mut snapshot, event_mask) = self.published(|state| (state.snapshot.clone(), state.event_mask))?;
+        snapshot.update_generation = self.latest_update(snapshot.update_generation);
+        Ok((snapshot, event_mask))
+    }
+
+    /// The published snapshot generation, render update generation and event
+    /// mask. Together these identify the result of [`Self::snapshot_and_event_mask`].
+    /// Fails as [`Self::snapshot`] does, even if the caller retains an earlier result.
+    pub fn snapshot_version(&self) -> Result<(u64, u64, EventMask), Error> {
+        let (generation, update, mask) =
+            self.published(|state| (state.snapshot.generation, state.snapshot.update_generation, state.event_mask))?;
+        Ok((generation, self.latest_update(update), mask))
+    }
+
+    fn latest_update(&self, published: u64) -> u64 {
         // The map publishes an update, which the renderer may draw at once,
         // before it copies the snapshot: count the updates as they are now, so
         // a frame never shows a later update than the snapshot.
-        if let Some(updates) = self.shared().published.updates.get() {
-            snapshot.update_generation = updates.generation();
-        }
-        Ok((snapshot, event_mask))
+        self.shared().published.updates.get().map_or(published, mln_engine::UpdateReader::generation)
     }
 
     /// A converter for `view`, or for the map's view as of

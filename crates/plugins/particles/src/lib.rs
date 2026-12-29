@@ -4,7 +4,7 @@
 //!
 //! Built solely on [`mln_plugin`], [`register`] and [`ParticleOverlayPlugin`]
 //! register identically on an in-process `mln_engine::RegistryBuilder` and on a
-//! C Plugin ABI host (`mln_plugin_c::RegistryBuilder`).
+//! C Plugin ABI host (`mln_plugin_guest::PluginRegistrar`).
 
 #![forbid(unsafe_code)]
 #![warn(clippy::unwrap_used, clippy::expect_used, clippy::panic)]

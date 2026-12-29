@@ -451,7 +451,7 @@ static bool describe_surface(
     };
   } else
 #endif
-  if (info.metal_layer != NULL) {
+    if (info.metal_layer != NULL) {
     out->kind = MLN_RENDER_TARGET_KIND_METAL_LAYER;
     out->data.metal_layer = (mln_metal_layer_target){
       .logical_size = logical_size, .layer = info.metal_layer
@@ -544,7 +544,7 @@ mln_gpu_device mln_test_create_presenting_device(void) {
 
 bool mln_test_backend_attach_borrowed(
   mln_map map, const mln_render_attach_options* options, void** out_state,
-  const mln_completion* completion, mln_status* out_status
+  mln_test_rpc* completion, mln_status* out_status
 ) {
   const size_t depth = mln_test_render_ring_depth();
   host_state* state = host_state_create();
@@ -606,7 +606,7 @@ bool mln_test_backend_attach_borrowed(
   *out_state = state;
   mln_render_attach_options attach = *options;
   attach.producer_sync_kinds |= attach_sync_kinds;
-  *out_status = mln_map_attach_target(
+  *out_status = mln_test_attach_target(
     map, &target, device, &attach, completion, MLN_TEST_DIAGNOSTIC
   );
   // The map holds the device.
@@ -618,7 +618,7 @@ bool mln_test_backend_attach_borrowed(
 // call returns.
 static bool attach_surface(
   mln_map map, const mln_render_attach_options* options, void** out_state,
-  const mln_completion* completion, mln_status* out_status
+  mln_test_rpc* completion, mln_status* out_status
 ) {
   host_state* state = host_state_create();
   if (state == NULL) {
@@ -635,7 +635,9 @@ static bool attach_surface(
     return false;
   }
   *out_state = state;
-#if (defined(MLN_FFI_TEST_BACKEND_VULKAN) || defined(MLN_FFI_TEST_OPENGL_EGL)) && \
+#if (                                                                      \
+  defined(MLN_FFI_TEST_BACKEND_VULKAN) || defined(MLN_FFI_TEST_OPENGL_EGL) \
+) &&                                                                       \
   defined(__APPLE__)
   const mln_gpu_device device = host_device(&state->context, state);
   if (device == MLN_HANDLE_NULL) {
@@ -646,7 +648,7 @@ static bool attach_surface(
 #else
   const mln_gpu_device device = mln_test_create_presenting_device();
 #endif
-  *out_status = mln_map_attach_target(
+  *out_status = mln_test_attach_target(
     map, &target, device, options, completion, MLN_TEST_DIAGNOSTIC
   );
   mln_handle_dispose(device, NULL);
@@ -755,7 +757,7 @@ void mln_test_render_fixture_destroy_textures(
 
 mln_status mln_test_render_fixture_start_surface_attach(
   mln_map map, const mln_render_attach_options* options,
-  const mln_completion* completion, mln_test_render_fixture* fixture
+  mln_test_rpc* completion, mln_test_render_fixture* fixture
 ) {
   return mln_test_render_fixture_start_attach_with(
     map, options, completion, fixture, attach_surface,
@@ -814,10 +816,12 @@ uint64_t mln_test_texture_handle(const mln_test_graphics_texture* texture) {
 uint64_t mln_test_frame_texture_handle(
   mln_acquired_frame frame, uint32_t* out_slot
 ) {
-  mln_acquired_frame_info info = {.size = sizeof(info)};
-  if (mln_acquired_frame_get_info(frame, &info, NULL) != MLN_STATUS_OK) {
-    return 0;
-  }
+  mln_rpc_client client = {0};
+  mln_msg_frame_info info;
+  const mln_status status =
+    mln_rpc_acquired_frame_info(&client, frame, &info, NULL);
+  mln_rpc_close(&client);
+  if (status != MLN_STATUS_OK) return 0;
   *out_slot = info.slot;
   mln_acquired_frame_texture record = {.size = sizeof(record)};
 #if defined(MLN_FFI_TEST_BACKEND_METAL)
@@ -959,7 +963,7 @@ void* mln_test_render_surface_metal_layer(
 mln_status mln_test_render_fixture_set_textures(
   const mln_test_render_fixture* fixture,
   mln_test_graphics_texture* const* textures, size_t count,
-  const mln_completion* completion
+  mln_test_rpc* completion
 ) {
   // A fixture without a ring, such as an offscreen one, describes the
   // textures with the defaults.
@@ -974,20 +978,20 @@ mln_status mln_test_render_fixture_set_textures(
   ) {
     return MLN_STATUS_NATIVE_ERROR;
   }
-  return mln_map_set_target(
+  return mln_test_set_target(
     fixture->map, &target, completion, MLN_TEST_DIAGNOSTIC
   );
 }
 
 mln_status mln_test_render_fixture_set_surface(
   const mln_test_render_fixture* fixture,
-  const mln_test_render_surface* surface, const mln_completion* completion
+  const mln_test_render_surface* surface, mln_test_rpc* completion
 ) {
   mln_render_target target;
   if (!describe_surface(fixture->backend_state, surface, &target)) {
     return MLN_STATUS_NATIVE_ERROR;
   }
-  return mln_map_set_target(
+  return mln_test_set_target(
     fixture->map, &target, completion, MLN_TEST_DIAGNOSTIC
   );
 }

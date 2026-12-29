@@ -49,10 +49,10 @@ jobs:
           MLN_WASM_KEEP_NAMES_DIR: ${{ runner.temp }}/wasm-named
         run: |
           mise run web:build --profile release
-          mise run c-web:build --profile release webgpu
-          mise run c-web:build --profile release gl
+          mise run wasm:build --profile release webgpu
+          mise run wasm:build --profile release gl
           mkdir -p examples/web/dist/size
-          for wasm in "$RUNNER_TEMP/wasm-named"/maplibre_native_c*.wasm "$RUNNER_TEMP/wasm-named"/mln_web_shaper*.wasm; do
+          for wasm in "$RUNNER_TEMP/wasm-named"/mln_wasm*.wasm "$RUNNER_TEMP/wasm-named"/mln_web_shaper*.wasm; do
             [[ -f "$wasm" ]] || continue
             name=$(basename "$wasm" .wasm)
             cargo run --release -q -p mln-rs-binary-size -- \

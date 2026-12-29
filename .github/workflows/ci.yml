@@ -560,9 +560,8 @@ jobs:
   # its cache database to the page with its tile workers in Web Workers, each
   # frame compared with the native runner's render of the same view
   # (lavapipe). Twice: the module that draws with WebGPU, and the one that
-  # draws with WebGL2 for browsers without it. Then the C library's browser
-  # packages. The Chromium is Playwright's build, pinned, and runs them all on
-  # the SwiftShader it bundles.
+  # draws with WebGL2 for browsers without it.
+  # The raw Wasm packages also run a transport check in Node.
   web:
     name: web
     needs: [plan, spirv]
@@ -610,24 +609,11 @@ jobs:
           MLN_WASM_KEEP_NAMES_DIR: ${{ runner.temp }}/wasm-named
         run: mise run web:build --profile release
 
-      # A CJK font for the browser's sans-serif, in which the C library's
-      # check draws its CJK label: the runner has none.
-      - name: Install a CJK font
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends fonts-wqy-microhei
-
-      # The C library's browser package, one per backend, driven through its
-      # raw C ABI from a Web Worker (ffi/c/web-check). WebGPU builds
-      # release (reusing the compiled release crates from web:check) so we
-      # measure maplibre_native_c's shipping WASM size; GL stays on dev-opt to
-      # avoid a second fat-LTO link.
-      - name: Check the C library's packages
+      - name: Check the Wasm packages
         env:
           MLN_WASM_KEEP_NAMES_DIR: ${{ runner.temp }}/wasm-named
         run:
-          mise run c-web:check --profile release webgpu && mise run c-web:check
-          gl
+          mise run wasm:check --profile release webgpu && mise run wasm:check gl
 
       - name: Measure WASM binary sizes
         if: >-
@@ -643,7 +629,7 @@ jobs:
           done
           if [[ -d examples/web/dist ]]; then
             mkdir -p examples/web/dist/size
-            for json in "$RUNNER_TEMP/size-wasm"/maplibre_native_c*.json "$RUNNER_TEMP/size-wasm"/mln_web_shaper*.json; do
+            for json in "$RUNNER_TEMP/size-wasm"/mln_wasm*.json "$RUNNER_TEMP/size-wasm"/mln_web_shaper*.json; do
               [[ -f "$json" ]] || continue
               cp "$json" examples/web/dist/size/
             done
@@ -719,9 +705,9 @@ jobs:
           MLN_WASM_KEEP_NAMES_DIR: ${{ runner.temp }}/wasm-named
         run: |
           mise run web:build --profile release
-          mise run c-web:build --profile release webgpu
+          mise run wasm:build --profile release webgpu
           mkdir -p examples/web/dist/size
-          for wasm in "$RUNNER_TEMP/wasm-named"/maplibre_native_c*.wasm "$RUNNER_TEMP/wasm-named"/mln_web_shaper*.wasm; do
+          for wasm in "$RUNNER_TEMP/wasm-named"/mln_wasm*.wasm "$RUNNER_TEMP/wasm-named"/mln_web_shaper*.wasm; do
             [[ -f "$wasm" ]] || continue
             name=$(basename "$wasm" .wasm)
             cargo run --profile dev-opt -q -p mln-rs-binary-size -- \

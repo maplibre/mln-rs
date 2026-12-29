@@ -8,6 +8,7 @@
 #include "support/delivery.h"
 #include "support/frames.h"
 #include "support/host_graphics.h"
+#include "support/logging.h"
 #include "support/test_support.h"
 
 // The Dart_CObject integer type that a wake posts.
@@ -91,13 +92,9 @@ static void dart_wakes_post_zero_per_wake_and_one_on_release(void) {
 // Creates a map that the handle fixtures do not record, for a case that hands
 // it to an owner token.
 static mln_map create_untracked_map(mln_runtime runtime) {
-  mln_test_completion completion = mln_test_completion_default(0);
-  const mln_map_create_options options = mln_test_map_options();
+  const mln_msg_create_map options = mln_test_map_options();
   mln_map map = MLN_HANDLE_NULL;
-  MLN_TEST_OK(mln_runtime_create_map(
-    runtime, &options, &map, &completion.descriptor, NULL
-  ));
-  MLN_TEST_OK(mln_test_completion_settle(&completion));
+  MLN_TEST_OK(mln_test_map_create_status(runtime, &options, &map));
   TEST_ASSERT_NOT_EQUAL_UINT64(MLN_HANDLE_NULL, map);
   return map;
 }
@@ -136,17 +133,16 @@ typedef struct finalization_failure_probe {
 } finalization_failure_probe;
 
 static void record_finalization_failure(
-  void* user_data, mln_log_severity severity, mln_log_event event, int64_t code,
-  mln_buffer_view message
+  void* context, const mln_msg_log_record* record
 ) {
-  (void)code;
-  finalization_failure_probe* probe = user_data;
-  // Lent text is NUL-terminated after its bytes.
-  const char* text = message.data;
-  if (strstr(text, "owner finalization failed") != NULL) {
-    probe->severity = severity;
-    probe->event = event;
-    snprintf(probe->message, sizeof(probe->message), "%s", text);
+  finalization_failure_probe* probe = context;
+  if (mln_test_log_contains(record, "owner finalization failed")) {
+    probe->severity = record->severity;
+    probe->event = record->event;
+    snprintf(
+      probe->message, sizeof(probe->message), "%.*s", (int)record->message.size,
+      (const char*)record->message.data
+    );
     atomic_fetch_add(&probe->errors, 1);
   }
 }
@@ -161,23 +157,20 @@ static void a_failed_finalization_logs_one_error(void) {
   void* token = mln_binding_owner_token_create(not_a_handle);
   TEST_ASSERT_NOT_NULL(token);
 
-  // Error records are synchronous under the default async mask.
-  const mln_log_handler handler = {
-    .size = sizeof(mln_log_handler),
-    .callback = record_finalization_failure,
-    .user_data = &probe,
-  };
-  MLN_TEST_OK(mln_log_set_callback(&handler, NULL));
+  static mln_test_logs logs;
+  mln_test_start_logs(
+    &logs, record_finalization_failure, &probe, (mln_msg_log_severities){0}
+  );
   mln_binding_owner_finalize(token);
-  MLN_TEST_OK(mln_log_set_callback(NULL, NULL));
+  mln_test_end_logs(&logs);
 
   TEST_ASSERT_EQUAL_UINT32(1, atomic_load(&probe.errors));
   TEST_ASSERT_EQUAL_UINT32(MLN_LOG_SEVERITY_ERROR, probe.severity);
   TEST_ASSERT_EQUAL_UINT32(MLN_LOG_EVENT_GENERAL, probe.event);
   char expected[64];
   snprintf(
-    expected, sizeof(expected), "handle=%llu status=",
-    (unsigned long long)not_a_handle
+    expected, sizeof(expected),
+    "handle=%llu status=", (unsigned long long)not_a_handle
   );
   TEST_ASSERT_NOT_NULL(strstr(probe.message, expected));
 }
@@ -196,38 +189,38 @@ static void an_acquired_frame_token_discards_before_or_after_its_map(void) {
     TEST_ASSERT_TRUE(mln_test_render_fixture_create_borrowed(map, &fixture));
 
     mln_test_render_demand_forced(&fixture, 1);
-    mln_render_frame_batch batch = mln_test_render_wait_for_results(&fixture);
-    mln_handle_dispose(batch, NULL);
+    mln_test_frame_batch* batch = mln_test_render_wait_for_results(&fixture);
+    mln_test_free_frames(batch);
 
     mln_acquired_frame frame = MLN_HANDLE_NULL;
-    MLN_TEST_OK(mln_map_acquire_frame(fixture.map, &frame, NULL));
+    MLN_TEST_OK(mln_test_acquire_frame(fixture.map, &frame, NULL));
     TEST_ASSERT_NOT_EQUAL_UINT64(MLN_HANDLE_NULL, frame);
 
     void* frame_token = mln_binding_owner_token_create(frame);
     TEST_ASSERT_NOT_NULL(frame_token);
 
-    const mln_log_handler handler = {
-      .size = sizeof(mln_log_handler),
-      .callback = record_finalization_failure,
-      .user_data = &probe,
-    };
-    MLN_TEST_OK(mln_log_set_callback(&handler, NULL));
+    static mln_test_logs logs;
+    mln_test_start_logs(
+      &logs, record_finalization_failure, &probe, (mln_msg_log_severities){0}
+    );
     if (map_first) {
       void* map_token = mln_binding_owner_token_create(fixture.map);
       TEST_ASSERT_NOT_NULL(map_token);
       mln_binding_owner_finalize(map_token);
     }
     mln_binding_owner_finalize(frame_token);
-    MLN_TEST_OK(mln_log_set_callback(NULL, NULL));
+    mln_test_end_logs(&logs);
 
     TEST_ASSERT_EQUAL_UINT32(0, atomic_load(&probe.errors));
-    mln_render_frame_result result = {.size = sizeof(mln_render_frame_result)};
+    mln_msg_frame_result result = {0};
+    mln_rpc_client result_client = {0};
     MLN_TEST_INVALID_STATE(
-      mln_acquired_frame_get_result(frame, &result, NULL)
+      mln_rpc_acquired_frame_result(&result_client, frame, &result, NULL)
     );
+    mln_rpc_close(&result_client);
     if (!map_first) {
-      mln_render_snapshot snapshot = {.size = sizeof(mln_render_snapshot)};
-      MLN_TEST_OK(mln_map_get_render_snapshot(fixture.map, &snapshot, NULL));
+      mln_msg_render_snapshot snapshot = {0};
+      MLN_TEST_OK(mln_test_render_snapshot(fixture.map, &snapshot, NULL));
       TEST_ASSERT_EQUAL_UINT32(0, snapshot.acquired_frame_count);
     }
 

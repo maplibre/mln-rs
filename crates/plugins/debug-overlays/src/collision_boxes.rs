@@ -30,7 +30,7 @@ const PROPERTIES: &[PropertyDesc<'static>] = &[
 /// Register it on an in-process registry with
 /// `RegistryBuilder::add_layer_plugin(CollisionBoxesPlugin::new())` or over
 /// the C Plugin ABI with
-/// `mln_plugin_c::RegistryBuilder::register_layer(CollisionBoxesPlugin::new())`.
+/// `mln_plugin_guest::PluginRegistrar::register_layer(CollisionBoxesPlugin::new())`.
 #[derive(Debug, Default)]
 pub struct CollisionBoxesPlugin {
     program: Option<Program>,

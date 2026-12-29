@@ -185,7 +185,7 @@ impl<'a> StyleView<'a> {
 }
 
 /// Host-agnostic registration surface implemented by both in-process
-/// (`mln_engine::RegistryBuilder`) and C ABI (`mln_plugin_c::RegistryBuilder`)
+/// (`mln_engine::RegistryBuilder`) and C ABI (`mln_plugin_guest::PluginRegistrar`)
 /// registry builders.
 pub trait PluginRegistrar {
     /// Registers a sprite type, unique within this registry.

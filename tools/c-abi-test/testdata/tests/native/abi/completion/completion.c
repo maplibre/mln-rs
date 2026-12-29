@@ -1,70 +1,8 @@
 // One-shot completions: when they run and release, and how discarded commands
 // are fenced by a later completion.
 
-#include "support/camera.h"
 #include "support/frames.h"
 #include "support/test_support.h"
-
-typedef struct callback_probe {
-  atomic_uint calls;
-  atomic_int releases;
-  atomic_int status;
-} callback_probe;
-
-static void record_completion(
-  void* user_data, const mln_completion_result* result
-) {
-  callback_probe* probe = user_data;
-  atomic_store(&probe->status, result->status);
-  atomic_fetch_add(&probe->calls, 1);
-}
-
-static void record_release(void* user_data) {
-  callback_probe* probe = user_data;
-  atomic_fetch_add(&probe->releases, 1);
-}
-
-static mln_completion probed_completion(callback_probe* probe) {
-  return (mln_completion){
-    .size = sizeof(mln_completion),
-    .callback = record_completion,
-    .user_data = probe,
-    .release_user_data = record_release,
-  };
-}
-
-static void an_accepted_completion_runs_and_releases_exactly_once(void) {
-  mln_runtime runtime = mln_test_create_runtime();
-  callback_probe probe = {0};
-  atomic_init(&probe.status, MLN_STATUS_INVALID_STATE);
-  mln_completion completion = probed_completion(&probe);
-
-  const mln_map_create_options options = mln_test_map_options();
-  mln_map map = MLN_HANDLE_NULL;
-  MLN_TEST_OK(
-    mln_runtime_create_map(runtime, &options, &map, &completion, NULL)
-  );
-  TEST_ASSERT_NOT_EQUAL_UINT64(MLN_HANDLE_NULL, map);
-  TEST_ASSERT_TRUE(mln_test_wait_for_count(&probe.releases, 1));
-  TEST_ASSERT_EQUAL_UINT32(1, atomic_load(&probe.calls));
-  MLN_TEST_OK(atomic_load(&probe.status));
-  mln_test_destroy_map(map);
-  mln_test_destroy_runtime(runtime);
-}
-
-static void a_rejected_submission_leaves_callback_state_with_the_caller(void) {
-  callback_probe probe = {0};
-  mln_completion completion = probed_completion(&probe);
-  const mln_map_create_options options = mln_test_map_options();
-  mln_map map = MLN_HANDLE_NULL;
-
-  MLN_TEST_INVALID(
-    mln_runtime_create_map(MLN_HANDLE_NULL, &options, &map, &completion, NULL)
-  );
-  TEST_ASSERT_EQUAL_UINT64(MLN_HANDLE_NULL, map);
-  TEST_ASSERT_EQUAL_UINT32(0, atomic_load(&probe.calls));
-  TEST_ASSERT_EQUAL_INT(0, atomic_load(&probe.releases));
-}
 
 static void discarded_commands_publish_state_and_events_before_a_later_query(
   void
@@ -75,43 +13,28 @@ static void discarded_commands_publish_state_and_events_before_a_later_query(
   MLN_TEST_OK(mln_test_map_fence(map));
   mln_test_drain_all(runtime);
 
-  mln_map_snapshot before = {.size = sizeof(before)};
-  MLN_TEST_OK(mln_map_get_snapshot(map, &before, NULL));
-  const mln_logical_extent extent = {
+  mln_view_map_snapshot before = {0};
+  MLN_TEST_OK(mln_test_snapshot(map, &before, NULL));
+  const mln_msg_logical_extent extent = {
     .width = 96, .height = 80, .scale_factor = 1.0
   };
-  mln_camera_update camera = {
-    .size = sizeof(mln_camera_update),
-    .camera = {.size = sizeof(mln_camera_options)}
-  };
-  mln_test_transition_end end;
-  mln_test_transition_end_init(&end);
-  camera.animation.end_handler = mln_test_transition_end_handler(&end);
-  camera.camera.fields = MLN_CAMERA_OPTION_ZOOM;
-  camera.camera.zoom = 4;
-  const mln_map_options tile = {
-    .size = sizeof(tile),
-    .fields = MLN_MAP_OPTION_PREFETCH_ZOOM_DELTA,
-    .prefetch_zoom_delta = 2
-  };
-  MLN_TEST_OK(mln_map_resize(map, extent, NULL, NULL));
-  MLN_TEST_OK(mln_map_set_options(map, &tile, NULL, NULL));
-  MLN_TEST_OK(mln_map_update_camera(map, &camera, NULL, NULL));
-  MLN_TEST_OK(mln_map_request_repaint(map, NULL, NULL));
+  const mln_msg_camera_update camera = {.camera.zoom = {true, 4}};
+  const mln_msg_map_settings tile = {.prefetch_zoom_delta = {true, 2}};
+  MLN_TEST_OK(mln_test_resize(map, extent, NULL));
+  MLN_TEST_OK(mln_test_submit_settings(map, tile, NULL));
+  MLN_TEST_RPC_DISCARD(mln_rpc_update_camera(&client, map, camera, 0, 0, NULL));
+  MLN_TEST_OK(mln_test_map_request_repaint(map));
   MLN_TEST_OK(mln_test_map_fence(map));
 
-  TEST_ASSERT_TRUE(mln_test_wait_transition_end(&end));
-  mln_map_snapshot after = {.size = sizeof(after)};
-  MLN_TEST_OK(mln_map_get_snapshot(map, &after, NULL));
+  mln_view_map_snapshot after = {0};
+  MLN_TEST_OK(mln_test_snapshot(map, &after, NULL));
   TEST_ASSERT_GREATER_THAN_UINT64(before.generation, after.generation);
   TEST_ASSERT_EQUAL_UINT32(96, after.view.extent.width);
   TEST_ASSERT_EQUAL_UINT32(80, after.view.extent.height);
   TEST_ASSERT_EQUAL_UINT32(2, after.tile.prefetch_zoom_delta);
-  mln_camera observed;
-  MLN_TEST_OK(mln_test_map_get_camera(map, &observed));
-  TEST_ASSERT_EQUAL_DOUBLE(4, observed.zoom);
+  TEST_ASSERT_EQUAL_DOUBLE(4, after.view.camera.zoom);
   TEST_ASSERT_GREATER_THAN_size_t(
-    0, mln_test_drain_counting(runtime, MLN_RUNTIME_EVENT_MAP_CAMERA_DID_CHANGE)
+    0, mln_test_drain_counting(runtime, MLN_EVENT_KIND_MAP_CAMERA_DID_CHANGE)
   );
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
@@ -120,24 +43,16 @@ static void discarded_commands_publish_state_and_events_before_a_later_query(
 static void a_later_command_completion_fences_discarded_commands(void) {
   mln_runtime runtime = mln_test_create_runtime();
   mln_map map = mln_test_create_map(runtime);
-  const mln_map_options tile = {
-    .size = sizeof(tile),
-    .fields = MLN_MAP_OPTION_PREFETCH_ZOOM_DELTA,
-    .prefetch_zoom_delta = 2
-  };
-  MLN_TEST_OK(mln_map_set_options(
-    map,
-    &(mln_map_options){
-      .size = sizeof(mln_map_options),
-      .fields = MLN_MAP_OPTION_EVENT_MASK,
-      .event_mask = 0
-    },
-    NULL, NULL
+  const mln_msg_map_settings tile = {.prefetch_zoom_delta = {true, 2}};
+  MLN_TEST_OK(mln_test_submit_settings(
+    map, (mln_msg_map_settings){.event_mask = {true, 0}}, NULL
   ));
-  MLN_TEST_OK(mln_map_set_options(map, &tile, NULL, NULL));
-  MLN_TEST_AWAIT_OK(mln_map_request_repaint(map, &completion.descriptor, NULL));
-  mln_map_snapshot snapshot = {.size = sizeof(snapshot)};
-  MLN_TEST_OK(mln_map_get_snapshot(map, &snapshot, NULL));
+  MLN_TEST_OK(mln_test_submit_settings(map, tile, NULL));
+  MLN_TEST_RPC_OK(
+    mln_rpc_request_repaint(&rpc.client, map, rpc.mailbox, 1, NULL)
+  );
+  mln_view_map_snapshot snapshot = {0};
+  MLN_TEST_OK(mln_test_snapshot(map, &snapshot, NULL));
   TEST_ASSERT_EQUAL_UINT64(0, snapshot.event_mask);
   TEST_ASSERT_EQUAL_UINT32(2, snapshot.tile.prefetch_zoom_delta);
   mln_test_destroy_map(map);
@@ -148,19 +63,11 @@ static void discarded_commands_keep_synchronous_validation(void) {
   mln_runtime runtime = mln_test_create_runtime();
   mln_map map = mln_test_create_map(runtime);
   mln_diagnostic diagnostic = {.size = sizeof(diagnostic)};
-  MLN_TEST_INVALID(mln_map_set_options(
-    map,
-    &(mln_map_options){
-      .size = sizeof(mln_map_options),
-      .fields = MLN_MAP_OPTION_EVENT_MASK,
-      .event_mask = UINT64_MAX
-    },
-    NULL, &diagnostic
+  MLN_TEST_INVALID(mln_test_submit_settings(
+    map, (mln_msg_map_settings){.event_mask = {true, UINT64_MAX}}, &diagnostic
   ));
   TEST_ASSERT_NOT_NULL(strstr(diagnostic.message, "mask"));
-  MLN_TEST_INVALID(mln_map_resize(map, (mln_logical_extent){0}, NULL, NULL));
-  mln_completion undersized = {.size = sizeof(mln_completion) - 1};
-  MLN_TEST_INVALID(mln_map_request_repaint(map, &undersized, NULL));
+  MLN_TEST_INVALID(mln_test_resize(map, (mln_msg_logical_extent){0}, NULL));
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
 }
@@ -168,16 +75,16 @@ static void discarded_commands_keep_synchronous_validation(void) {
 static void queries_operations_and_lifecycle_require_a_completion(void) {
   mln_runtime runtime = mln_test_create_runtime();
   mln_map map = mln_test_create_map(runtime);
-  MLN_TEST_INVALID(mln_map_get_camera(map, NULL, NULL));
-  MLN_TEST_INVALID(mln_map_get_loaded_style_json(map, NULL, NULL));
-  MLN_TEST_INVALID(mln_map_request_still_image(map, NULL, NULL));
-  MLN_TEST_INVALID(
-    mln_runtime_set_maximum_ambient_cache_size(runtime, 0, NULL, NULL)
-  );
   mln_map created = MLN_HANDLE_NULL;
-  MLN_TEST_INVALID(mln_runtime_create_map(runtime, NULL, &created, NULL, NULL));
-  MLN_TEST_INVALID(mln_map_release(map, NULL, NULL));
-  MLN_TEST_INVALID(mln_runtime_release(runtime, NULL, NULL));
+  mln_rpc_client client = {0};
+  MLN_TEST_INVALID(mln_rpc_camera(&client, map, 0, 0, NULL));
+  MLN_TEST_INVALID(mln_rpc_request_still_image(&client, map, 0, 0, NULL));
+  MLN_TEST_INVALID(mln_rpc_create_map(
+    &client, runtime, mln_test_map_options(), 0, 0, &created, NULL
+  ));
+  MLN_TEST_INVALID(mln_rpc_release_map(&client, map, 0, 0, NULL));
+  MLN_TEST_INVALID(mln_rpc_release_runtime(&client, runtime, 0, 0, NULL));
+  mln_rpc_close(&client);
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
 }
@@ -188,21 +95,15 @@ static void a_session_barrier_fences_a_discarded_resize(void) {
   mln_test_render_prepare_map(map);
   mln_test_render_fixture fixture = {0};
   TEST_ASSERT_TRUE(mln_test_render_fixture_create_offscreen(map, &fixture));
-  mln_render_snapshot before = {.size = sizeof(before)};
-  MLN_TEST_OK(mln_map_get_render_snapshot(fixture.map, &before, NULL));
+  mln_msg_render_snapshot before = {0};
+  MLN_TEST_OK(mln_test_render_snapshot(fixture.map, &before, NULL));
   const mln_logical_size extent = {.width = 96, .height = 80};
-  MLN_TEST_OK(mln_map_resize(
-    fixture.map, mln_test_render_extent(fixture.map, extent), NULL,
-    NULL
+  MLN_TEST_OK(mln_test_resize(
+    fixture.map, mln_test_render_extent(fixture.map, extent), NULL
   ));
-  MLN_TEST_RENDER_AWAIT(
-    MLN_STATUS_OK, &fixture,
-    mln_map_render_barrier(fixture.map, &completion.descriptor, NULL)
-  );
-  mln_render_snapshot snapshot = {.size = sizeof(snapshot)};
-  MLN_TEST_OK(
-    mln_map_get_render_snapshot(fixture.map, &snapshot, NULL)
-  );
+  MLN_TEST_OK(mln_test_render_run(&fixture, mln_rpc_render_barrier));
+  mln_msg_render_snapshot snapshot = {0};
+  MLN_TEST_OK(mln_test_render_snapshot(fixture.map, &snapshot, NULL));
   TEST_ASSERT_EQUAL_UINT32(96, snapshot.extent.width);
   TEST_ASSERT_EQUAL_UINT32(80, snapshot.extent.height);
   TEST_ASSERT_EQUAL_UINT64(before.generation + 1, snapshot.generation);
@@ -212,8 +113,6 @@ static void a_session_barrier_fences_a_discarded_resize(void) {
 }
 
 MLN_TEST_GROUP {
-  RUN_TEST(an_accepted_completion_runs_and_releases_exactly_once);
-  RUN_TEST(a_rejected_submission_leaves_callback_state_with_the_caller);
   RUN_TEST(discarded_commands_publish_state_and_events_before_a_later_query);
   RUN_TEST(a_later_command_completion_fences_discarded_commands);
   RUN_TEST(discarded_commands_keep_synchronous_validation);

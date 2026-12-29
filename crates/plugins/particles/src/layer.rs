@@ -26,7 +26,7 @@ pub const LAYER_TYPE: &str = "org.maplibre.mlnrs.plugin.particle-overlay";
 /// Register it on an in-process registry with
 /// `RegistryBuilder::add_layer_plugin(ParticleOverlayPlugin::new())` (or
 /// [`crate::register`]) or over the C Plugin ABI with
-/// `mln_plugin_c::RegistryBuilder::register_layer(ParticleOverlayPlugin::new())`.
+/// `mln_plugin_guest::PluginRegistrar::register_layer(ParticleOverlayPlugin::new())`.
 #[derive(Debug, Default)]
 pub struct ParticleOverlayPlugin {
     /// Set by [`LayerPlugin::init`].

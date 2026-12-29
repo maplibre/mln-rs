@@ -5,6 +5,7 @@
 
 #include <math.h>
 
+#include "support/frames.h"
 #include "support/map.h"
 #include "support/resources.h"
 #include "support/style.h"
@@ -81,13 +82,13 @@ static unsigned int named_layers(const mln_test_feature_list* list) {
   return found;
 }
 
-static const mln_screen_point crossing_line[] = {
+static const mln_msg_wire_screen_point crossing_line[] = {
   {.x = 4, .y = 32}, {.x = 60, .y = 32}
 };
 
 typedef struct rendered_row {
   const char* label;
-  mln_rendered_query_geometry geometry;
+  mln_msg_query_geometry geometry;
   const char* layer;
   const char* filter;
   size_t count;
@@ -106,37 +107,43 @@ static void rendered_queries_select_by_geometry_layer_and_filter(void) {
 
   const rendered_row rows[] = {
     {"a point on the east circle hits it in both layers",
-     {.size = sizeof(mln_rendered_query_geometry),
-      .type = MLN_RENDERED_QUERY_GEOMETRY_TYPE_POINT,
-      .data = {.point = {.x = 46, .y = 32}}},
+     {.kind = MLN_QUERY_GEOMETRY_POINT,
+      .data = {.point_value = {.x = 46, .y = 32}}},
      NULL,
      NULL,
      2,
      EAST,
      CIRCLES | HALOS},
     {"a layer ID narrows a hit to that layer",
-     {.size = sizeof(mln_rendered_query_geometry),
-      .type = MLN_RENDERED_QUERY_GEOMETRY_TYPE_POINT,
-      .data = {.point = {.x = 46, .y = 32}}},
+     {.kind = MLN_QUERY_GEOMETRY_POINT,
+      .data = {.point_value = {.x = 46, .y = 32}}},
      "circles",
      NULL,
      1,
      EAST,
      CIRCLES},
     {"a filter keeps the matching feature",
-     {.size = sizeof(mln_rendered_query_geometry),
-      .type = MLN_RENDERED_QUERY_GEOMETRY_TYPE_BOX,
-      .data = {.box = {.min = {.x = 0, .y = 0}, .max = {.x = 64, .y = 64}}}},
+     {.kind = MLN_QUERY_GEOMETRY_BOX,
+      .data =
+        {.box_value = {.min = {.x = 0, .y = 0}, .max = {.x = 64, .y = 64}}}},
      "circles",
      "[\"==\",[\"get\",\"kind\"],\"a\"]",
      1,
      WEST,
      CIRCLES},
-    {"a box past every edge is clipped to the viewport",
-     {.size = sizeof(mln_rendered_query_geometry),
-      .type = MLN_RENDERED_QUERY_GEOMETRY_TYPE_BOX,
+    {"an empty filter is no filter",
+     {.kind = MLN_QUERY_GEOMETRY_BOX,
       .data =
-        {.box =
+        {.box_value = {.min = {.x = 0, .y = 0}, .max = {.x = 64, .y = 64}}}},
+     "circles",
+     "",
+     2,
+     WEST | EAST,
+     CIRCLES},
+    {"a box past every edge is clipped to the viewport",
+     {.kind = MLN_QUERY_GEOMETRY_BOX,
+      .data =
+        {.box_value =
            {.min = {.x = -4096, .y = -4096}, .max = {.x = 4096, .y = 4096}}}},
      "circles",
      NULL,
@@ -144,27 +151,26 @@ static void rendered_queries_select_by_geometry_layer_and_filter(void) {
      WEST | EAST,
      CIRCLES},
     {"a box with swapped corners is normalized",
-     {.size = sizeof(mln_rendered_query_geometry),
-      .type = MLN_RENDERED_QUERY_GEOMETRY_TYPE_BOX,
-      .data = {.box = {.min = {.x = 64, .y = 40}, .max = {.x = 36, .y = 24}}}},
+     {.kind = MLN_QUERY_GEOMETRY_BOX,
+      .data =
+        {.box_value = {.min = {.x = 64, .y = 40}, .max = {.x = 36, .y = 24}}}},
      "circles",
      NULL,
      1,
      EAST,
      CIRCLES},
     {"a box beyond the viewport finds nothing",
-     {.size = sizeof(mln_rendered_query_geometry),
-      .type = MLN_RENDERED_QUERY_GEOMETRY_TYPE_BOX,
-      .data = {.box = {.min = {.x = 100, .y = 0}, .max = {.x = 200, .y = 64}}}},
+     {.kind = MLN_QUERY_GEOMETRY_BOX,
+      .data =
+        {.box_value = {.min = {.x = 100, .y = 0}, .max = {.x = 200, .y = 64}}}},
      NULL,
      NULL,
      0,
      0,
      0},
     {"a line string through both circles hits both",
-     {.size = sizeof(mln_rendered_query_geometry),
-      .type = MLN_RENDERED_QUERY_GEOMETRY_TYPE_LINE_STRING,
-      .data = {.line_string = {.points = crossing_line, .point_count = 2}}},
+     {.kind = MLN_QUERY_GEOMETRY_LINE_STRING,
+      .data = {.line_string_value = {crossing_line, 2}}},
      "circles",
      NULL,
      2,
@@ -173,20 +179,16 @@ static void rendered_queries_select_by_geometry_layer_and_filter(void) {
   };
   for (size_t index = 0; index < sizeof(rows) / sizeof(rows[0]); index += 1) {
     const rendered_row* row = &rows[index];
-    mln_rendered_feature_query_options options = {
-      .size = sizeof(mln_rendered_feature_query_options)
-    };
+    mln_msg_query_options options = {0};
     const mln_buffer_view layer = row->layer == NULL
                                     ? (mln_buffer_view){0}
                                     : mln_buffer_view_from_cstr(row->layer);
     if (row->layer != NULL) {
-      options.fields = MLN_RENDERED_FEATURE_QUERY_OPTION_LAYER_IDS;
-      options.layer_ids = &layer;
-      options.layer_id_count = 1;
+      options.layer_ids = (mln_msg_option_vec_string){true, {&layer, 1}};
     }
     if (row->filter != NULL) {
-      options.fields |= MLN_RENDERED_FEATURE_QUERY_OPTION_FILTER;
-      options.filter = mln_json_value_from_cstr(row->filter);
+      options.filter =
+        (mln_msg_option_json_input){true, mln_json_cstr(row->filter)};
     }
     const mln_test_feature_list list =
       mln_test_style_query_rendered_with(&fixture, &row->geometry, &options);
@@ -220,104 +222,6 @@ static void rendered_queries_select_by_geometry_layer_and_filter(void) {
   mln_test_destroy_runtime(runtime);
 }
 
-// A rendered or source query, submitted with one of its inputs broken.
-typedef struct query_call {
-  mln_rendered_query_geometry geometry;
-  mln_rendered_feature_query_options rendered;
-  mln_source_feature_query_options source;
-  mln_buffer_view source_id;
-  bool source_query;
-} query_call;
-
-static const mln_buffer_view no_bytes_layer = {.data = NULL, .size = 1};
-static const mln_buffer_view unparsable_filter = MLN_BUFFER_LITERAL("[\"==\"");
-
-static void undersized_geometry(void* call) {
-  ((query_call*)call)->geometry.size = sizeof(mln_rendered_query_geometry) - 1;
-}
-static void unknown_geometry_type(void* call) {
-  ((query_call*)call)->geometry.type = 99;
-}
-static void non_finite_point(void* call) {
-  ((query_call*)call)->geometry.data.point.x = (double)INFINITY;
-}
-static void empty_line_string(void* call) {
-  ((query_call*)call)->geometry = (mln_rendered_query_geometry){
-    .size = sizeof(mln_rendered_query_geometry),
-    .type = MLN_RENDERED_QUERY_GEOMETRY_TYPE_LINE_STRING,
-    .data = {.line_string = {.points = crossing_line, .point_count = 0}}
-  };
-}
-static void null_line_string_points(void* call) {
-  ((query_call*)call)->geometry = (mln_rendered_query_geometry){
-    .size = sizeof(mln_rendered_query_geometry),
-    .type = MLN_RENDERED_QUERY_GEOMETRY_TYPE_LINE_STRING,
-    .data = {.line_string = {.points = NULL, .point_count = 2}}
-  };
-}
-static void undersized_rendered_options(void* call) {
-  ((query_call*)call)->rendered.size =
-    sizeof(mln_rendered_feature_query_options) - 1;
-}
-static void unknown_rendered_field(void* call) {
-  ((query_call*)call)->rendered.fields = UINT32_C(1) << 31;
-}
-static void null_layer_ids(void* call) {
-  query_call* query = call;
-  query->rendered.fields = MLN_RENDERED_FEATURE_QUERY_OPTION_LAYER_IDS;
-  query->rendered.layer_id_count = 1;
-}
-static void layer_id_without_bytes(void* call) {
-  query_call* query = call;
-  query->rendered.fields = MLN_RENDERED_FEATURE_QUERY_OPTION_LAYER_IDS;
-  query->rendered.layer_ids = &no_bytes_layer;
-  query->rendered.layer_id_count = 1;
-}
-static void unparsable_rendered_filter(void* call) {
-  query_call* query = call;
-  query->rendered.fields |= MLN_RENDERED_FEATURE_QUERY_OPTION_FILTER;
-  query->rendered.filter = mln_json_value_from_text(unparsable_filter);
-}
-static void source_query(void* call) {
-  ((query_call*)call)->source_query = true;
-}
-static void empty_source_id(void* call) {
-  query_call* query = call;
-  query->source_query = true;
-  query->source_id = (mln_buffer_view){.data = "", .size = 0};
-}
-static void source_id_without_bytes(void* call) {
-  query_call* query = call;
-  query->source_query = true;
-  query->source_id = (mln_buffer_view){.data = NULL, .size = 1};
-}
-static void undersized_source_options(void* call) {
-  query_call* query = call;
-  query->source_query = true;
-  query->source.size = sizeof(mln_source_feature_query_options) - 1;
-}
-static void unknown_source_field(void* call) {
-  query_call* query = call;
-  query->source_query = true;
-  query->source.fields = UINT32_C(1) << 31;
-}
-
-static mln_status submit_query(
-  void* context, const void* descriptor, mln_diagnostic* diagnostic
-) {
-  const mln_map session = *(const mln_map*)context;
-  const query_call* call = descriptor;
-  mln_completion completion = mln_test_discard_completion();
-  if (call->source_query) {
-    return mln_map_query_source_features(
-      session, call->source_id, &call->source, &completion, diagnostic
-    );
-  }
-  return mln_map_query_rendered_features(
-    session, &call->geometry, &call->rendered, &completion, diagnostic
-  );
-}
-
 // One MVT tile with two layers, "points" and "labels", each holding one point
 // feature at the tile's center: ID 1 in "points" and ID 2 in "labels". Each
 // layer is version 2 with extent 4096, and its feature is a MoveTo of (2048,
@@ -332,17 +236,19 @@ static const uint8_t two_layer_tile[] = {
 
 typedef struct query_fetch_state {
   atomic_int fetches;
-  _Atomic mln_tile_request root_request;
+  _Atomic uint64_t root_request;
 } query_fetch_state;
 
 static void hold_root_fetch(
-  void* user_data, const mln_plugin_tile_fetch_info* info,
-  mln_tile_request request
+  void* user_data, const mln_view_notice* notice, mln_buffer_view bulk
 ) {
+  (void)bulk;
+  uint64_t request;
+  const mln_msg_tile_fetch* info = mln_test_tile_fetch(notice, &request);
+  if (!info) return;
   query_fetch_state* state = user_data;
-  if (info->tile_id.z == 0) {
-    const mln_tile_request previous =
-      atomic_exchange(&state->root_request, request);
+  if (info->tile.tile_id.z == 0) {
+    const uint64_t previous = atomic_exchange(&state->root_request, request);
     if (previous != MLN_HANDLE_NULL) {
       mln_handle_dispose(previous, NULL);
     }
@@ -370,12 +276,8 @@ static bool both_layers_loaded(void* context) {
   const mln_buffer_view layers[] = {
     MLN_BUFFER_LITERAL("points"), MLN_BUFFER_LITERAL("labels")
   };
-  mln_source_feature_query_options query = {
-    .size = sizeof(mln_source_feature_query_options)
-  };
-  query.fields = MLN_SOURCE_FEATURE_QUERY_OPTION_SOURCE_LAYER_IDS;
-  query.source_layer_ids = layers;
-  query.source_layer_id_count = 2;
+  mln_msg_query_options query = {0};
+  query.layer_ids = (mln_msg_option_vec_string){true, {layers, 2}};
   const mln_test_feature_list list =
     mln_test_style_query_source_with(wait->fixture, "tiles", &query);
   return list.status == MLN_STATUS_OK && list.count == 2;
@@ -398,42 +300,41 @@ static void source_queries_read_the_named_source_layers(void) {
 
   mln_registry_builder builder = MLN_HANDLE_NULL;
   mln_registry registry = MLN_HANDLE_NULL;
-  MLN_TEST_OK(mln_registry_builder_create(true, &builder, NULL));
-  const mln_plugin_source_type_options source_options = {
-    .size = sizeof(mln_plugin_source_type_options),
+  builder = mln_test_create_registry_builder(true);
+  const mln_msg_tile_source source_options = {
     .name = MLN_BUFFER_LITERAL("test.query-vector"),
-    .kind = MLN_PLUGIN_SOURCE_KIND_GEOMETRY,
+    .kind.kind = MLN_TILE_SOURCE_KIND_GEOMETRY
   };
-  const mln_plugin_source_handler handler = {
-    .size = sizeof(mln_plugin_source_handler),
-    .fetch_tile = hold_root_fetch,
-    .user_data = &state,
-  };
-  MLN_TEST_OK(mln_registry_builder_register_source_type(
-    builder, &source_options, &handler, NULL
-  ));
-  MLN_TEST_OK(mln_registry_builder_build(builder, &registry, NULL));
+  mln_test_host tiles;
+  mln_test_host_open(&tiles, hold_root_fetch, &state);
+  MLN_TEST_OK(mln_test_register_tiles(&tiles, builder, source_options));
+  registry = mln_test_build_registry(builder);
   mln_handle_dispose(builder, NULL);
 
-  mln_runtime runtime = mln_test_create_runtime_with_options((mln_runtime_options){
-    .size = sizeof(mln_runtime_options),
-    .registry = registry,
-  });
+  mln_runtime runtime =
+    mln_test_create_runtime_with_options((mln_msg_create_runtime){
+      .registry = {true, registry},
+    });
   mln_handle_dispose(registry, NULL);
   mln_map map = mln_test_create_map(runtime);
   mln_test_load_style_and_wait(map, mln_test_background_style_json);
-  MLN_TEST_AWAIT_OK(mln_map_add_style_source_json(
-    map, MLN_BUFFER_LITERAL("tiles"),
-    MLN_TEST_JSON_VALUE(MLN_BUFFER_LITERAL("{\"type\":\"test.query-vector\"}")),
-    &completion.descriptor, NULL
+  MLN_TEST_RPC_OK(mln_rpc_add_style_source(
+    &rpc.client, map,
+    (mln_msg_add_source){
+      MLN_BUFFER_LITERAL("tiles"),
+      MLN_JSON_LITERAL("{\"type\":\"test.query-vector\"}")
+    },
+    rpc.mailbox, 1, NULL
   ));
-  MLN_TEST_AWAIT_OK(mln_map_add_style_layer_json(
-    map,
-    MLN_TEST_JSON_VALUE(MLN_BUFFER_LITERAL(
-      "{\"id\":\"dots\",\"type\":\"circle\",\"source\":\"tiles\","
-      "\"source-layer\":\"points\"}"
-    )),
-    (mln_buffer_view){0}, &completion.descriptor, NULL
+  MLN_TEST_RPC_OK(mln_rpc_add_style_layer(
+    &rpc.client, map,
+    (mln_msg_add_layer){
+      .json = MLN_JSON_LITERAL(
+        "{\"id\":\"dots\",\"type\":\"circle\",\"source\":\"tiles\","
+        "\"source-layer\":\"points\"}"
+      )
+    },
+    rpc.mailbox, 1, NULL
   ));
   mln_test_render_fixture fixture = {0};
   TEST_ASSERT_TRUE(mln_test_render_fixture_create_offscreen(map, &fixture));
@@ -441,17 +342,12 @@ static void source_queries_read_the_named_source_layers(void) {
   TEST_ASSERT_TRUE(mln_test_style_render_until(
     &fixture, root_fetched, &fetched, "the root tile fetch"
   ));
-  const mln_tile_request req =
-    atomic_exchange(&state.root_request, MLN_HANDLE_NULL);
+  const uint64_t req = atomic_exchange(&state.root_request, MLN_HANDLE_NULL);
   TEST_ASSERT_NOT_EQUAL_UINT64(MLN_HANDLE_NULL, req);
-  const mln_plugin_tile_response tile_response = {
-    .size = sizeof(mln_plugin_tile_response),
-    .kind = MLN_PLUGIN_TILE_RESPONSE_MVT,
-    .data.mvt = {.bytes = mln_test_buffer_view(
-                   two_layer_tile, sizeof(two_layer_tile)
-                 )},
-  };
-  MLN_TEST_OK(mln_tile_request_deliver(req, &tile_response, NULL));
+  MLN_TEST_OK(mln_test_tile_data(
+    req, MLN_TILE_OUTCOME_MVT,
+    mln_test_buffer_view(two_layer_tile, sizeof(two_layer_tile))
+  ));
   source_count loaded = {.fixture = &fixture};
   TEST_ASSERT_TRUE(mln_test_style_render_until(
     &fixture, both_layers_loaded, &loaded, "both source layers"
@@ -466,24 +362,22 @@ static void source_queries_read_the_named_source_layers(void) {
      "[\"==\",[\"id\"],1]",
      1,
      "\"id\":1"},
+    {"an empty filter is no filter", {"points", "labels"}, 2, "", 2, NULL},
   };
   for (size_t index = 0; index < sizeof(rows) / sizeof(rows[0]); index += 1) {
     const source_row* row = &rows[index];
-    mln_source_feature_query_options query = {
-      .size = sizeof(mln_source_feature_query_options)
-    };
+    mln_msg_query_options query = {0};
     mln_buffer_view layers[2] = {0};
     for (size_t layer = 0; layer < row->layer_count; layer += 1) {
       layers[layer] = mln_buffer_view_from_cstr(row->layers[layer]);
     }
     if (row->layer_count != 0) {
-      query.fields = MLN_SOURCE_FEATURE_QUERY_OPTION_SOURCE_LAYER_IDS;
-      query.source_layer_ids = layers;
-      query.source_layer_id_count = row->layer_count;
+      query.layer_ids =
+        (mln_msg_option_vec_string){true, {layers, row->layer_count}};
     }
     if (row->filter != NULL) {
-      query.fields |= MLN_SOURCE_FEATURE_QUERY_OPTION_FILTER;
-      query.filter = mln_json_value_from_cstr(row->filter);
+      query.filter =
+        (mln_msg_option_json_input){true, mln_json_cstr(row->filter)};
     }
     const mln_test_feature_list list =
       mln_test_style_query_source_with(&fixture, "tiles", &query);
@@ -506,6 +400,7 @@ static void source_queries_read_the_named_source_layers(void) {
   mln_test_render_fixture_destroy(&fixture);
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
+  mln_test_host_close(&tiles);
 }
 
 // Three points close enough to form one cluster at every zoom level up to the
@@ -559,20 +454,26 @@ static uint32_t cluster_id_of(const char* feature) {
   return (uint32_t)id;
 }
 
-// Services a cluster query's completion and copies its feature collection
-// into `out`.
-static mln_status finish_cluster_collection(
-  const mln_test_render_fixture* fixture, mln_test_completion* completion,
+static mln_status cluster_collection(
+  const mln_test_render_fixture* fixture, mln_msg_cluster_query input,
   char* out, size_t capacity
 ) {
-  (void)mln_test_render_fixture_finish_operation(fixture, completion);
-  bool found = false;
-  const mln_status status =
-    mln_test_style_finish_text(completion, out, capacity, &found);
-  TEST_ASSERT_TRUE(status != MLN_STATUS_OK || found);
+  mln_test_rpc rpc = mln_test_rpc_open();
+  MLN_TEST_OK(mln_rpc_cluster_features(
+    &rpc.client, fixture->map, input, rpc.mailbox, 1, MLN_TEST_DIAGNOSTIC
+  ));
+  const mln_status status = mln_test_render_rpc_wait(fixture, &rpc);
   if (status == MLN_STATUS_OK) {
+    mln_wire_reader reader = {rpc.reply.message.data, rpc.reply.message.size};
+    mln_buffer_view result;
+    TEST_ASSERT_TRUE(mln_wire_read_string(&reader, &result));
+    TEST_ASSERT_EQUAL_size_t(0, reader.length);
+    TEST_ASSERT_LESS_THAN_size_t(capacity, result.size);
+    memcpy(out, result.data, result.size);
+    out[result.size] = 0;
     TEST_ASSERT_NOT_NULL_MESSAGE(strstr(out, "\"FeatureCollection\""), out);
   }
+  mln_test_rpc_close(&rpc);
   return status;
 }
 
@@ -580,16 +481,10 @@ static mln_status cluster_children(
   const mln_test_render_fixture* fixture, const char* source_id,
   uint32_t cluster_id, char* out, size_t capacity
 ) {
-  mln_test_completion completion = mln_test_completion_buffer_view();
-  MLN_TEST_OK(mln_map_get_cluster_features(
-    fixture->map, mln_buffer_view_from_cstr(source_id), cluster_id,
-    &(mln_cluster_feature_selection){
-      .size = sizeof(mln_cluster_feature_selection),
-      .kind = MLN_CLUSTER_FEATURE_KIND_CHILDREN
-    },
-    &completion.descriptor, MLN_TEST_DIAGNOSTIC
-  ));
-  return finish_cluster_collection(fixture, &completion, out, capacity);
+  const mln_msg_cluster_query input = {
+    .cluster = {mln_buffer_view_from_cstr(source_id), cluster_id}
+  };
+  return cluster_collection(fixture, input, out, capacity);
 }
 
 static mln_status cluster_leaves(
@@ -597,37 +492,31 @@ static mln_status cluster_leaves(
   uint32_t cluster_id, uint32_t limit, uint32_t offset, char* out,
   size_t capacity
 ) {
-  mln_test_completion completion = mln_test_completion_buffer_view();
-  MLN_TEST_OK(mln_map_get_cluster_features(
-    fixture->map, mln_buffer_view_from_cstr(source_id), cluster_id,
-    &(mln_cluster_feature_selection){
-      .size = sizeof(mln_cluster_feature_selection),
-      .kind = MLN_CLUSTER_FEATURE_KIND_LEAVES,
-      .data.leaves = {.limit = limit, .offset = offset}
-    },
-    &completion.descriptor, MLN_TEST_DIAGNOSTIC
-  ));
-  return finish_cluster_collection(fixture, &completion, out, capacity);
+  const mln_msg_cluster_query input = {
+    .cluster = {mln_buffer_view_from_cstr(source_id), cluster_id},
+    .leaves = {true, {limit, offset}}
+  };
+  return cluster_collection(fixture, input, out, capacity);
 }
 
 static mln_status cluster_expansion_zoom(
   const mln_test_render_fixture* fixture, const char* source_id,
   uint32_t cluster_id, uint32_t* out_zoom
 ) {
-  mln_test_completion completion =
-    mln_test_completion_default(sizeof(uint32_t));
-  MLN_TEST_OK(mln_map_get_cluster_expansion_zoom(
-    fixture->map, mln_buffer_view_from_cstr(source_id), cluster_id,
-    &completion.descriptor, MLN_TEST_DIAGNOSTIC
+  mln_test_rpc rpc = mln_test_rpc_open();
+  const mln_msg_cluster cluster = {
+    mln_buffer_view_from_cstr(source_id), cluster_id
+  };
+  MLN_TEST_OK(mln_rpc_cluster_expansion_zoom(
+    &rpc.client, fixture->map, cluster, rpc.mailbox, 1, MLN_TEST_DIAGNOSTIC
   ));
-  const mln_status status =
-    mln_test_render_fixture_finish_operation(fixture, &completion);
+  const mln_status status = mln_test_render_rpc_wait(fixture, &rpc);
   if (status == MLN_STATUS_OK) {
-    TEST_ASSERT_TRUE(
-      mln_test_completion_copy_value(&completion, out_zoom, sizeof(*out_zoom))
-    );
+    mln_wire_reader reader = {rpc.reply.message.data, rpc.reply.message.size};
+    TEST_ASSERT_TRUE(mln_wire_read_u32(&reader, out_zoom));
+    TEST_ASSERT_EQUAL_size_t(0, reader.length);
   }
-  mln_test_completion_destroy(&completion);
+  mln_test_rpc_close(&rpc);
   return status;
 }
 
@@ -822,10 +711,10 @@ static void cluster_queries_read_the_most_recent_render_attempt(void) {
   mln_test_provider* provider = mln_test_provider_create(held_tile, 1);
   mln_runtime runtime = mln_test_create_runtime();
   mln_test_provider_install(runtime, provider);
-  mln_map_create_options options = mln_test_map_options();
+  mln_msg_create_map options = mln_test_map_options();
   options.initial_extent =
-    (mln_logical_extent){.width = 64, .height = 64, .scale_factor = 1.0};
-  options.map_mode = MLN_MAP_MODE_STATIC;
+    (mln_msg_logical_extent){.width = 64, .height = 64, .scale_factor = 1.0};
+  options.map_mode = MLN_WIRE_MAP_MODE_STATIC;
   mln_map map = mln_test_create_map_with_options(runtime, &options);
   mln_test_load_style_and_wait(
     map, MLN_BUFFER_LITERAL(
@@ -845,44 +734,55 @@ static void cluster_queries_read_the_most_recent_render_attempt(void) {
 
   // Replace the three points with two, and add a source whose tile is held,
   // so the next still image's render attempts never complete a frame.
-  MLN_TEST_AWAIT_OK(mln_map_remove_style_layer(
-    map, MLN_BUFFER_LITERAL("clusters"), &completion.descriptor, NULL
+  MLN_TEST_RPC_OK(mln_rpc_remove_style_layer(
+    &rpc.client, map, MLN_BUFFER_LITERAL("clusters"), rpc.mailbox, 1, NULL
   ));
-  MLN_TEST_AWAIT_OK(mln_map_remove_style_source(
-    map, MLN_BUFFER_LITERAL("clustered"), &completion.descriptor, NULL
+  MLN_TEST_RPC_OK(mln_rpc_remove_style_source(
+    &rpc.client, map, MLN_BUFFER_LITERAL("clustered"), rpc.mailbox, 1, NULL
   ));
-  MLN_TEST_AWAIT_OK(mln_map_add_style_source_json(
-    map, MLN_BUFFER_LITERAL("clustered"),
-    MLN_TEST_JSON_VALUE(MLN_BUFFER_LITERAL(two_point_source_json)), &completion.descriptor, NULL
+  MLN_TEST_RPC_OK(mln_rpc_add_style_source(
+    &rpc.client, map,
+    (mln_msg_add_source){
+      MLN_BUFFER_LITERAL("clustered"), MLN_JSON_LITERAL(two_point_source_json)
+    },
+    rpc.mailbox, 1, NULL
   ));
-  MLN_TEST_AWAIT_OK(mln_map_add_style_layer_json(
-    map, MLN_TEST_JSON_VALUE(MLN_BUFFER_LITERAL(CLUSTER_LAYER_JSON)), (mln_buffer_view){0},
-    &completion.descriptor, NULL
+  MLN_TEST_RPC_OK(mln_rpc_add_style_layer(
+    &rpc.client, map,
+    (mln_msg_add_layer){.json = MLN_JSON_LITERAL(CLUSTER_LAYER_JSON)},
+    rpc.mailbox, 1, NULL
   ));
-  MLN_TEST_AWAIT_OK(mln_map_add_style_source_json(
-    map, MLN_BUFFER_LITERAL("held"),
-    MLN_TEST_JSON_VALUE(MLN_BUFFER_LITERAL(
-      "{\"type\":\"vector\",\"tiles\":[\"custom://held/{z}/{x}/{y}.pbf\"],"
-      "\"minzoom\":0,\"maxzoom\":0}"
-    )),
-    &completion.descriptor, NULL
+  MLN_TEST_RPC_OK(mln_rpc_add_style_source(
+    &rpc.client, map,
+    (mln_msg_add_source){
+      MLN_BUFFER_LITERAL("held"),
+      MLN_JSON_LITERAL(
+        "{\"type\":\"vector\",\"tiles\":[\"custom://held/{z}/{x}/{y}.pbf\"],"
+        "\"minzoom\":0,\"maxzoom\":0}"
+      )
+    },
+    rpc.mailbox, 1, NULL
   ));
-  MLN_TEST_AWAIT_OK(mln_map_add_style_layer_json(
-    map,
-    MLN_TEST_JSON_VALUE(MLN_BUFFER_LITERAL(
-      "{\"id\":\"fill\",\"type\":\"fill\",\"source\":\"held\","
-      "\"source-layer\":\"any\"}"
-    )),
-    (mln_buffer_view){0}, &completion.descriptor, NULL
+  MLN_TEST_RPC_OK(mln_rpc_add_style_layer(
+    &rpc.client, map,
+    (mln_msg_add_layer){
+      .json = MLN_JSON_LITERAL(
+        "{\"id\":\"fill\",\"type\":\"fill\",\"source\":\"held\","
+        "\"source-layer\":\"any\"}"
+      )
+    },
+    rpc.mailbox, 1, NULL
   ));
-  mln_test_completion still = mln_test_completion_default(0);
-  MLN_TEST_OK(mln_map_request_still_image(map, &still.descriptor, NULL));
+  mln_test_rpc still = mln_test_rpc_open();
+  MLN_TEST_OK(
+    mln_rpc_request_still_image(&still.client, map, still.mailbox, 1, NULL)
+  );
   two_point_cluster wait = {.fixture = &fixture, .provider = provider};
   MLN_TEST_OK(mln_test_render_step_until(
     &fixture, two_point_cluster_found, &wait, mln_test_deadline_default(),
     "a source query's two-point cluster"
   ));
-  TEST_ASSERT_FALSE(mln_test_completion_poll(&still));
+  TEST_ASSERT_FALSE(mln_test_rpc_received(&still));
 
   // The cluster that the new source's tiles hold traverses to its own two
   // points.
@@ -900,32 +800,26 @@ static void cluster_queries_read_the_most_recent_render_attempt(void) {
   const mln_test_provider_request* request =
     mln_test_provider_request_at(provider, held_tile_url, 0);
   TEST_ASSERT_NOT_NULL(request);
-  const mln_resource_response empty = {
-    .size = sizeof(mln_resource_response),
-    .status = MLN_RESOURCE_RESPONSE_STATUS_OK,
+  const mln_test_response empty = {
+    .metadata.outcome.kind = MLN_RESOURCE_OUTCOME_DATA,
   };
   mln_test_request_answer(request->handle, &empty);
   MLN_TEST_OK(mln_test_render_pending_still_image(&fixture, &still));
-  mln_test_completion_destroy(&still);
+  mln_test_rpc_close(&still);
 
   // A detached session has no renderer to read.
-  MLN_TEST_RENDER_AWAIT(
-    MLN_STATUS_OK, &fixture,
-    mln_map_detach_target(fixture.map, &completion.descriptor, NULL)
-  );
-  mln_completion discarded = mln_test_discard_completion();
+  MLN_TEST_OK(mln_test_map_detach_target(fixture.map));
+  mln_test_rpc rpc = mln_test_rpc_open();
+  const mln_msg_cluster_query input = {
+    .cluster = {MLN_BUFFER_LITERAL("clustered"), id}, .leaves = {true, {10, 0}}
+  };
   MLN_TEST_STATUS(
     MLN_STATUS_INVALID_STATE,
-    mln_map_get_cluster_features(
-      fixture.map, MLN_BUFFER_LITERAL("clustered"), id,
-      &(mln_cluster_feature_selection){
-        .size = sizeof(mln_cluster_feature_selection),
-        .kind = MLN_CLUSTER_FEATURE_KIND_LEAVES,
-        .data.leaves = {.limit = 10, .offset = 0}
-      },
-      &discarded, MLN_TEST_DIAGNOSTIC
+    mln_rpc_cluster_features(
+      &rpc.client, fixture.map, input, rpc.mailbox, 1, MLN_TEST_DIAGNOSTIC
     )
   );
+  mln_test_rpc_close(&rpc);
   TEST_ASSERT_NOT_NULL(strstr(mln_test_last_error(), "not attached"));
 
   mln_test_render_fixture_destroy(&fixture);
@@ -934,63 +828,6 @@ static void cluster_queries_read_the_most_recent_render_attempt(void) {
   mln_test_provider_destroy(provider);
 }
 
-typedef enum cluster_query {
-  CLUSTER_CHILDREN,
-  CLUSTER_LEAVES,
-  CLUSTER_EXPANSION_ZOOM,
-} cluster_query;
-
-typedef struct cluster_call {
-  cluster_query query;
-  mln_buffer_view source_id;
-} cluster_call;
-
-static void empty_children_source(void* call) {
-  ((cluster_call*)call)->query = CLUSTER_CHILDREN;
-}
-static void empty_leaves_source(void* call) {
-  ((cluster_call*)call)->query = CLUSTER_LEAVES;
-}
-static void empty_expansion_zoom_source(void* call) {
-  ((cluster_call*)call)->query = CLUSTER_EXPANSION_ZOOM;
-}
-
-static mln_status submit_cluster_query(
-  void* context, const void* descriptor, mln_diagnostic* diagnostic
-) {
-  const mln_map session = *(const mln_map*)context;
-  const cluster_call* call = descriptor;
-  mln_completion completion = mln_test_discard_completion();
-  switch (call->query) {
-    case CLUSTER_CHILDREN:
-      return mln_map_get_cluster_features(
-        session, call->source_id, 1,
-        &(mln_cluster_feature_selection){
-          .size = sizeof(mln_cluster_feature_selection),
-          .kind = MLN_CLUSTER_FEATURE_KIND_CHILDREN
-        },
-        &completion, diagnostic
-      );
-    case CLUSTER_LEAVES:
-      return mln_map_get_cluster_features(
-        session, call->source_id, 1,
-        &(mln_cluster_feature_selection){
-          .size = sizeof(mln_cluster_feature_selection),
-          .kind = MLN_CLUSTER_FEATURE_KIND_LEAVES,
-          .data.leaves = {.limit = 10, .offset = 0}
-        },
-        &completion, diagnostic
-      );
-    case CLUSTER_EXPANSION_ZOOM:
-      return mln_map_get_cluster_expansion_zoom(
-        session, call->source_id, 1, &completion, diagnostic
-      );
-  }
-  return MLN_STATUS_NATIVE_ERROR;
-}
-
-// A frame of an empty style renders no feature, so a well-formed rendered
-// query still completes, with an empty borrowed array.
 static void malformed_queries_are_rejected_at_submission(void) {
   mln_runtime runtime = mln_test_create_runtime();
   mln_map map = mln_test_create_map(runtime);
@@ -998,77 +835,50 @@ static void malformed_queries_are_rejected_at_submission(void) {
   mln_test_render_fixture fixture = {0};
   TEST_ASSERT_TRUE(mln_test_render_fixture_create_offscreen(map, &fixture));
 
-  static const mln_test_validation_case cases[] = {
-    {"undersized geometry", undersized_geometry, MLN_STATUS_INVALID_ARGUMENT,
-     "too small"},
-    {"unknown geometry type", unknown_geometry_type,
-     MLN_STATUS_INVALID_ARGUMENT, "geometry type is invalid"},
-    {"non-finite point", non_finite_point, MLN_STATUS_INVALID_ARGUMENT, NULL},
-    {"line string without points", empty_line_string,
-     MLN_STATUS_INVALID_ARGUMENT, "must contain points"},
-    {"line string with null points", null_line_string_points,
-     MLN_STATUS_INVALID_ARGUMENT, "must not be null"},
-    {"undersized rendered options", undersized_rendered_options,
-     MLN_STATUS_INVALID_ARGUMENT, NULL},
-    {"unknown rendered option field", unknown_rendered_field,
-     MLN_STATUS_INVALID_ARGUMENT, NULL},
-    {"layer IDs present but null", null_layer_ids, MLN_STATUS_INVALID_ARGUMENT,
-     NULL},
-    {"layer ID without bytes", layer_id_without_bytes,
-     MLN_STATUS_INVALID_ARGUMENT, NULL},
-    {"unparsable rendered filter", unparsable_rendered_filter,
-     MLN_STATUS_INVALID_ARGUMENT, NULL},
-    {"well-formed source query", source_query, MLN_STATUS_OK, NULL},
-    {"empty source ID", empty_source_id, MLN_STATUS_INVALID_ARGUMENT,
-     "must not be empty"},
-    {"source ID without bytes", source_id_without_bytes,
-     MLN_STATUS_INVALID_ARGUMENT, NULL},
-    {"undersized source options", undersized_source_options,
-     MLN_STATUS_INVALID_ARGUMENT, NULL},
-    {"unknown source option field", unknown_source_field,
-     MLN_STATUS_INVALID_ARGUMENT, NULL},
+  mln_test_rpc rpc = mln_test_rpc_open();
+  const mln_msg_rendered_query invalid[] = {
+    {.geometry.kind = 99},
+    {.geometry =
+       {.kind = MLN_QUERY_GEOMETRY_POINT, .data.point_value = {NAN, 1}}},
+    {.geometry.kind = MLN_QUERY_GEOMETRY_LINE_STRING},
+    {.geometry =
+       {.kind = MLN_QUERY_GEOMETRY_LINE_STRING,
+        .data.line_string_value = {NULL, 1}}},
+    {.options.layer_ids = {true, {NULL, 1}}},
+    {.options.filter = {true, MLN_JSON_LITERAL("[")}},
+    {.options.filter = {true, MLN_JSON_LITERAL("[\"not-a-filter\"]")}},
   };
-  const query_call defaults = {
-    .geometry =
-      (mln_rendered_query_geometry){
-        .size = sizeof(mln_rendered_query_geometry),
-        .type = MLN_RENDERED_QUERY_GEOMETRY_TYPE_POINT,
-        .data = {.point = (mln_screen_point){.x = 32, .y = 32}}
-      },
-    .rendered =
-      (mln_rendered_feature_query_options){
-        .size = sizeof(mln_rendered_feature_query_options)
-      },
-    .source =
-      (mln_source_feature_query_options){
-        .size = sizeof(mln_source_feature_query_options)
-      },
+  for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); ++i) {
+    MLN_TEST_INVALID(mln_rpc_query_rendered_features(
+      &rpc.client, map, invalid[i], rpc.mailbox, 1, NULL
+    ));
+  }
+  const mln_msg_source_query empty = {0};
+  MLN_TEST_INVALID(
+    mln_rpc_query_source_features(&rpc.client, map, empty, rpc.mailbox, 1, NULL)
+  );
+  const mln_msg_source_query bad_filter = {
     .source_id = MLN_BUFFER_LITERAL("points"),
+    .options.filter = {true, MLN_JSON_LITERAL("[")}
   };
-  mln_test_run_validation_table(
-    cases, sizeof(cases) / sizeof(cases[0]), &defaults, sizeof(defaults),
-    submit_query, &fixture.map
+  MLN_TEST_INVALID(mln_rpc_query_source_features(
+    &rpc.client, map, bad_filter, rpc.mailbox, 1, NULL
+  ));
+  mln_msg_cluster_query cluster = {0};
+  MLN_TEST_INVALID(
+    mln_rpc_cluster_features(&rpc.client, map, cluster, rpc.mailbox, 1, NULL)
   );
-
-  static const mln_test_validation_case cluster_cases[] = {
-    {"children of an empty source ID", empty_children_source,
-     MLN_STATUS_INVALID_ARGUMENT, "source_id must not be empty"},
-    {"leaves of an empty source ID", empty_leaves_source,
-     MLN_STATUS_INVALID_ARGUMENT, "source_id must not be empty"},
-    {"expansion zoom of an empty source ID", empty_expansion_zoom_source,
-     MLN_STATUS_INVALID_ARGUMENT, "source_id must not be empty"},
-  };
-  const cluster_call cluster_defaults = {
-    .source_id = (mln_buffer_view){.data = "", .size = 0},
-  };
-  mln_test_run_validation_table(
-    cluster_cases, sizeof(cluster_cases) / sizeof(cluster_cases[0]),
-    &cluster_defaults, sizeof(cluster_defaults), submit_cluster_query,
-    &fixture.map
+  cluster.leaves.present = true;
+  MLN_TEST_INVALID(
+    mln_rpc_cluster_features(&rpc.client, map, cluster, rpc.mailbox, 1, NULL)
   );
+  MLN_TEST_INVALID(mln_rpc_cluster_expansion_zoom(
+    &rpc.client, map, cluster.cluster, rpc.mailbox, 1, NULL
+  ));
+  mln_test_rpc_close(&rpc);
 
   TEST_ASSERT_EQUAL_UINT32(
-    MLN_RENDER_RESULT_RENDERED, mln_test_style_render_frame(&fixture)
+    MLN_FRAME_DISPOSITION_RENDERED, mln_test_style_render_frame(&fixture)
   );
   const mln_test_feature_list list = mln_test_style_query_rendered(&fixture);
   MLN_TEST_OK(list.status);

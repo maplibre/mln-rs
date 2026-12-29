@@ -16,10 +16,22 @@
 
 // Starts attaching a target on `map` that renders into `texture`, which the
 // graphics context created, with the driver that options->driver names.
+static inline mln_status probe_attach(
+  mln_map map, const mln_render_target* target, mln_gpu_device device,
+  const mln_render_attach_options* options, uint64_t mailbox
+) {
+  mln_rpc_client client = {0};
+  const mln_render_input graphics = {.target = target, .options = options};
+  const mln_status status =
+    mln_rpc_attach_target(&client, map, device, &graphics, mailbox, 1, NULL);
+  mln_rpc_close(&client);
+  return status;
+}
+
 typedef mln_status (*probe_attach_fn)(
   mln_map map, const mln_test_graphics_context* context,
   const mln_test_graphics_texture_info* texture,
-  const mln_render_attach_options* options, const mln_completion* completion
+  const mln_render_attach_options* options, uint64_t mailbox
 );
 
 enum { probe_texture_size = 256 };
@@ -116,33 +128,29 @@ typedef struct probe_session {
 } probe_session;
 
 static inline void probe_demand_frame(mln_map map) {
+  mln_rpc_client client = {0};
+  const mln_msg_frame_demand demand = {.mode = MLN_DEMAND_MODE_FORCE};
   probe_require(
-    mln_map_demand_frame(
-      map,
-      &(mln_frame_demand){
-        .size = sizeof(mln_frame_demand), .flags = MLN_FRAME_DEMAND_FORCE
-      },
-      NULL
-    ),
-    "demanding a frame"
+    mln_rpc_demand_frame(&client, map, demand, NULL), "demanding a frame"
   );
+  mln_rpc_close(&client);
 }
 
 static inline bool probe_drain_rendered(mln_map map) {
-  mln_render_frame_batch batch = MLN_HANDLE_NULL;
-  mln_render_frame_batch_view view = {.size = sizeof(view)};
-  const mln_status status =
-    mln_map_drain_frame_results(map, &batch, &view, NULL);
-  probe_require(status, "draining frame results");
-  if (batch == MLN_HANDLE_NULL) return false;
+  mln_rpc_client client = {0};
+  mln_wire_sequence results;
+  probe_require(
+    mln_rpc_drain_frame_results(&client, map, &results, NULL),
+    "draining frame results"
+  );
   bool rendered = false;
-  for (size_t index = 0; index < view.result_count; index += 1) {
-    const mln_render_frame_result* result =
-      (const mln_render_frame_result*)((const char*)view.results +
-                                       (index * view.result_size));
-    rendered = rendered || result->disposition == MLN_RENDER_RESULT_RENDERED;
+  for (size_t index = 0; index < results.count; ++index) {
+    mln_msg_frame_result result;
+    if (!mln_wire_read_frame_result(&results.items, &result))
+      probe_require(MLN_STATUS_NATIVE_ERROR, "decoding frame results");
+    rendered |= result.disposition == MLN_FRAME_DISPOSITION_RENDERED;
   }
-  mln_handle_dispose(batch, NULL);
+  mln_rpc_close(&client);
   return rendered;
 }
 
@@ -169,9 +177,12 @@ static inline void* probe_drive(void* user_data) {
     seen = probe_signal_wait(&probe->driver_work, seen);
     if (probe->stopping) break;
 
+    mln_rpc_client client = {0};
     probe_require(
-      mln_map_service_driver_work(probe->map, NULL), "servicing driver work"
+      mln_rpc_service_driver_work(&client, probe->map, NULL),
+      "servicing driver work"
     );
+    mln_rpc_close(&client);
   }
   return 0;
 }
@@ -247,16 +258,18 @@ static inline void probe_attach_rendering(
   }
 
   probe_latch latch;
-  const mln_completion completion = probe_latch_completion(&latch);
+  const uint64_t mailbox = probe_mailbox(&latch);
+  mln_rpc_client client = {0};
   probe->map = map;
   probe_require(
-    attach(map, &context, &texture_info, &options, &completion),
+    attach(map, &context, &texture_info, &options, mailbox),
     "attaching the render target"
   );
   if (driver == MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD) {
     probe_start_driving(probe);
   }
-  probe_require(probe_latch_wait(&latch), "attaching the render target");
+  probe_wait_reply(&client, mailbox, &latch);
+  mln_rpc_close(&client);
 
   // A frame can come before the style loads, so ask until one renders it.
   uint64_t seen = 0;
@@ -267,10 +280,15 @@ static inline void probe_attach_rendering(
 }
 
 static inline void probe_abandon(mln_map map) {
-  mln_render_abandon_result result = {.size = sizeof(result)};
+  mln_rpc_client client = {0};
+  uint32_t kept;
   probe_require(
-    mln_map_abandon_target(map, false, &result, NULL), "abandoning a target"
+    mln_rpc_abandon_target(
+      &client, map, MLN_ABANDON_MODE_RELEASE_IF_SAFE, &kept, NULL
+    ),
+    "abandoning a target"
   );
+  mln_rpc_close(&client);
 }
 
 // Renders on two maps of one runtime, one target on a core worker and one on

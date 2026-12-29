@@ -22,11 +22,9 @@ enum {
 static mln_gpu_device create_device(bool* out_exports) {
   mln_gpu_device device = MLN_HANDLE_NULL;
   MLN_TEST_OK(mln_gpu_device_create(NULL, &device, MLN_TEST_DIAGNOSTIC));
-  mln_gpu_device_capabilities capabilities = {
-    .size = sizeof(mln_gpu_device_capabilities)
-  };
+  mln_msg_gpu_device_capabilities capabilities = {0};
   MLN_TEST_OK(
-    mln_gpu_device_get_capabilities(device, &capabilities, MLN_TEST_DIAGNOSTIC)
+    mln_test_gpu_device_capabilities(device, &capabilities, MLN_TEST_DIAGNOSTIC)
   );
   *out_exports =
     (capabilities.export_kinds & MLN_GPU_EXPORT_KIND_FLAG_OPAQUE_FD) != 0;
@@ -37,7 +35,7 @@ static mln_gpu_device create_device(bool* out_exports) {
 static bool attach_keep_depth = false;
 
 static mln_status start_attach(
-  mln_map map, mln_gpu_device device, mln_test_completion* completion,
+  mln_map map, mln_gpu_device device, mln_test_rpc* completion,
   mln_test_render_fixture* fixture
 ) {
   const mln_render_target target = {
@@ -57,12 +55,11 @@ static mln_status start_attach(
   options.frame_wake = mln_test_pulse_wake();
   fixture->map = map;
   fixture->driver = MLN_RENDER_DRIVER_CORE_WORKER;
-  const mln_status status = mln_map_attach_target(
-    map, &target, device, &options, &completion->descriptor, MLN_TEST_DIAGNOSTIC
+  const mln_status status = mln_test_attach_target(
+    map, &target, device, &options, completion, MLN_TEST_DIAGNOSTIC
   );
   if (status != MLN_STATUS_OK) {
     fixture->map = MLN_HANDLE_NULL;
-    mln_test_completion_reject(completion);
   }
   return status;
 }
@@ -79,10 +76,10 @@ static void destroy_map_and_runtime(mln_map map, mln_runtime runtime) {
 static void attach(
   mln_map map, mln_gpu_device device, mln_test_render_fixture* fixture
 ) {
-  mln_test_completion completion = mln_test_completion_default(0);
+  mln_test_rpc completion = mln_test_rpc_open();
   MLN_TEST_OK(start_attach(map, device, &completion, fixture));
-  MLN_TEST_OK(mln_test_render_fixture_finish_operation(fixture, &completion));
-  mln_test_completion_destroy(&completion);
+  MLN_TEST_OK(mln_test_render_rpc_wait(fixture, &completion));
+  mln_test_rpc_close(&completion);
 }
 
 // The frame's memory, which `logical_width` by `logical_height` sizes.
@@ -92,7 +89,7 @@ static mln_opaque_fd_frame frame_memory(
   const mln_opaque_fd_frame memory =
     mln_test_frame_texture(frame, MLN_ACQUIRED_FRAME_TEXTURE_KIND_OPAQUE_FD)
       .opaque_fd;
-  const mln_acquired_frame_info info = mln_test_frame_info(frame);
+  const mln_msg_frame_info info = mln_test_frame_info(frame);
   mln_test_expect_physical_size(&info, logical_width, logical_height);
   TEST_ASSERT_EQUAL_UINT32(vulkan_rgba8, memory.format);
   TEST_ASSERT_TRUE(
@@ -130,18 +127,16 @@ static void a_frame_renders_into_memory_that_the_host_imports(void) {
   const mln_gpu_device device = create_device(&exports);
   if (TEST_PROTECT()) {
     if (!exports) {
-      mln_test_completion completion = mln_test_completion_default(0);
+      mln_test_rpc completion = mln_test_rpc_open();
       MLN_TEST_STATUS(
         MLN_STATUS_UNSUPPORTED, start_attach(map, device, &completion, &fixture)
       );
-      mln_test_completion_destroy(&completion);
+      mln_test_rpc_close(&completion);
       TEST_ASSERT_EQUAL_UINT64(MLN_HANDLE_NULL, fixture.map);
     } else {
       attach(map, device, &fixture);
-      mln_render_capabilities capabilities = {
-        .size = sizeof(mln_render_capabilities)
-      };
-      MLN_TEST_OK(mln_map_get_render_capabilities(
+      mln_msg_render_capabilities capabilities = {0};
+      MLN_TEST_OK(mln_test_render_capabilities(
         fixture.map, &capabilities, MLN_TEST_DIAGNOSTIC
       ));
       TEST_ASSERT_EQUAL_UINT32(
@@ -156,10 +151,9 @@ static void a_frame_renders_into_memory_that_the_host_imports(void) {
         frame_memory(frame, ring_width, ring_height);
       // The ring has no texture of another exported kind.
       MLN_TEST_STATUS(
-        MLN_STATUS_UNSUPPORTED,
-        mln_test_frame_texture_status(
-          frame, MLN_ACQUIRED_FRAME_TEXTURE_KIND_DMA_BUF
-        )
+        MLN_STATUS_UNSUPPORTED, mln_test_frame_texture_status(
+                                  frame, MLN_ACQUIRED_FRAME_TEXTURE_KIND_DMA_BUF
+                                )
       );
       // On the device, the ring's image is the one whose memory it shares.
       // The ring keeps no depth unless the attach asks it to.
@@ -197,17 +191,13 @@ static void a_resize_keeps_the_memory_of_a_held_frame(void) {
         frame_memory(held, ring_width, ring_height);
       const uint32_t first_slot = mln_test_frame_info(held).slot;
 
-      MLN_TEST_RENDER_AWAIT(
-        MLN_STATUS_OK, &fixture,
-        mln_map_resize(
+      MLN_TEST_OK(mln_test_render_resize(
+        &fixture,
+        mln_test_render_extent(
           fixture.map,
-          mln_test_render_extent(
-            fixture.map,
-            (mln_logical_size){.width = ring_height, .height = ring_width}
-          ),
-          &completion.descriptor, MLN_TEST_DIAGNOSTIC
+          (mln_logical_size){.width = ring_height, .height = ring_width}
         )
-      );
+      ));
       next = mln_test_render_and_acquire(&fixture, 2);
       (void)frame_memory(next, ring_height, ring_width);
       release_frame(&next);
@@ -236,10 +226,8 @@ static void a_ring_that_keeps_depth_shares_its_frames_depth(void) {
   mln_acquired_frame frame = MLN_HANDLE_NULL;
   bool exports = false;
   const mln_gpu_device device = create_device(&exports);
-  mln_gpu_device_capabilities capabilities = {
-    .size = sizeof(mln_gpu_device_capabilities)
-  };
-  MLN_TEST_OK(mln_gpu_device_get_capabilities(device, &capabilities, NULL));
+  mln_msg_gpu_device_capabilities capabilities = {0};
+  MLN_TEST_OK(mln_test_gpu_device_capabilities(device, &capabilities, NULL));
   const bool exports_depth =
     (capabilities.depth_export_kinds & MLN_GPU_EXPORT_KIND_FLAG_OPAQUE_FD) != 0;
   if (TEST_PROTECT() && exports) {

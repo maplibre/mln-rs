@@ -1,0 +1,52 @@
+[package]
+name = "mln-rs-wasm"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "WebAssembly transport for the mln-rs runtime"
+license.workspace = true
+repository.workspace = true
+include.workspace = true
+publish = false
+
+[lib]
+name = "mln_wasm"
+crate-type = ["cdylib"]
+doctest = false
+
+[features]
+default = [
+  "webgpu",
+  "locale",
+  "mlt",
+  "mvt",
+  "pmtiles",
+  "spatial-expressions",
+  "layers",
+  "video",
+  "plugins",
+]
+webgpu = ["mln_runtime/webgpu"]
+gl = ["mln_runtime/gl"]
+locale = ["mln_runtime/locale"]
+spatial-expressions = ["mln_runtime/spatial-expressions"]
+pmtiles = ["mln_runtime/pmtiles"]
+mvt = ["mln_runtime/mvt"]
+mlt = ["mln_runtime/mlt"]
+mlt-v2 = ["mln_runtime/mlt-v2"]
+layers = ["mln_runtime/layers"]
+video = ["mln_runtime/video"]
+plugins = ["mln_runtime/plugins"]
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+mln_runtime = { workspace = true, features = ["host"] }
+mln_rpc.workspace = true
+js-sys.workspace = true
+wasm-bindgen.workspace = true
+tracing.workspace = true
+
+[build-dependencies]
+mln_bindgen.workspace = true
+
+[lints]
+workspace = true

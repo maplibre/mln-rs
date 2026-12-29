@@ -4,177 +4,124 @@
 #include "support/style.h"
 #include "support/test_support.h"
 
-// Deep-copies one image result, whose pixels and intervals die with the
-// callback.
-typedef struct image_probe {
-  atomic_bool done;
-  mln_status status;
-  bool found;
-  mln_style_image_info info;
-  uint8_t pixels[16];
-  size_t pixel_size;
-  mln_image_stretch x;
-  mln_image_stretch y;
-} image_probe;
-
-static void copy_image(void* user_data, const mln_completion_result* result) {
-  image_probe* probe = user_data;
-  probe->status = result->status;
-  probe->found = result->value_count == 1;
-  if (probe->found) {
-    const mln_style_image_info* info = result->value;
-    probe->info = *info;
-    probe->pixel_size = info->pixels.size;
-    if (info->pixels.size <= sizeof(probe->pixels)) {
-      memcpy(probe->pixels, info->pixels.data, info->pixels.size);
-    }
-    if (info->stretch_x_count != 0) probe->x = info->stretch_x[0];
-    if (info->stretch_y_count != 0) probe->y = info->stretch_y[0];
-  }
-  mln_test_flag_set(&probe->done);
-}
-
-static image_probe read_image(
-  mln_runtime runtime, mln_map map, const char* id
-) {
-  image_probe probe = {.status = MLN_STATUS_INVALID_STATE};
-  atomic_init(&probe.done, false);
-  const mln_completion completion = {
-    .size = sizeof(mln_completion),
-    .callback = copy_image,
-    .user_data = &probe,
-  };
-  MLN_TEST_OK(mln_map_get_style_image(
-    map, mln_buffer_view_from_cstr(id), &completion, NULL
-  ));
-  MLN_TEST_OK(mln_test_map_fence(map));
-  TEST_ASSERT_TRUE(atomic_load(&probe.done));
-  MLN_TEST_OK(probe.status);
-  return probe;
-}
-
-static void set_image(
-  mln_map map, const char* id, const mln_premultiplied_rgba8_image* image,
-  const mln_style_image_options* options
-) {
-  MLN_TEST_AWAIT_OK(mln_map_set_style_image(
-    map, mln_buffer_view_from_cstr(id), image, options, &completion.descriptor,
-    NULL
-  ));
-}
-
 static void style_images_copy_their_metadata_pixels_and_stretches(void) {
   mln_runtime runtime = mln_test_create_runtime();
   mln_map map = mln_test_create_styled_map(runtime);
-  // Two rows of two pixels, each row padded to three pixels.
-  const uint8_t padded[24] = {
-    255, 0, 0,   255, 0,   255, 0,   255, 9, 9, 9, 9,
-    0,   0, 255, 255, 128, 128, 128, 255, 9, 9, 9, 9,
+  uint8_t padded[] = {
+    255, 0, 0, 255, 0,   255, 0,   255, 9,   9,
+    9,   9, 0, 0,   255, 255, 128, 128, 128, 255,
   };
-  const uint8_t packed[16] = {
+  const uint8_t packed[] = {
     255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 128, 128, 128, 255,
   };
-  mln_premultiplied_rgba8_image image = {
-    .size = sizeof(mln_premultiplied_rgba8_image)
+  mln_msg_set_style_image image = {
+    .frame = {MLN_BUFFER_LITERAL("marker"), 2, 2, 12},
+    .options = {
+      .pixel_ratio = {true, 2.0f},
+      .sdf = true,
+      .keep_unused = true,
+      .content = {true, {0.0f, 0.0f, 2.0f, 1.0f}},
+      .text_fit_width = {true, MLN_IMAGE_TEXT_FIT_PROPORTIONAL},
+      .text_fit_height = {true, MLN_IMAGE_TEXT_FIT_STRETCH_ONLY},
+    },
   };
-  image.width = 2;
-  image.height = 2;
-  image.stride = 12;
-  image.pixels = padded;
-  image.byte_length = sizeof(padded);
-  mln_style_image_options options = {.size = sizeof(mln_style_image_options)};
-  options.fields =
-    MLN_STYLE_IMAGE_OPTION_PIXEL_RATIO | MLN_STYLE_IMAGE_OPTION_SDF |
-    MLN_STYLE_IMAGE_OPTION_CONTENT | MLN_STYLE_IMAGE_OPTION_TEXT_FIT_WIDTH |
-    MLN_STYLE_IMAGE_OPTION_TEXT_FIT_HEIGHT | MLN_STYLE_IMAGE_OPTION_KEEP_UNUSED;
-  options.keep_unused = true;
-  options.pixel_ratio = 2.0f;
-  options.sdf = true;
-  options.content = (mln_image_content){0.0f, 0.0f, 2.0f, 1.0f};
-  options.text_fit_width = MLN_STYLE_IMAGE_TEXT_FIT_PROPORTIONAL;
-  options.text_fit_height = MLN_STYLE_IMAGE_TEXT_FIT_STRETCH_ONLY;
-  set_image(map, "marker", &image, &options);
-
-  image_probe probe = read_image(runtime, map, "marker");
-  TEST_ASSERT_TRUE(probe.found);
-  const mln_style_image_info* info = &probe.info;
-  TEST_ASSERT_EQUAL_UINT32(2, info->width);
-  TEST_ASSERT_EQUAL_UINT32(2, info->height);
-  TEST_ASSERT_EQUAL_size_t(sizeof(packed), probe.pixel_size);
-  TEST_ASSERT_EQUAL_MEMORY(packed, probe.pixels, sizeof(packed));
-  TEST_ASSERT_EQUAL_FLOAT(2.0f, info->pixel_ratio);
+  mln_test_rpc batch = mln_test_rpc_open();
+  MLN_TEST_OK(mln_rpc_set_style_image(
+    &batch.client, map, image, (mln_buffer_view){padded, sizeof(padded)},
+    batch.mailbox, 1, NULL
+  ));
+  memset(padded, 0, sizeof(padded));
+  mln_test_rpc_wait(&batch);
+  mln_test_rpc_expect(&batch, MLN_STATUS_OK, "");
+  mln_view_option_style_image_info result =
+    mln_test_style_image(&batch, map, "marker");
+  TEST_ASSERT_TRUE(result.present);
+  TEST_ASSERT_EQUAL_UINT32(2, result.value.width);
+  TEST_ASSERT_EQUAL_UINT32(2, result.value.height);
+  TEST_ASSERT_FALSE(result.value.dynamic);
+  TEST_ASSERT_EQUAL_size_t(sizeof(packed), batch.payload.size);
+  TEST_ASSERT_EQUAL_MEMORY(packed, batch.payload.data, sizeof(packed));
+  const mln_view_image_options* info = &result.value.options;
+  TEST_ASSERT_TRUE(info->pixel_ratio.present);
+  TEST_ASSERT_EQUAL_FLOAT(2.0f, info->pixel_ratio.value);
   TEST_ASSERT_TRUE(info->sdf);
   TEST_ASSERT_TRUE(info->keep_unused);
-  TEST_ASSERT_EQUAL_HEX32(
-    MLN_STYLE_IMAGE_INFO_CONTENT | MLN_STYLE_IMAGE_INFO_TEXT_FIT_WIDTH |
-      MLN_STYLE_IMAGE_INFO_TEXT_FIT_HEIGHT,
-    info->fields
-  );
+  TEST_ASSERT_TRUE(info->content.present);
   TEST_ASSERT_EQUAL_MEMORY(
-    &options.content, &info->content, sizeof(info->content)
+    &image.options.content.value, &info->content.value,
+    sizeof(info->content.value)
   );
+  TEST_ASSERT_TRUE(info->text_fit_width.present);
   TEST_ASSERT_EQUAL_UINT32(
-    MLN_STYLE_IMAGE_TEXT_FIT_PROPORTIONAL, info->text_fit_width
+    MLN_IMAGE_TEXT_FIT_PROPORTIONAL, info->text_fit_width.value
   );
+  TEST_ASSERT_TRUE(info->text_fit_height.present);
   TEST_ASSERT_EQUAL_UINT32(
-    MLN_STYLE_IMAGE_TEXT_FIT_STRETCH_ONLY, info->text_fit_height
+    MLN_IMAGE_TEXT_FIT_STRETCH_ONLY, info->text_fit_height.value
   );
-  TEST_ASSERT_EQUAL_size_t(0, info->stretch_x_count);
-  TEST_ASSERT_EQUAL_size_t(0, info->stretch_y_count);
+  TEST_ASSERT_EQUAL_size_t(0, info->stretch_x.count);
+  TEST_ASSERT_EQUAL_size_t(0, info->stretch_y.count);
 
-  MLN_TEST_AWAIT_COMMAND(
-    MLN_STATUS_INVALID_ARGUMENT,
-    mln_map_set_style(
-      map, MLN_TEST_JSON_TEXT(MLN_BUFFER_LITERAL("{\"version\":8")),
-      &completion.descriptor, NULL
+  MLN_TEST_RPC_EXPECT(
+    MLN_STATUS_INVALID_ARGUMENT, "",
+    mln_rpc_set_style_json(
+      &rpc.client, map, MLN_BUFFER_LITERAL("{\"version\":8"), rpc.mailbox, 1,
+      NULL
     )
   );
-  probe = read_image(runtime, map, "marker");
-  TEST_ASSERT_TRUE(probe.found);
+  result = mln_test_style_image(&batch, map, "marker");
+  TEST_ASSERT_TRUE(result.present);
   TEST_ASSERT_TRUE(info->keep_unused);
 
-  image.stride = 8;
-  image.pixels = packed;
-  image.byte_length = sizeof(packed);
-  set_image(map, "marker", &image, NULL);
-  probe = read_image(runtime, map, "marker");
-  TEST_ASSERT_EQUAL_MEMORY(packed, probe.pixels, sizeof(packed));
-  TEST_ASSERT_EQUAL_FLOAT(1.0f, info->pixel_ratio);
+  image.frame.stride = 8;
+  image.options = (mln_msg_image_options){0};
+  const mln_buffer_view pixels = {packed, sizeof(packed)};
+  MLN_TEST_RPC_OK(mln_rpc_set_style_image(
+    &rpc.client, map, image, pixels, rpc.mailbox, 1, NULL
+  ));
+  result = mln_test_style_image(&batch, map, "marker");
+  TEST_ASSERT_TRUE(result.present);
+  TEST_ASSERT_EQUAL_MEMORY(packed, batch.payload.data, sizeof(packed));
+  TEST_ASSERT_EQUAL_FLOAT(1.0f, info->pixel_ratio.value);
   TEST_ASSERT_FALSE(info->sdf);
   TEST_ASSERT_FALSE(info->keep_unused);
-  TEST_ASSERT_EQUAL_HEX32(0, info->fields);
-  const mln_image_content no_content = {0};
-  TEST_ASSERT_EQUAL_MEMORY(&no_content, &info->content, sizeof(info->content));
-  TEST_ASSERT_EQUAL_UINT32(0, info->text_fit_width);
-  TEST_ASSERT_EQUAL_UINT32(0, info->text_fit_height);
+  TEST_ASSERT_FALSE(info->content.present);
+  TEST_ASSERT_FALSE(info->text_fit_width.present);
+  TEST_ASSERT_FALSE(info->text_fit_height.present);
 
-  options = (mln_style_image_options){.size = sizeof(mln_style_image_options)};
-  options.fields = MLN_STYLE_IMAGE_OPTION_TEXT_FIT_HEIGHT;
-  options.text_fit_height = MLN_STYLE_IMAGE_TEXT_FIT_PROPORTIONAL;
-  set_image(map, "label", &image, &options);
-  probe = read_image(runtime, map, "label");
-  TEST_ASSERT_EQUAL_HEX32(MLN_STYLE_IMAGE_INFO_TEXT_FIT_HEIGHT, info->fields);
+  image.options.text_fit_height.present = true;
+  image.options.text_fit_height.value = MLN_IMAGE_TEXT_FIT_PROPORTIONAL;
+  MLN_TEST_RPC_OK(mln_rpc_set_style_image(
+    &rpc.client, map, image, pixels, rpc.mailbox, 1, NULL
+  ));
+  result = mln_test_style_image(&batch, map, "marker");
+  TEST_ASSERT_FALSE(info->text_fit_width.present);
+  TEST_ASSERT_TRUE(info->text_fit_height.present);
   TEST_ASSERT_EQUAL_UINT32(
-    MLN_STYLE_IMAGE_TEXT_FIT_PROPORTIONAL, info->text_fit_height
+    MLN_IMAGE_TEXT_FIT_PROPORTIONAL, info->text_fit_height.value
   );
 
-  const mln_image_stretch stretch_x = {.from = 0.0f, .to = 1.0f};
-  const mln_image_stretch stretch_y = {.from = 0.5f, .to = 2.0f};
-  options = (mln_style_image_options){.size = sizeof(mln_style_image_options)};
-  options.fields =
-    MLN_STYLE_IMAGE_OPTION_STRETCH_X | MLN_STYLE_IMAGE_OPTION_STRETCH_Y;
-  options.stretch_x = &stretch_x;
-  options.stretch_x_count = 1;
-  options.stretch_y = &stretch_y;
-  options.stretch_y_count = 1;
-  set_image(map, "stretched", &image, &options);
-  probe = read_image(runtime, map, "stretched");
-  TEST_ASSERT_EQUAL_size_t(1, info->stretch_x_count);
-  TEST_ASSERT_EQUAL_size_t(1, info->stretch_y_count);
-  TEST_ASSERT_EQUAL_MEMORY(&stretch_x, &probe.x, sizeof(stretch_x));
-  TEST_ASSERT_EQUAL_MEMORY(&stretch_y, &probe.y, sizeof(stretch_y));
-
-  TEST_ASSERT_FALSE(read_image(runtime, map, "missing").found);
+  const mln_msg_image_stretch x = {0.0f, 1.0f}, y = {0.5f, 2.0f};
+  image.options =
+    (mln_msg_image_options){.stretch_x = {&x, 1}, .stretch_y = {&y, 1}};
+  MLN_TEST_RPC_OK(mln_rpc_set_style_image(
+    &rpc.client, map, image, pixels, rpc.mailbox, 1, NULL
+  ));
+  result = mln_test_style_image(&batch, map, "marker");
+  TEST_ASSERT_EQUAL_size_t(1, info->stretch_x.count);
+  TEST_ASSERT_EQUAL_size_t(1, info->stretch_y.count);
+  mln_msg_image_stretch actual;
+  TEST_ASSERT_TRUE(
+    mln_wire_read_image_stretch(&result.value.options.stretch_x.items, &actual)
+  );
+  TEST_ASSERT_EQUAL_MEMORY(&x, &actual, sizeof(x));
+  TEST_ASSERT_TRUE(
+    mln_wire_read_image_stretch(&result.value.options.stretch_y.items, &actual)
+  );
+  TEST_ASSERT_EQUAL_MEMORY(&y, &actual, sizeof(y));
+  TEST_ASSERT_FALSE(mln_test_style_image(&batch, map, "missing").present);
+  TEST_ASSERT_EQUAL_size_t(0, batch.payload.size);
+  mln_test_rpc_close(&batch);
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
 }
@@ -182,27 +129,26 @@ static void style_images_copy_their_metadata_pixels_and_stretches(void) {
 static void style_image_inputs_are_validated_at_submission(void) {
   mln_runtime runtime = mln_test_create_runtime();
   mln_map map = mln_test_create_styled_map(runtime);
-  const uint8_t pixel[4] = {0, 0, 0, 0};
-  mln_premultiplied_rgba8_image image = {
-    .size = sizeof(mln_premultiplied_rgba8_image)
+  mln_test_rpc rpc = mln_test_rpc_open();
+  const uint8_t pixel[4] = {0};
+  const mln_msg_image_stretch backwards = {2.0f, 1.0f};
+  const mln_msg_set_style_image image = {
+    .frame = {MLN_BUFFER_LITERAL("invalid-stretch"), 1, 1, 4},
+    .options = {.stretch_x = {&backwards, 1}},
   };
-  image.width = 1;
-  image.height = 1;
-  image.stride = 4;
-  image.pixels = pixel;
-  image.byte_length = sizeof(pixel);
-  const mln_image_stretch backwards = {2.0f, 1.0f};
-  mln_style_image_options options = {.size = sizeof(mln_style_image_options)};
-  options.fields = MLN_STYLE_IMAGE_OPTION_STRETCH_X;
-  options.stretch_x = &backwards;
-  options.stretch_x_count = 1;
-  MLN_TEST_EXPECT_COMMAND_REJECTED(
-    "intervals must have a positive width",
-    mln_map_set_style_image(
-      map, MLN_BUFFER_LITERAL("invalid-stretch"), &image, &options,
-      &completion.descriptor, MLN_TEST_DIAGNOSTIC
-    )
+  MLN_TEST_INVALID(mln_rpc_set_style_image(
+    &rpc.client, map, image, (mln_buffer_view){pixel, 3}, rpc.mailbox, 1,
+    MLN_TEST_DIAGNOSTIC
+  ));
+  TEST_ASSERT_NOT_NULL(strstr(mln_test_last_error(), "byte_length"));
+  MLN_TEST_INVALID(mln_rpc_set_style_image(
+    &rpc.client, map, image, (mln_buffer_view){pixel, 4}, rpc.mailbox, 1,
+    MLN_TEST_DIAGNOSTIC
+  ));
+  TEST_ASSERT_NOT_NULL(
+    strstr(mln_test_last_error(), "intervals must have a positive width")
   );
+  mln_test_rpc_close(&rpc);
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
 }
@@ -211,53 +157,51 @@ static void dynamic_frames_leave_the_registered_metadata_and_no_pixels(void) {
   mln_runtime runtime = mln_test_create_runtime();
   mln_map map = mln_test_create_styled_map(runtime);
   const mln_buffer_view id = MLN_BUFFER_LITERAL("animated");
-  const mln_style_image_options options = {
-    .size = sizeof(mln_style_image_options),
-    .fields = MLN_STYLE_IMAGE_OPTION_PIXEL_RATIO | MLN_STYLE_IMAGE_OPTION_SDF,
-    .pixel_ratio = 2.0f,
-    .sdf = true,
-  };
-  MLN_TEST_AWAIT_OK(mln_map_set_dynamic_style_image(
-    map, id, 2, 1, &options, &completion.descriptor, NULL
-  ));
-  const uint8_t pixels[] = {1, 2, 3, 4, 5, 6, 7, 8};
-  const mln_premultiplied_rgba8_image frame = {
-    .size = sizeof(mln_premultiplied_rgba8_image),
+  const mln_msg_dynamic_style_image image = {
+    .id = id,
     .width = 2,
     .height = 1,
-    .stride = 8,
-    .pixels = pixels,
-    .byte_length = sizeof(pixels),
+    .options = {.pixel_ratio = {true, 2.0f}, .sdf = true},
   };
-  MLN_TEST_AWAIT_OK(mln_map_update_style_image(
-    map, id, &frame, &completion.descriptor, NULL
+  MLN_TEST_RPC_OK(mln_rpc_set_dynamic_style_image(
+    &rpc.client, map, image, rpc.mailbox, 1, NULL
   ));
-  image_probe probe = read_image(runtime, map, "animated");
-  TEST_ASSERT_TRUE(probe.found);
-  TEST_ASSERT_EQUAL_UINT32(2, probe.info.width);
-  TEST_ASSERT_EQUAL_UINT32(1, probe.info.height);
-  TEST_ASSERT_EQUAL_FLOAT(2.0f, probe.info.pixel_ratio);
-  TEST_ASSERT_TRUE(probe.info.sdf);
-  TEST_ASSERT_TRUE(probe.info.dynamic);
-  TEST_ASSERT_EQUAL_size_t(0, probe.pixel_size);
-  TEST_ASSERT_NULL(probe.info.pixels.data);
+  const uint8_t pixels[] = {1, 2, 3, 4, 5, 6, 7, 8};
+  const mln_msg_image_frame frame = {id, 2, 1, 8};
+  MLN_TEST_RPC_OK(mln_rpc_update_style_image(
+    &rpc.client, map, frame, (mln_buffer_view){pixels, sizeof(pixels)},
+    rpc.mailbox, 1, NULL
+  ));
+  mln_test_rpc batch = mln_test_rpc_open();
+  const mln_view_option_style_image_info result =
+    mln_test_style_image(&batch, map, "animated");
+  TEST_ASSERT_TRUE(result.present);
+  TEST_ASSERT_EQUAL_UINT32(2, result.value.width);
+  TEST_ASSERT_EQUAL_UINT32(1, result.value.height);
+  TEST_ASSERT_EQUAL_FLOAT(2.0f, result.value.options.pixel_ratio.value);
+  TEST_ASSERT_TRUE(result.value.options.sdf);
+  TEST_ASSERT_TRUE(result.value.dynamic);
+  TEST_ASSERT_EQUAL_size_t(0, batch.payload.size);
+  TEST_ASSERT_NULL(batch.payload.data);
+  mln_test_rpc_close(&batch);
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
 }
 
 typedef struct release_probe {
-  atomic_bool called;
-  atomic_bool data_released;
+  mln_gpu_image image;
+  atomic_bool released;
 } release_probe;
 
-static void on_gpu_release(void* user_data) {
-  release_probe* probe = user_data;
-  mln_test_flag_set(&probe->called);
-}
-
-static void on_gpu_release_data(void* user_data) {
-  release_probe* probe = user_data;
-  mln_test_flag_set(&probe->data_released);
+static void on_gpu_release(
+  void* context, const mln_view_notice* notice, mln_buffer_view bulk
+) {
+  release_probe* probe = context;
+  TEST_ASSERT_EQUAL_size_t(0, bulk.size);
+  TEST_ASSERT_EQUAL_UINT32(MLN_NOTICE_GPU_IMAGE_RELEASED, notice->kind);
+  TEST_ASSERT_EQUAL_UINT64(probe->image, notice->data.gpu_image_released_value);
+  TEST_ASSERT_FALSE(atomic_load(&probe->released));
+  mln_test_flag_set(&probe->released);
 }
 
 static void dynamic_image_source_and_gpu_texture_publish(void) {
@@ -266,66 +210,83 @@ static void dynamic_image_source_and_gpu_texture_publish(void) {
 
   const mln_buffer_view src_id = MLN_BUFFER_LITERAL("overlay");
   const mln_buffer_view src_json = MLN_BUFFER_LITERAL(
-    "{\"type\":\"image\",\"coordinates\":[[-180,85],[180,85],[180,-85],[-180,-85]]}"
+    "{\"type\":\"image\",\"coordinates\":[[-180,85],[180,85],[180,-85],[-180,-"
+    "85]]}"
   );
-  MLN_TEST_AWAIT_OK(mln_map_add_style_source_json(
-    map, src_id, MLN_TEST_JSON_VALUE(src_json), &completion.descriptor, NULL
+  MLN_TEST_RPC_OK(mln_rpc_add_style_source(
+    &rpc.client, map, (mln_msg_add_source){src_id, mln_json_text(src_json)}, rpc.mailbox, 1,
+    NULL
   ));
 
   const mln_buffer_view img_id = MLN_BUFFER_LITERAL("badge");
-  MLN_TEST_AWAIT_OK(mln_map_set_dynamic_style_image(
-    map, img_id, 2, 2, NULL, &completion.descriptor, NULL
+  const mln_msg_dynamic_style_image badge = {
+    .id = img_id, .width = 2, .height = 2
+  };
+  MLN_TEST_RPC_OK(mln_rpc_set_dynamic_style_image(
+    &rpc.client, map, badge, rpc.mailbox, 1, NULL
   ));
 
   mln_gpu_device device = MLN_HANDLE_NULL;
   if (mln_gpu_device_create(NULL, &device, NULL) == MLN_STATUS_OK) {
+    mln_rpc_client client = {0};
     mln_gpu_texture tex = MLN_HANDLE_NULL;
-    MLN_TEST_OK(mln_gpu_texture_create(device, 4, 2, NULL, &tex, NULL));
+    const mln_msg_create_gpu_texture options = {.width = 4, .height = 2};
+    MLN_TEST_OK(
+      mln_rpc_create_gpu_texture(&client, device, options, &tex, NULL)
+    );
     TEST_ASSERT_NOT_EQUAL_UINT64(MLN_HANDLE_NULL, tex);
 
-    release_probe probe;
-    atomic_init(&probe.called, false);
-    atomic_init(&probe.data_released, false);
-
-    mln_gpu_image_frame gpu_frame = {
+    const mln_gpu_image_frame gpu_frame = {
       .size = sizeof(mln_gpu_image_frame),
       .kind = MLN_GPU_IMAGE_FRAME_KIND_TEXTURE,
       .data = {.texture = {.texture = tex}},
-      .on_release = {
-        .callback = on_gpu_release,
-        .user_data = &probe,
-        .release_user_data = on_gpu_release_data,
-        .queue = MLN_HANDLE_NULL,
-      },
     };
-    const mln_dynamic_image_region regions[2] = {
+    release_probe probe = {0};
+    atomic_init(&probe.released, false);
+    MLN_TEST_OK(mln_gpu_image_import(&gpu_frame, &probe.image, NULL));
+    const mln_msg_dynamic_image_region regions[] = {
       {
-        .kind = MLN_DYNAMIC_IMAGE_TARGET_KIND_STYLE_IMAGE,
-        .id = img_id,
-        .x = 0,
-        .y = 0,
+        .target =
+          {.kind = MLN_DYNAMIC_IMAGE_TARGET_STYLE_IMAGE,
+           .data.style_image_value = img_id},
         .width = 2,
         .height = 2,
       },
       {
-        .kind = MLN_DYNAMIC_IMAGE_TARGET_KIND_IMAGE_SOURCE,
-        .id = src_id,
+        .target =
+          {.kind = MLN_DYNAMIC_IMAGE_TARGET_IMAGE_SOURCE,
+           .data.image_source_value = src_id},
         .x = 2,
-        .y = 0,
         .width = 2,
         .height = 2,
       },
     };
-    MLN_TEST_AWAIT_OK(mln_map_update_dynamic_images(
-      map, &gpu_frame, regions, 2, &completion.descriptor, NULL
-    ));
+    const mln_msg_dynamic_images input = {
+      .image = probe.image, .regions = {regions, 2}
+    };
+    mln_test_host host;
+    mln_test_host_open(&host, on_gpu_release, &probe);
+    // A rejected submission without a release destination leaves the image usable.
+    TEST_ASSERT_EQUAL_INT(
+      MLN_STATUS_INVALID_ARGUMENT,
+      mln_rpc_update_dynamic_images(&client, map, input, 0, 0, NULL)
+    );
+    MLN_TEST_OK(
+      mln_rpc_update_dynamic_images(&client, map, input, host.mailbox, 1, NULL)
+    );
+    mln_test_host_wait(&host);
+    MLN_TEST_INVALID_STATE(
+      mln_rpc_update_dynamic_images(&client, map, input, host.mailbox, 2, NULL)
+    );
+    mln_rpc_close(&client);
+    TEST_ASSERT_FALSE(atomic_load(&probe.released));
     MLN_TEST_OK(mln_handle_dispose(tex, NULL));
     MLN_TEST_OK(mln_handle_dispose(device, NULL));
 
     mln_test_destroy_map(map);
     mln_test_destroy_runtime(runtime);
-    TEST_ASSERT_TRUE(atomic_load(&probe.called));
-    TEST_ASSERT_TRUE(atomic_load(&probe.data_released));
+    TEST_ASSERT_TRUE(mln_test_wait_for_flag(&probe.released));
+    mln_test_host_close(&host);
     return;
   }
 

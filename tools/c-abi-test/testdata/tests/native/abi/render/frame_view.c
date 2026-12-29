@@ -6,6 +6,7 @@
 #include "support/frames.h"
 #include "support/style.h"
 #include "support/test_support.h"
+#include "support/view.h"
 
 enum { side = 64 };
 
@@ -20,53 +21,74 @@ static const char circle_style[] =
   "\"source\":\"dot\",\"paint\":{\"circle-color\":\"#ff0000\","
   "\"circle-radius\":4}}],\"transition\":{\"duration\":0,\"delay\":0}}";
 
-static const mln_lat_lng dot = {.latitude = 10.0, .longitude = 20.0};
+static const mln_msg_wire_lat_lng dot = {.latitude = 10.0, .longitude = 20.0};
 
 static void prepare(mln_map map) {
   mln_test_load_style_and_wait(map, MLN_BUFFER_LITERAL(circle_style));
-  MLN_TEST_AWAIT_OK(mln_map_set_style_source_options(
-    map, MLN_BUFFER_LITERAL("dot"), MLN_TEST_SYNCHRONOUS_TILING(true),
-    &completion.descriptor, NULL
+  MLN_TEST_RPC_OK(mln_rpc_set_style_source_options(
+    &rpc.client, map,
+    (mln_msg_source_options){
+      .source_id = MLN_BUFFER_LITERAL("dot"), .synchronous_tiling = {true, true}
+    },
+    rpc.mailbox, 1, NULL
   ));
 }
 
-static mln_render_frame_result render_frame(
+static mln_test_frame_batch* draw(
   const mln_test_render_fixture* fixture, uint64_t token
 ) {
   mln_test_render_demand_forced(fixture, token);
-  const mln_render_frame_batch batch =
-    mln_test_render_wait_for_results(fixture);
-  const mln_render_frame_result result = mln_test_render_batch_result(batch, 0);
-  mln_handle_dispose(batch, NULL);
-  TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_RENDERED, result.disposition);
-  TEST_ASSERT_EQUAL_UINT32(sizeof(mln_map_view), result.view.size);
+  mln_test_frame_batch* batch = mln_test_render_wait_for_results(fixture);
+  TEST_ASSERT_EQUAL_UINT32(
+    MLN_FRAME_DISPOSITION_RENDERED, batch->results[0].disposition
+  );
+  TEST_ASSERT_TRUE(batch->results[0].view.present);
+  return batch;
+}
+
+static mln_msg_frame_result render_frame(
+  const mln_test_render_fixture* fixture, uint64_t token
+) {
+  mln_test_frame_batch* batch = draw(fixture, token);
+  mln_msg_frame_result result = batch->results[0];
+  mln_test_free_frames(batch);
   return result;
 }
 
 // Requests a demand that waits for the map's next update and returns the
 // frame that draws it.
-static mln_render_frame_result render_update(
-  const mln_test_render_fixture* fixture, uint64_t token
+static mln_msg_frame_result render_update(
+  const mln_test_render_fixture* fixture, uint64_t token,
+  mln_test_frame_batch** keep
 ) {
-  mln_frame_demand demand = {.size = sizeof(mln_frame_demand)};
-  demand.flags = MLN_FRAME_DEMAND_WAIT_FOR_UPDATE;
+  mln_msg_frame_demand demand = {0};
+  demand.mode = MLN_DEMAND_MODE_WAIT_FOR_UPDATE;
   demand.token = token;
-  MLN_TEST_OK(mln_map_demand_frame(fixture->map, &demand, NULL));
-  const mln_render_frame_batch batch =
-    mln_test_render_wait_for_results(fixture);
-  const mln_render_frame_result result = mln_test_render_batch_result(batch, 0);
-  mln_handle_dispose(batch, NULL);
-  TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_RENDERED, result.disposition);
+  MLN_TEST_OK(mln_test_demand_frame(fixture->map, demand, NULL));
+  mln_test_frame_batch* batch = mln_test_render_wait_for_results(fixture);
+  const mln_msg_frame_result result = mln_test_render_batch_result(batch, 0);
+  if (keep)
+    *keep = batch;
+  else
+    mln_test_free_frames(batch);
+  TEST_ASSERT_EQUAL_UINT32(MLN_FRAME_DISPOSITION_RENDERED, result.disposition);
   return result;
 }
 
-static mln_screen_point pixel_for(
-  mln_map map, const mln_map_view* view, mln_lat_lng coordinate
+static mln_msg_wire_screen_point pixel_for(
+  mln_map map, const mln_msg_map_view* view, mln_msg_wire_lat_lng coordinate
 ) {
-  mln_projected_point projected = {0};
+  mln_msg_projected_point projected = {0};
   MLN_TEST_OK_MESSAGE(
-    mln_map_pixels_for_lat_lngs(
-      map, view, &coordinate, 1, &projected, MLN_TEST_DIAGNOSTIC
+    mln_test_project(
+      map,
+      (mln_msg_project_coordinates){
+        .view = mln_test_saved_view(view),
+        .coordinates =
+          {&(mln_msg_wire_lat_lng){coordinate.latitude, coordinate.longitude},
+           1}
+      },
+      &projected, MLN_TEST_DIAGNOSTIC
     ),
     mln_test_last_error()
   );
@@ -75,11 +97,11 @@ static mln_screen_point pixel_for(
 
 // Reads the latest frame back and returns the centroid of its red pixels in
 // logical pixels from the top-left corner, measured at pixel centers.
-static mln_screen_point drawn_dot(
+static mln_msg_wire_screen_point drawn_dot(
   const mln_test_render_fixture* fixture, const char* label
 ) {
   static uint8_t pixels[side * side * 4];
-  mln_texture_image_info info = {0};
+  mln_msg_pixel_layout info = {0};
   MLN_TEST_OK(
     mln_test_render_read_back(fixture, &info, pixels, sizeof(pixels))
   );
@@ -99,7 +121,9 @@ static mln_screen_point drawn_dot(
     }
   }
   TEST_ASSERT_GREATER_THAN_size_t_MESSAGE(0, count, label);
-  return (mln_screen_point){.x = x / (double)count, .y = y / (double)count};
+  return (mln_msg_wire_screen_point){
+    .x = x / (double)count, .y = y / (double)count
+  };
 }
 
 typedef struct view_row {
@@ -112,73 +136,61 @@ typedef struct view_row {
   double pitch;
   double center_altitude;
   // The viewport's padding.
-  mln_edge_insets padding;
+  mln_msg_edge_insets padding;
   // Whether the row sets `focus`, without which the center draws in the
   // middle of the visible area.
   bool focused;
-  mln_focus focus;
+  mln_msg_focus focus;
   uint32_t north_orientation;
   bool oblique;
-  mln_screen_point height_offset;
+  mln_msg_wire_screen_point height_offset;
   // Bounds that reach the other world copy the center is in.
   bool world_copy;
 } view_row;
 
 // Raises the zoom and pitch limits past the map's defaults of 22 and 60.
 static void apply(mln_map map, const view_row* row) {
-  mln_map_options bounds = {.size = sizeof(mln_map_options)};
-  bounds.fields =
-    MLN_MAP_OPTION_MAX_ZOOM | MLN_MAP_OPTION_MAX_PITCH |
-    MLN_MAP_OPTION_BEARING_LIMIT |
-    (row->world_copy ? MLN_MAP_OPTION_BOUNDS : MLN_MAP_OPTION_UNBOUNDED);
-  bounds.max_zoom = 25.0;
-  bounds.max_pitch = (mln_pitch_limit){
-    .kind = MLN_PITCH_LIMIT_KIND_FIXED,
-    .data.fixed = 85.0,
+  const mln_msg_map_settings settings = {
+    .max_zoom = {true, 25.0},
+    .max_pitch =
+      {true, {.kind = MLN_PITCH_LIMIT_FIXED, .data.fixed_value = 85}},
+    .bearing_limit = {true, {.kind = MLN_BEARING_LIMIT_FREE}},
+    .bounds =
+      {true,
+       {.kind = row->world_copy ? MLN_CAMERA_BOUNDS_BOUNDED
+                                : MLN_CAMERA_BOUNDS_UNBOUNDED,
+        .data.bounded_value = {{-80, -900}, {80, 900}}}},
+    .padding = {true, row->padding},
+    .north_orientation = {true, row->north_orientation},
+    .camera_projection = {
+      true,
+      {.kind = row->oblique ? MLN_CAMERA_PROJECTION_OBLIQUE
+                            : MLN_CAMERA_PROJECTION_PERSPECTIVE,
+       .data.oblique_value = row->height_offset}
+    },
   };
-  bounds.bearing_limit = (mln_bearing_limit){
-    .kind = MLN_BEARING_LIMIT_KIND_FREE,
-  };
-  bounds.bounds = (mln_lat_lng_bounds){
-    .southwest = {.latitude = -80.0, .longitude = -900.0},
-    .northeast = {.latitude = 80.0, .longitude = 900.0},
-  };
-  MLN_TEST_AWAIT_OK(
-    mln_map_set_options(map, &bounds, &completion.descriptor, NULL)
+  MLN_TEST_RPC_OK(
+    mln_rpc_set_map_settings(&rpc.client, map, settings, rpc.mailbox, 1, NULL)
   );
-  mln_map_options viewport = {.size = sizeof(mln_map_options)};
-  viewport.fields = MLN_MAP_OPTION_PADDING | MLN_MAP_OPTION_NORTH_ORIENTATION |
-                    MLN_MAP_OPTION_CAMERA_PROJECTION;
-  viewport.padding = row->padding;
-  viewport.north_orientation = row->north_orientation;
-  viewport.camera_projection = (mln_camera_projection){
-    .kind = row->oblique ? MLN_CAMERA_PROJECTION_KIND_OBLIQUE
-                         : MLN_CAMERA_PROJECTION_KIND_PERSPECTIVE,
-    .data.oblique = {.height_offset = row->height_offset},
-  };
-  MLN_TEST_AWAIT_OK(
-    mln_map_set_options(map, &viewport, &completion.descriptor, NULL)
-  );
-  mln_camera_update update = {
-    .size = sizeof(mln_camera_update),
-    .camera = {.size = sizeof(mln_camera_options)}
-  };
-  update.camera.fields = MLN_CAMERA_OPTION_CENTER | MLN_CAMERA_OPTION_ZOOM |
-                         MLN_CAMERA_OPTION_BEARING | MLN_CAMERA_OPTION_PITCH |
-                         MLN_CAMERA_OPTION_CENTER_ALTITUDE |
-                         MLN_CAMERA_OPTION_FOCUS;
-  update.camera.center = (mln_lat_lng){
+  mln_msg_camera_update update = {0};
+  update.camera.center.present = true;
+  update.camera.zoom.present = true;
+  update.camera.bearing.present = true;
+  update.camera.pitch.present = true;
+  update.camera.center_altitude.present = true;
+  update.camera.focus.present = true;
+  update.camera.center.value = (mln_msg_wire_lat_lng){
     .latitude = dot.latitude + row->latitude_offset,
     .longitude = dot.longitude + row->longitude_offset,
   };
-  update.camera.zoom = row->zoom;
-  update.camera.bearing = row->bearing;
-  update.camera.pitch = row->pitch;
-  update.camera.center_altitude = row->center_altitude;
-  update.camera.focus =
-    row->focused ? row->focus : (mln_focus){.x = 0.5, .y = 0.5};
-  MLN_TEST_AWAIT_OK(
-    mln_map_update_camera(map, &update, &completion.descriptor, NULL)
+  update.camera.zoom.value = row->zoom;
+  update.camera.bearing.value = row->bearing;
+  update.camera.pitch.value = row->pitch;
+  update.camera.center_altitude.value = row->center_altitude;
+  update.camera.focus.value =
+    row->focused ? row->focus : (mln_msg_focus){0.5, 0.5};
+  MLN_TEST_RPC_OK(
+    mln_rpc_update_camera(&rpc.client, map, update, rpc.mailbox, 1, NULL)
   );
 }
 
@@ -190,28 +202,35 @@ static double degrees(double pixels, double zoom) {
 // Expects `view` to place the dot within a pixel of `drawn`, and inverse
 // conversion to preserve the visible world copy.
 static void expect_matches(
-  mln_map map, const mln_map_view* view, const view_row* row,
-  mln_screen_point drawn
+  mln_map map, const mln_msg_map_view* view, const view_row* row,
+  mln_msg_wire_screen_point drawn
 ) {
-  const mln_screen_point projected = pixel_for(map, view, dot);
+  const mln_msg_wire_screen_point projected = pixel_for(map, view, dot);
   TEST_ASSERT_DOUBLE_WITHIN_MESSAGE(1.0, drawn.x, projected.x, row->label);
   TEST_ASSERT_DOUBLE_WITHIN_MESSAGE(1.0, drawn.y, projected.y, row->label);
   if (!row->world_copy) return;
-  const mln_lat_lng visible_dot = {
+  const mln_msg_wire_lat_lng visible_dot = {
     .latitude = dot.latitude,
     .longitude = dot.longitude + 360.0 * round(row->longitude_offset / 360.0),
   };
-  const mln_screen_point unwrapped_projected = pixel_for(map, view, visible_dot);
+  const mln_msg_wire_screen_point unwrapped_projected =
+    pixel_for(map, view, visible_dot);
   TEST_ASSERT_DOUBLE_WITHIN_MESSAGE(
     1.0, drawn.x, unwrapped_projected.x, row->label
   );
   TEST_ASSERT_DOUBLE_WITHIN_MESSAGE(
     1.0, drawn.y, unwrapped_projected.y, row->label
   );
-  mln_lat_lng unwrapped = {0};
-  MLN_TEST_OK(
-    mln_map_lat_lngs_for_pixels(map, view, &drawn, 1, false, &unwrapped, NULL)
-  );
+  mln_msg_wire_lat_lng unwrapped = {0};
+  MLN_TEST_OK(mln_test_unproject(
+    map,
+    (mln_msg_unproject_pixels){
+      .view = mln_test_saved_view(view),
+      .points = {&(mln_msg_wire_screen_point){drawn.x, drawn.y}, 1},
+      .wrapped = false
+    },
+    &unwrapped, NULL
+  ));
   const double pixel = degrees(1.0, row->zoom);
   TEST_ASSERT_DOUBLE_WITHIN_MESSAGE(
     pixel, visible_dot.longitude, unwrapped.longitude, row->label
@@ -251,7 +270,7 @@ static const view_row rows[] = {
    .latitude_offset = 0.012,
    .longitude_offset = -0.01,
    .zoom = 9.0,
-   .north_orientation = MLN_NORTH_ORIENTATION_LEFT},
+   .north_orientation = MLN_VIEW_NORTH_LEFT},
   // With a negative center altitude, sea level sits above it so oblique
   // height_offset shifts the dot horizontally as well as vertically,
   // distinguishing it from perspective while keeping it inside the clip depth.
@@ -290,60 +309,60 @@ static void a_frame_view_places_coordinates_where_the_frame_drew_them(void) {
   mln_test_render_fixture fixture = {0};
   TEST_ASSERT_TRUE(mln_test_render_fixture_create_offscreen(map, &fixture));
 
-  mln_map_view views[row_count];
-  mln_screen_point drawn[row_count];
+  mln_test_frame_batch* views[row_count];
+  mln_msg_wire_screen_point drawn[row_count];
   for (size_t index = 0; index < row_count; index += 1) {
     const view_row* row = &rows[index];
     apply(map, row);
     mln_test_render_until_idle(runtime, map, &fixture);
-    const mln_render_frame_result frame = render_frame(&fixture, index + 1);
+    views[index] = draw(&fixture, index + 1);
+    const mln_msg_frame_result frame = views[index]->results[0];
     drawn[index] = drawn_dot(&fixture, row->label);
-    expect_matches(map, &frame.view, row, drawn[index]);
-    views[index] = frame.view;
+    expect_matches(map, &frame.view.value, row, drawn[index]);
     TEST_ASSERT_DOUBLE_WITHIN_MESSAGE(
-      1e-9, row->zoom, frame.view.camera.zoom, row->label
+      1e-9, row->zoom, frame.view.value.camera.zoom, row->label
     );
     TEST_ASSERT_DOUBLE_WITHIN_MESSAGE(
-      1e-9, row->pitch, frame.view.camera.pitch, row->label
+      1e-9, row->pitch, frame.view.value.camera.pitch, row->label
     );
   }
   TEST_ASSERT_GREATER_THAN_DOUBLE(
-    180.0, views[row_count - 1].camera.center.longitude
+    180.0, views[row_count - 1]->results[0].view.value.camera.center.longitude
   );
 
-  mln_frame_demand demand = {.size = sizeof(mln_frame_demand)};
-  MLN_TEST_OK(mln_map_demand_frame(fixture.map, &demand, NULL));
-  const mln_render_frame_batch batch =
-    mln_test_render_wait_for_results(&fixture);
-  const mln_render_frame_result unchanged =
-    mln_test_render_batch_result(batch, 0);
-  mln_handle_dispose(batch, NULL);
-  TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_NO_UPDATE, unchanged.disposition);
-  TEST_ASSERT_EQUAL_UINT32(0, unchanged.view.size);
+  mln_msg_frame_demand demand = {0};
+  MLN_TEST_OK(mln_test_demand_frame(fixture.map, demand, NULL));
+  mln_test_frame_batch* batch = mln_test_render_wait_for_results(&fixture);
+  const mln_msg_frame_result unchanged = mln_test_render_batch_result(batch, 0);
+  mln_test_free_frames(batch);
+  TEST_ASSERT_EQUAL_UINT32(
+    MLN_FRAME_DISPOSITION_NO_UPDATE, unchanged.disposition
+  );
+  TEST_ASSERT_FALSE(unchanged.view.present);
 
   const mln_logical_size resized = {.width = 48, .height = 32};
-  MLN_TEST_RENDER_AWAIT(
-    MLN_STATUS_OK, &fixture,
-    mln_map_resize(
-      fixture.map, mln_test_render_extent(fixture.map, resized),
-      &completion.descriptor, NULL
-    )
-  );
-  mln_map_options bounds = {.size = sizeof(mln_map_options)};
-  bounds.fields = MLN_MAP_OPTION_BOUNDS | MLN_MAP_OPTION_MAX_ZOOM;
-  bounds.bounds = (mln_lat_lng_bounds){
-    .southwest = {.latitude = -60.0, .longitude = -100.0},
-    .northeast = {.latitude = -50.0, .longitude = -90.0},
+  MLN_TEST_OK(mln_test_render_resize(
+    &fixture, mln_test_render_extent(fixture.map, resized)
+  ));
+  const mln_msg_map_settings bounds = {
+    .max_zoom = {true, 12.0},
+    .bounds = {
+      true,
+      {.kind = MLN_CAMERA_BOUNDS_BOUNDED,
+       .data.bounded_value = {{-60, -100}, {-50, -90}}}
+    },
   };
-  bounds.max_zoom = 12.0;
-  MLN_TEST_AWAIT_OK(
-    mln_map_set_options(map, &bounds, &completion.descriptor, NULL)
+  MLN_TEST_RPC_OK(
+    mln_rpc_set_map_settings(&rpc.client, map, bounds, rpc.mailbox, 1, NULL)
   );
-  const mln_render_frame_result later = render_frame(&fixture, 100);
-  TEST_ASSERT_EQUAL_UINT32(48, later.view.extent.width);
-  TEST_ASSERT_EQUAL_UINT32(32, later.view.extent.height);
+  const mln_msg_frame_result later = render_frame(&fixture, 100);
+  TEST_ASSERT_EQUAL_UINT32(48, later.view.value.extent.width);
+  TEST_ASSERT_EQUAL_UINT32(32, later.view.value.extent.height);
   for (size_t index = 0; index < row_count; index += 1) {
-    expect_matches(map, &views[index], &rows[index], drawn[index]);
+    expect_matches(
+      map, &views[index]->results[0].view.value, &rows[index], drawn[index]
+    );
+    mln_test_free_frames(views[index]);
   }
 
   mln_test_render_fixture_destroy(&fixture);
@@ -360,39 +379,38 @@ static void each_frame_of_a_transition_reports_its_own_view(void) {
   apply(map, &rows[0]);
   mln_test_render_until_idle(runtime, map, &fixture);
 
-  mln_camera_update update = {
-    .size = sizeof(mln_camera_update),
-    .camera = {.size = sizeof(mln_camera_options)}
-  };
-  update.mode = MLN_CAMERA_UPDATE_MODE_EASE;
-  update.camera.fields = MLN_CAMERA_OPTION_CENTER;
-  update.camera.center = (mln_lat_lng){
+  mln_msg_camera_update update = {0};
+  update.mode = MLN_CAMERA_MODE_EASE;
+  update.camera.center.present = true;
+  update.camera.center.value = (mln_msg_wire_lat_lng){
     .latitude = dot.latitude - 0.015, .longitude = dot.longitude - 0.02
   };
   // Far longer than the case, so that every frame below lands mid-pan.
-  update.animation.fields =
-    MLN_ANIMATION_OPTION_DURATION | MLN_ANIMATION_OPTION_EASING;
-  update.animation.duration_ms = 600000;
-  update.animation.easing = (mln_unit_bezier){0.0, 0.0, 1.0, 1.0};
-  MLN_TEST_AWAIT_OK(
-    mln_map_update_camera(map, &update, &completion.descriptor, NULL)
+  update.animation.duration_ms.present = true;
+  update.animation.easing.present = true;
+  update.animation.duration_ms.value = 600000;
+  update.animation.easing.value = (mln_msg_unit_bezier){0.0, 0.0, 1.0, 1.0};
+  MLN_TEST_RPC_OK(
+    mln_rpc_update_camera(&rpc.client, map, update, rpc.mailbox, 1, NULL)
   );
-  mln_map_view previous = {0};
+  mln_msg_camera previous = {0};
   size_t distinct_views = 0;
   const mln_test_deadline deadline = mln_test_deadline_default();
   for (uint64_t token = 1;
        distinct_views < 3 && !mln_test_deadline_passed(deadline); token += 1) {
-    const mln_render_frame_result frame = render_update(&fixture, token);
+    mln_test_frame_batch* held;
+    const mln_msg_frame_result frame = render_update(&fixture, token, &held);
     expect_matches(
-      map, &frame.view, &rows[0], drawn_dot(&fixture, rows[0].label)
+      map, &frame.view.value, &rows[0], drawn_dot(&fixture, rows[0].label)
     );
     if (
-      frame.view.camera.center.latitude != previous.camera.center.latitude ||
-      frame.view.camera.center.longitude != previous.camera.center.longitude
+      frame.view.value.camera.center.latitude != previous.center.latitude ||
+      frame.view.value.camera.center.longitude != previous.center.longitude
     ) {
       distinct_views += 1;
     }
-    previous = frame.view;
+    previous = frame.view.value.camera;
+    mln_test_free_frames(held);
   }
   TEST_ASSERT_EQUAL_size_t(3, distinct_views);
 
@@ -404,16 +422,16 @@ static void each_frame_of_a_transition_reports_its_own_view(void) {
 // Requests render-if-needed demands that wait for a map update until one
 // renders an update at or past `generation`, as a host gates presentation on a
 // command, and returns that frame.
-static mln_render_frame_result render_through_update(
+static mln_msg_frame_result render_through_update(
   const mln_test_render_fixture* fixture, uint64_t generation
 ) {
   const mln_test_deadline deadline = mln_test_deadline_default();
   for (uint64_t token = 1; !mln_test_deadline_passed(deadline); token += 1) {
-    const mln_render_frame_result result = render_update(fixture, token);
+    const mln_msg_frame_result result = render_update(fixture, token, NULL);
     if (result.map_update_generation >= generation) return result;
   }
   TEST_FAIL_MESSAGE("no frame rendered the command's render update");
-  return (mln_render_frame_result){0};
+  return (mln_msg_frame_result){0};
 }
 
 static void a_frame_at_a_commands_render_update_draws_the_command(void) {
@@ -422,29 +440,33 @@ static void a_frame_at_a_commands_render_update_draws_the_command(void) {
   mln_test_load_style_and_wait(map, mln_test_background_style_json);
   mln_test_render_fixture fixture = {0};
   TEST_ASSERT_TRUE(mln_test_render_fixture_create_offscreen(map, &fixture));
-  const mln_render_frame_result before = render_frame(&fixture, 1);
+  const mln_msg_frame_result before = render_frame(&fixture, 1);
 
-  mln_camera_update update = {
-    .size = sizeof(mln_camera_update),
-    .camera = {.size = sizeof(mln_camera_options)}
-  };
-  update.camera.fields = MLN_CAMERA_OPTION_CENTER | MLN_CAMERA_OPTION_ZOOM;
-  update.camera.center.latitude = -21.0;
-  update.camera.center.longitude = 43.0;
-  update.camera.zoom = 2.0;
-  mln_test_completion jump = mln_test_completion_default(0);
-  MLN_TEST_OK(mln_map_update_camera(map, &update, &jump.descriptor, NULL));
-  MLN_TEST_OK(mln_test_completion_finish(&jump));
-  const uint64_t render_update =
-    mln_test_completion_render_update_generation(&jump);
-  mln_test_completion_destroy(&jump);
+  mln_msg_camera_update update = {0};
+  update.camera.center.present = true;
+  update.camera.zoom.present = true;
+  update.camera.center.value.latitude = -21.0;
+  update.camera.center.value.longitude = 43.0;
+  update.camera.zoom.value = 2.0;
+  mln_test_rpc rpc = mln_test_rpc_open();
+  MLN_TEST_OK(
+    mln_rpc_update_camera(&rpc.client, map, update, rpc.mailbox, 1, NULL)
+  );
+  mln_test_rpc_wait(&rpc);
+  MLN_TEST_OK(rpc.reply.status);
+  const uint64_t render_update = rpc.reply.render_update_generation;
+  mln_test_rpc_close(&rpc);
   TEST_ASSERT_GREATER_THAN_UINT64(before.map_update_generation, render_update);
 
-  const mln_render_frame_result frame =
+  const mln_msg_frame_result frame =
     render_through_update(&fixture, render_update);
-  TEST_ASSERT_DOUBLE_WITHIN(1e-6, -21.0, frame.view.camera.center.latitude);
-  TEST_ASSERT_DOUBLE_WITHIN(1e-6, 43.0, frame.view.camera.center.longitude);
-  TEST_ASSERT_DOUBLE_WITHIN(1e-6, 2.0, frame.view.camera.zoom);
+  TEST_ASSERT_DOUBLE_WITHIN(
+    1e-6, -21.0, frame.view.value.camera.center.latitude
+  );
+  TEST_ASSERT_DOUBLE_WITHIN(
+    1e-6, 43.0, frame.view.value.camera.center.longitude
+  );
+  TEST_ASSERT_DOUBLE_WITHIN(1e-6, 2.0, frame.view.value.camera.zoom);
 
   mln_test_render_fixture_destroy(&fixture);
   mln_test_destroy_map(map);
@@ -460,20 +482,18 @@ static void a_session_resize_reports_the_render_update_of_its_extent(void) {
   render_frame(&fixture, 1);
 
   const mln_logical_size resized = {.width = 48, .height = 32};
-  mln_test_completion resize = mln_test_completion_default(0);
-  MLN_TEST_OK(mln_map_resize(
-    fixture.map, mln_test_render_extent(fixture.map, resized),
-    &resize.descriptor, NULL
+  mln_test_rpc resize = mln_test_rpc_open();
+  MLN_TEST_OK(mln_test_resize(
+    fixture.map, mln_test_render_extent(fixture.map, resized), &resize
   ));
-  MLN_TEST_OK(mln_test_render_fixture_finish_operation(&fixture, &resize));
-  const uint64_t render_update =
-    mln_test_completion_render_update_generation(&resize);
-  mln_test_completion_destroy(&resize);
+  MLN_TEST_OK(mln_test_render_rpc_wait(&fixture, &resize));
+  const uint64_t render_update = resize.reply.render_update_generation;
+  mln_test_rpc_close(&resize);
 
-  const mln_render_frame_result frame =
+  const mln_msg_frame_result frame =
     render_through_update(&fixture, render_update);
-  TEST_ASSERT_EQUAL_UINT32(48, frame.view.extent.width);
-  TEST_ASSERT_EQUAL_UINT32(32, frame.view.extent.height);
+  TEST_ASSERT_EQUAL_UINT32(48, frame.view.value.extent.width);
+  TEST_ASSERT_EQUAL_UINT32(32, frame.view.value.extent.height);
 
   mln_test_render_fixture_destroy(&fixture);
   mln_test_destroy_map(map);

@@ -1,54 +1,33 @@
-
-#include <stdatomic.h>
-#include <stdbool.h>
-#include <stdint.h>
-
 #include "camera.h"
 
-#include "wait.h"
+#include "test_support.h"
 
-static void record_end(void* user_data, const mln_camera_transition_end* end) {
-  mln_test_transition_end* probe = user_data;
-  if (probe->hook != NULL) {
-    probe->hook(probe, end);
-  }
-  atomic_store(&probe->outcome, end->outcome);
-  atomic_store(&probe->generation, end->generation);
-  atomic_store(&probe->end_size, end->size);
-  atomic_fetch_add(&probe->calls, 1);
-  mln_test_pulse();
+mln_msg_camera_state mln_test_camera_state(mln_map map) {
+  mln_test_rpc rpc = mln_test_rpc_open();
+  MLN_TEST_OK(mln_rpc_camera(&rpc.client, map, rpc.mailbox, 1, NULL));
+  mln_test_rpc_wait(&rpc);
+  MLN_TEST_OK(rpc.reply.status);
+  mln_wire_reader reader = {rpc.reply.message.data, rpc.reply.message.size};
+  mln_msg_camera_state result = {0};
+  TEST_ASSERT_TRUE(mln_wire_read_camera_state(&reader, &result));
+  TEST_ASSERT_EQUAL_size_t(0, reader.length);
+  mln_test_rpc_close(&rpc);
+  return result;
 }
 
-static void record_release(void* user_data) {
-  mln_test_transition_end* probe = user_data;
-  if (atomic_load(&probe->calls) == 0) {
-    atomic_store(&probe->released_first, true);
-  }
-  atomic_fetch_add(&probe->releases, 1);
-  mln_test_pulse();
-}
-
-void mln_test_transition_end_init(mln_test_transition_end* probe) {
-  atomic_init(&probe->calls, 0);
-  atomic_init(&probe->releases, 0);
-  atomic_init(&probe->released_first, false);
-  atomic_init(&probe->outcome, UINT32_MAX);
-  atomic_init(&probe->generation, UINT64_MAX);
-  atomic_init(&probe->end_size, 0);
-  probe->hook = NULL;
-  probe->context = NULL;
-}
-
-mln_camera_transition_handler mln_test_transition_end_handler(
-  mln_test_transition_end* probe
+mln_msg_camera_options mln_test_camera_for(
+  mln_map map, mln_msg_camera_fit fit
 ) {
-  return (mln_camera_transition_handler){
-    .callback = record_end,
-    .user_data = probe,
-    .release_user_data = record_release,
-  };
-}
-
-bool mln_test_wait_transition_end(mln_test_transition_end* probe) {
-  return mln_test_wait_for_count(&probe->releases, 1);
+  mln_test_rpc rpc = mln_test_rpc_open();
+  MLN_TEST_OK(
+    mln_rpc_camera_for_area(&rpc.client, map, fit, rpc.mailbox, 1, NULL)
+  );
+  mln_test_rpc_wait(&rpc);
+  MLN_TEST_OK(rpc.reply.status);
+  mln_wire_reader reader = {rpc.reply.message.data, rpc.reply.message.size};
+  mln_msg_camera_options result = {0};
+  TEST_ASSERT_TRUE(mln_wire_read_camera_options(&reader, &result));
+  TEST_ASSERT_EQUAL_size_t(0, reader.length);
+  mln_test_rpc_close(&rpc);
+  return result;
 }

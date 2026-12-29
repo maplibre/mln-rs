@@ -4,7 +4,7 @@
 //!
 //! Built solely on [`mln_plugin`], [`LocationPuckPlugin`] registers identically
 //! on an in-process `mln_engine::RegistryBuilder` (`add_layer_plugin`) and on a
-//! C Plugin ABI host (`mln_plugin_c::RegistryBuilder::register_layer`).
+//! C Plugin ABI host (`mln_plugin_guest::PluginRegistrar::register_layer`).
 
 #![forbid(unsafe_code)]
 #![warn(clippy::unwrap_used, clippy::expect_used, clippy::panic)]

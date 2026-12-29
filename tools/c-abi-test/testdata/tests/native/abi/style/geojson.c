@@ -19,17 +19,19 @@ static void add_source(mln_map map, const char* id, const char* options) {
     json, sizeof(json), "{\"type\":\"geojson\",\"data\":%s%s%s}",
     EMPTY_COLLECTION, options == NULL ? "" : ",", options == NULL ? "" : options
   );
-  MLN_TEST_AWAIT_OK(mln_map_add_style_source_json(
-    map, mln_buffer_view_from_cstr(id), MLN_TEST_JSON_VALUE(mln_buffer_view_from_cstr(json)),
-    &completion.descriptor, NULL
+  MLN_TEST_RPC_OK(mln_rpc_add_style_source(
+    &rpc.client, map,
+    (mln_msg_add_source){
+      mln_buffer_view_from_cstr(id), mln_json_cstr(json)
+    },
+    rpc.mailbox, 1, NULL
   ));
 }
 
 static void set_data(mln_map map, const char* id, const char* json) {
-  MLN_TEST_AWAIT_OK(mln_map_set_geo_json_source_data(
-    map, mln_buffer_view_from_cstr(id),
-    MLN_TEST_JSON_TEXT(mln_buffer_view_from_cstr(json)), &completion.descriptor,
-    NULL
+  MLN_TEST_RPC_OK(mln_rpc_set_geo_json_source_data(
+    &rpc.client, map, mln_buffer_view_from_cstr(id),
+    mln_buffer_view_from_cstr(json), rpc.mailbox, 1, NULL
   ));
 }
 
@@ -40,9 +42,10 @@ static void draw_source(mln_map map, const char* source) {
     layer, sizeof(layer),
     "{\"id\":\"%s-dots\",\"type\":\"circle\",\"source\":\"%s\"}", source, source
   );
-  MLN_TEST_AWAIT_OK(mln_map_add_style_layer_json(
-    map, MLN_TEST_JSON_VALUE(mln_buffer_view_from_cstr(layer)), MLN_BUFFER_LITERAL(""),
-    &completion.descriptor, NULL
+  MLN_TEST_RPC_OK(mln_rpc_add_style_layer(
+    &rpc.client, map,
+    (mln_msg_add_layer){.json = mln_json_cstr(layer)}, rpc.mailbox,
+    1, NULL
   ));
 }
 
@@ -100,6 +103,7 @@ typedef struct geojson_data_case {
 // clusters feature collections only, so a clustered source refuses anything
 // else up front, naming the feature and the constraint.
 static const geojson_data_case geojson_data_cases[] = {
+  {"invalid UTF-8", "plain", "\xff", 1, {"not valid JSON"}},
   {"bytes after the document", "plain", trailing_bytes, 0, {"not valid JSON"}},
   {"an embedded NUL", "plain", embedded_nul, sizeof(embedded_nul) - 1, {NULL}},
   {"a clustered line string",
@@ -142,32 +146,27 @@ static void a_source_validates_data_with_its_options(void) {
        index += 1) {
     const geojson_data_case* row = &geojson_data_cases[index];
     const size_t size = row->size == 0 ? strlen(row->data) : row->size;
-    mln_test_completion completion = mln_test_completion_default(0);
+    mln_test_rpc update = mln_test_rpc_open();
     TEST_ASSERT_EQUAL_INT_MESSAGE(
       MLN_STATUS_OK,
-      mln_map_set_geo_json_source_data(
-        map, mln_buffer_view_from_cstr(row->source),
-        MLN_TEST_JSON_TEXT(mln_test_buffer_view(row->data, size)),
-        &completion.descriptor, NULL
+      mln_rpc_set_geo_json_source_data(
+        &update.client, map, mln_buffer_view_from_cstr(row->source),
+        mln_test_buffer_view(row->data, size), update.mailbox, 1, NULL
       ),
       row->label
     );
+    mln_test_rpc_wait(&update);
     TEST_ASSERT_EQUAL_INT_MESSAGE(
-      MLN_STATUS_INVALID_ARGUMENT, mln_test_completion_finish(&completion),
-      row->label
+      MLN_STATUS_INVALID_ARGUMENT, update.reply.status, row->label
     );
     for (size_t fragment = 0; fragment < 3; fragment += 1) {
       if (row->fragments[fragment] != NULL) {
-        TEST_ASSERT_NOT_NULL_MESSAGE(
-          strstr(
-            mln_test_completion_diagnostic(&completion),
-            row->fragments[fragment]
-          ),
-          row->label
+        mln_test_rpc_expect(
+          &update, MLN_STATUS_INVALID_ARGUMENT, row->fragments[fragment]
         );
       }
     }
-    mln_test_completion_destroy(&completion);
+    mln_test_rpc_close(&update);
   }
 
   // The clustering constraints belong to clustering alone, so the same data
@@ -178,67 +177,44 @@ static void a_source_validates_data_with_its_options(void) {
   set_data(map, "clustered", EMPTY_COLLECTION);
   set_data(map, "clustered", POINT_COLLECTION("kept"));
 
-  // A document without text or a URL, or of a kind the library doesn't know,
-  // is refused before it reaches the source.
-  static const uint8_t empty_collection_wire[] = {
-    7,   2,   4,   't', 'y', 'p', 'e', 5,   17,  'F', 'e', 'a', 't',
-    'u', 'r', 'e', 'C', 'o', 'l', 'l', 'e', 'c', 't', 'i', 'o', 'n',
-    8,   'f', 'e', 'a', 't', 'u', 'r', 'e', 's', 6,   0,
-  };
-  MLN_TEST_AWAIT_OK(mln_map_set_geo_json_source_data(
-    map, MLN_BUFFER_LITERAL("plain"),
-    MLN_TEST_JSON_WIRE(
-      mln_test_buffer_view(empty_collection_wire, sizeof(empty_collection_wire))
-    ),
-    &completion.descriptor, NULL
+  // Rejected calls leave the correlation available for another submission.
+  mln_test_rpc rejected = mln_test_rpc_open();
+  const mln_buffer_view plain = MLN_BUFFER_LITERAL("plain");
+  MLN_TEST_INVALID(mln_rpc_set_geo_json_source_data(
+    &rejected.client, map, plain, MLN_BUFFER_LITERAL(""), rejected.mailbox, 1,
+    NULL
   ));
-
-  const mln_json_document unknown_kind = {
-    .size = sizeof(mln_json_document),
-    .kind = 0,
-  };
-  const struct {
-    const mln_json_document* data;
-    const char* fragment;
-  } refused_documents[] = {
-    {MLN_TEST_JSON_TEXT(MLN_BUFFER_LITERAL("")), "data text must not be empty"},
-    {MLN_TEST_JSON_URL(MLN_BUFFER_LITERAL("")), "data URL must not be empty"},
-    {MLN_TEST_JSON_WIRE(MLN_BUFFER_LITERAL("")),
-     "data wire bytes must not be empty"},
-    {&unknown_kind, "data kind is invalid"},
-  };
-  for (size_t index = 0;
-       index < sizeof(refused_documents) / sizeof(refused_documents[0]);
-       index += 1) {
-    MLN_TEST_EXPECT_COMMAND_REJECTED(
-      refused_documents[index].fragment,
-      mln_map_set_geo_json_source_data(
-        map, MLN_BUFFER_LITERAL("plain"), refused_documents[index].data,
-        &completion.descriptor, MLN_TEST_DIAGNOSTIC
-      )
-    );
-  }
-  MLN_TEST_EXPECT_COMMAND_FAILED(
+  MLN_TEST_INVALID(mln_rpc_set_geo_json_source_url(
+    &rejected.client, map, (mln_msg_source_url){plain, MLN_BUFFER_LITERAL("")},
+    rejected.mailbox, 1, NULL
+  ));
+  MLN_TEST_INVALID(mln_call_async(
+    MLN_OP_SET_GEO_JSON_SOURCE_URL, map, MLN_BUFFER_LITERAL(""),
+    MLN_BUFFER_LITERAL("unexpected"), NULL, rejected.mailbox, 1, NULL, NULL
+  ));
+  mln_test_rpc_close(&rejected);
+  MLN_TEST_RPC_EXPECT(
     MLN_STATUS_NOT_FOUND, "does not exist",
-    mln_map_set_geo_json_source_data(
-      map, MLN_BUFFER_LITERAL("missing"),
-      MLN_TEST_JSON_TEXT(MLN_BUFFER_LITERAL(EMPTY_COLLECTION)),
-      &completion.descriptor, NULL
+    mln_rpc_set_geo_json_source_data(
+      &rpc.client, map, MLN_BUFFER_LITERAL("missing"),
+      MLN_BUFFER_LITERAL(EMPTY_COLLECTION), rpc.mailbox, 1, NULL
     )
   );
-  MLN_TEST_AWAIT_OK(mln_map_add_style_source_json(
-    map, MLN_BUFFER_LITERAL("raster"),
-    MLN_TEST_JSON_VALUE(MLN_BUFFER_LITERAL(
-      "{\"type\":\"raster\",\"tiles\":[\"fixture://{z}/{x}/{y}.png\"]}"
-    )),
-    &completion.descriptor, NULL
+  MLN_TEST_RPC_OK(mln_rpc_add_style_source(
+    &rpc.client, map,
+    (mln_msg_add_source){
+      MLN_BUFFER_LITERAL("raster"),
+      MLN_JSON_LITERAL(
+        "{\"type\":\"raster\",\"tiles\":[\"fixture://{z}/{x}/{y}.png\"]}"
+      )
+    },
+    rpc.mailbox, 1, NULL
   ));
-  MLN_TEST_EXPECT_COMMAND_FAILED(
+  MLN_TEST_RPC_EXPECT(
     MLN_STATUS_INVALID_ARGUMENT, "is not a GeoJSON source",
-    mln_map_set_geo_json_source_data(
-      map, MLN_BUFFER_LITERAL("raster"),
-      MLN_TEST_JSON_TEXT(MLN_BUFFER_LITERAL(EMPTY_COLLECTION)),
-      &completion.descriptor, NULL
+    mln_rpc_set_geo_json_source_data(
+      &rpc.client, map, MLN_BUFFER_LITERAL("raster"),
+      MLN_BUFFER_LITERAL(EMPTY_COLLECTION), rpc.mailbox, 1, NULL
     )
   );
 
@@ -272,33 +248,39 @@ static void a_source_shows_the_newest_data(void) {
   add_source(map, "points", NULL);
   draw_source(map, "points");
 
-  mln_test_completion first = mln_test_completion_default(0);
-  mln_test_completion middle = mln_test_completion_default(0);
-  mln_test_completion last = mln_test_completion_default(0);
-  MLN_TEST_OK(mln_map_set_geo_json_source_data(
-    map, MLN_BUFFER_LITERAL("points"),
-    MLN_TEST_JSON_TEXT(MLN_BUFFER_LITERAL(POINT_COLLECTION("first"))),
-    &first.descriptor, NULL
+  mln_test_rpc first = mln_test_rpc_open();
+  mln_test_rpc middle = mln_test_rpc_open();
+  mln_test_rpc last = mln_test_rpc_open();
+  const mln_buffer_view points = MLN_BUFFER_LITERAL("points");
+  MLN_TEST_OK(mln_rpc_set_geo_json_source_data(
+    &first.client, map, points, MLN_BUFFER_LITERAL(POINT_COLLECTION("first")),
+    first.mailbox, 1, NULL
   ));
-  MLN_TEST_OK(mln_map_set_geo_json_source_data(
-    map, MLN_BUFFER_LITERAL("points"),
-    MLN_TEST_JSON_TEXT(MLN_BUFFER_LITERAL(POINT_COLLECTION("middle"))),
-    &middle.descriptor, NULL
+  MLN_TEST_OK(mln_rpc_set_geo_json_source_data(
+    &middle.client, map, points, MLN_BUFFER_LITERAL(POINT_COLLECTION("middle")),
+    middle.mailbox, 1, NULL
   ));
-  MLN_TEST_OK(mln_map_set_geo_json_source_data(
-    map, MLN_BUFFER_LITERAL("points"),
-    MLN_TEST_JSON_TEXT(MLN_BUFFER_LITERAL(POINT_COLLECTION("last"))),
-    &last.descriptor, NULL
+  char data[] = POINT_COLLECTION("last");
+  MLN_TEST_OK(mln_rpc_set_geo_json_source_data(
+    &last.client, map, points, mln_buffer_view_from_cstr(data), last.mailbox, 1,
+    NULL
   ));
-  // The first data has nothing to wait behind, and nothing replaces the last.
-  // The middle data shows unless the last replaced it while it waited.
-  TEST_ASSERT_EQUAL_INT(MLN_STATUS_OK, mln_test_completion_settle(&first));
-  const mln_status middle_status = mln_test_completion_settle(&middle);
+  memset(data, 0, sizeof(data));
+  // The first update starts immediately. Only the waiting update can be
+  // superseded.
+  mln_test_rpc_wait(&first);
+  mln_test_rpc_wait(&middle);
+  mln_test_rpc_wait(&last);
+  MLN_TEST_OK(first.reply.status);
   TEST_ASSERT_TRUE_MESSAGE(
-    middle_status == MLN_STATUS_OK || middle_status == MLN_STATUS_CANCELLED,
+    middle.reply.status == MLN_STATUS_OK ||
+      middle.reply.status == MLN_STATUS_CANCELLED,
     "the middle data shows or is replaced"
   );
-  TEST_ASSERT_EQUAL_INT(MLN_STATUS_OK, mln_test_completion_settle(&last));
+  MLN_TEST_OK(last.reply.status);
+  mln_test_rpc_close(&first);
+  mln_test_rpc_close(&middle);
+  mln_test_rpc_close(&last);
 
   mln_test_render_fixture fixture = {0};
   TEST_ASSERT_TRUE(mln_test_render_fixture_create_offscreen(map, &fixture));
@@ -385,14 +367,18 @@ static void a_url_source_loads_through_the_resource_provider(void) {
     {.url = "fixture://first.geojson", .body = POINT_COLLECTION("first")},
     {.url = "fixture://second.geojson", .body = POINT_COLLECTION("second")},
   };
-  mln_test_style_serve(runtime, routes, 2);
+  mln_test_style_server server;
+  mln_test_style_serve(&server, runtime, routes, 2);
   mln_test_load_style_and_wait(map, mln_test_empty_style_json);
-  MLN_TEST_AWAIT_OK(mln_map_add_style_source_json(
-    map, MLN_BUFFER_LITERAL("points"),
-    MLN_TEST_JSON_VALUE(MLN_BUFFER_LITERAL(
-      "{\"type\":\"geojson\",\"data\":\"fixture://first.geojson\"}"
-    )),
-    &completion.descriptor, NULL
+  MLN_TEST_RPC_OK(mln_rpc_add_style_source(
+    &rpc.client, map,
+    (mln_msg_add_source){
+      MLN_BUFFER_LITERAL("points"),
+      MLN_JSON_LITERAL(
+        "{\"type\":\"geojson\",\"data\":\"fixture://first.geojson\"}"
+      )
+    },
+    rpc.mailbox, 1, NULL
   ));
   draw_source(map, "points");
 
@@ -411,10 +397,13 @@ static void a_url_source_loads_through_the_resource_provider(void) {
   ));
   TEST_ASSERT_EQUAL_INT(1, atomic_load(&routes[0].requests));
 
-  MLN_TEST_AWAIT_OK(mln_map_set_geo_json_source_data(
-    map, MLN_BUFFER_LITERAL("points"),
-    MLN_TEST_JSON_URL(MLN_BUFFER_LITERAL("fixture://second.geojson")),
-    &completion.descriptor, NULL
+  MLN_TEST_RPC_OK(mln_rpc_set_geo_json_source_url(
+    &rpc.client, map,
+    (mln_msg_source_url){
+      MLN_BUFFER_LITERAL("points"),
+      MLN_BUFFER_LITERAL("fixture://second.geojson")
+    },
+    rpc.mailbox, 1, NULL
   ));
   query.text = "\"name\":\"second\"";
   TEST_ASSERT_TRUE(mln_test_style_render_until(
@@ -425,6 +414,7 @@ static void a_url_source_loads_through_the_resource_provider(void) {
   mln_test_render_fixture_destroy(&fixture);
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
+  mln_test_host_close(&server.host);
 }
 
 MLN_TEST_GROUP {

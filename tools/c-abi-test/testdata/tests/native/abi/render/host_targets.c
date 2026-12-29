@@ -27,14 +27,13 @@
 static uint32_t render_frame(
   const mln_test_render_fixture* fixture, uint64_t token
 ) {
-  mln_frame_demand demand = {.size = sizeof(mln_frame_demand)};
-  demand.flags = MLN_FRAME_DEMAND_FORCE;
+  mln_msg_frame_demand demand = {0};
+  demand.mode = MLN_DEMAND_MODE_FORCE;
   demand.token = token;
-  MLN_TEST_OK(mln_map_demand_frame(fixture->map, &demand, NULL));
-  const mln_render_frame_batch batch =
-    mln_test_render_wait_for_results(fixture);
-  const mln_render_frame_result result = mln_test_render_batch_result(batch, 0);
-  mln_handle_dispose(batch, NULL);
+  MLN_TEST_OK(mln_test_demand_frame(fixture->map, demand, NULL));
+  mln_test_frame_batch* batch = mln_test_render_wait_for_results(fixture);
+  const mln_msg_frame_result result = mln_test_render_batch_result(batch, 0);
+  mln_test_free_frames(batch);
   TEST_ASSERT_EQUAL_UINT64(token, result.token);
   return result.disposition;
 }
@@ -42,30 +41,15 @@ static uint32_t render_frame(
 // Reads back the fixture's texture, and returns the status of the submission
 // when it is refused or of the completion when it is accepted.
 static mln_status read_back(const mln_test_render_fixture* fixture) {
-  mln_test_completion readback = mln_test_completion_readback();
-  const mln_status submitted = mln_map_read_texture(
-    fixture->map, &readback.descriptor, NULL
-  );
-  if (submitted != MLN_STATUS_OK) {
-    mln_test_completion_reject(&readback);
-    mln_test_completion_destroy(&readback);
-    return submitted;
-  }
-  const mln_status status =
-    mln_test_render_fixture_finish_operation(fixture, &readback);
-  mln_test_completion_destroy(&readback);
-  return status;
+  mln_msg_pixel_layout layout;
+  return mln_test_render_read_back(fixture, &layout, NULL, 0);
 }
 
-static mln_render_snapshot read_snapshot(
+static mln_msg_render_snapshot read_snapshot(
   const mln_test_render_fixture* fixture
 ) {
-  mln_render_snapshot snapshot = {
-    .size = sizeof(mln_render_snapshot)
-  };
-  MLN_TEST_OK(
-    mln_map_get_render_snapshot(fixture->map, &snapshot, NULL)
-  );
+  mln_msg_render_snapshot snapshot = {0};
+  MLN_TEST_OK(mln_test_render_snapshot(fixture->map, &snapshot, NULL));
   return snapshot;
 }
 
@@ -94,14 +78,22 @@ static void expect_texture_color(
 // Repaints the red style's background blue, with no transition, so the next
 // frame shows the change.
 static void paint_background_blue(mln_runtime runtime, mln_map map) {
-  MLN_TEST_AWAIT_OK(mln_map_set_style_layer_property(
-    map, MLN_BUFFER_LITERAL("bg"),
-    MLN_BUFFER_LITERAL("background-color-transition"),
-    MLN_TEST_JSON_VALUE(MLN_BUFFER_LITERAL("{\"duration\":0}")), &completion.descriptor, NULL
+  MLN_TEST_RPC_OK(mln_rpc_set_style_layer_property(
+    &rpc.client, map,
+    (mln_msg_set_layer_property){
+      MLN_BUFFER_LITERAL("bg"),
+      MLN_BUFFER_LITERAL("background-color-transition"),
+      MLN_JSON_LITERAL("{\"duration\":0}")
+    },
+    rpc.mailbox, 1, NULL
   ));
-  MLN_TEST_AWAIT_OK(mln_map_set_style_layer_property(
-    map, MLN_BUFFER_LITERAL("bg"), MLN_BUFFER_LITERAL("background-color"),
-    MLN_TEST_JSON_VALUE(MLN_BUFFER_LITERAL("\"#0000ff\"")), &completion.descriptor, NULL
+  MLN_TEST_RPC_OK(mln_rpc_set_style_layer_property(
+    &rpc.client, map,
+    (mln_msg_set_layer_property){
+      MLN_BUFFER_LITERAL("bg"), MLN_BUFFER_LITERAL("background-color"),
+      MLN_JSON_LITERAL("\"#0000ff\"")
+    },
+    rpc.mailbox, 1, NULL
   ));
   MLN_TEST_OK(mln_test_map_fence(map));
 }
@@ -112,13 +104,9 @@ static void paint_background_blue(mln_runtime runtime, mln_map map) {
 static uint32_t acquire_ring_frame(
   const mln_test_render_fixture* fixture, mln_acquired_frame* out_frame
 ) {
-  MLN_TEST_OK(
-    mln_map_acquire_frame(fixture->map, out_frame, NULL)
-  );
+  MLN_TEST_OK(mln_test_acquire_frame(fixture->map, out_frame, NULL));
   mln_gpu_sync producer = {.size = sizeof(mln_gpu_sync)};
-  MLN_TEST_OK(
-    mln_acquired_frame_get_producer_sync(*out_frame, &producer, NULL)
-  );
+  MLN_TEST_OK(mln_test_producer_sync(*out_frame, &producer, NULL));
   TEST_ASSERT_EQUAL_UINT32(MLN_GPU_SYNC_CPU_COMPLETE, producer.kind);
   uint32_t slot = UINT32_MAX;
   const uint64_t texture = mln_test_frame_texture_handle(*out_frame, &slot);
@@ -141,16 +129,10 @@ static void a_borrowed_ring_hands_each_frame_to_the_host(void) {
     ),
     mln_test_graphics_last_error()
   );
-  mln_render_capabilities capabilities = {
-    .size = sizeof(mln_render_capabilities)
-  };
-  MLN_TEST_OK(
-    mln_map_get_render_capabilities(fixture.map, &capabilities, NULL)
-  );
+  mln_msg_render_capabilities capabilities = {0};
+  MLN_TEST_OK(mln_test_render_capabilities(fixture.map, &capabilities, NULL));
   TEST_ASSERT_EQUAL_UINT32(2, capabilities.texture_ring_depth);
-  TEST_ASSERT_EQUAL_HEX32(
-    MLN_RENDER_CAPABILITY_FRAME_ACQUISITION, capabilities.flags
-  );
+  TEST_ASSERT_TRUE(capabilities.frame_acquisition);
   TEST_ASSERT_EQUAL_UINT32(
     MLN_GPU_SYNC_CPU_COMPLETE, capabilities.producer_sync_kind
   );
@@ -159,7 +141,7 @@ static void a_borrowed_ring_hands_each_frame_to_the_host(void) {
   );
 
   TEST_ASSERT_EQUAL_UINT32(
-    MLN_RENDER_RESULT_RENDERED, render_frame(&fixture, 1)
+    MLN_FRAME_DISPOSITION_RENDERED, render_frame(&fixture, 1)
   );
   mln_acquired_frame first = MLN_HANDLE_NULL;
   const uint32_t first_slot = acquire_ring_frame(&fixture, &first);
@@ -170,7 +152,7 @@ static void a_borrowed_ring_hands_each_frame_to_the_host(void) {
 
   paint_background_blue(runtime, map);
   TEST_ASSERT_EQUAL_UINT32(
-    MLN_RENDER_RESULT_RENDERED, render_frame(&fixture, 2)
+    MLN_FRAME_DISPOSITION_RENDERED, render_frame(&fixture, 2)
   );
   mln_acquired_frame second = MLN_HANDLE_NULL;
   const uint32_t second_slot = acquire_ring_frame(&fixture, &second);
@@ -188,21 +170,16 @@ static void a_borrowed_ring_hands_each_frame_to_the_host(void) {
   // runs after it on the driver, so once that completes the demand has had its
   // chance to render.
   mln_test_render_demand_forced(&fixture, 3);
-  MLN_TEST_RENDER_AWAIT(
-    MLN_STATUS_OK, &fixture,
-    mln_map_reduce_memory_use(
-      fixture.map, &completion.descriptor, NULL
-    )
-  );
-  mln_render_frame_batch batch = MLN_HANDLE_NULL;
+  MLN_TEST_OK(mln_test_render_run(&fixture, mln_rpc_reduce_memory_use));
+  mln_test_frame_batch* batch = NULL;
   MLN_TEST_OK(mln_test_drain_frame_results(fixture.map, &batch, NULL));
-  TEST_ASSERT_EQUAL_UINT64(MLN_HANDLE_NULL, batch);
+  TEST_ASSERT_NULL(batch);
   mln_test_render_release_frame(&first);
   batch = mln_test_render_wait_for_results(&fixture);
-  const mln_render_frame_result result = mln_test_render_batch_result(batch, 0);
-  mln_handle_dispose(batch, NULL);
+  const mln_msg_frame_result result = mln_test_render_batch_result(batch, 0);
+  mln_test_free_frames(batch);
   TEST_ASSERT_EQUAL_UINT64(3, result.token);
-  TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_RENDERED, result.disposition);
+  TEST_ASSERT_EQUAL_UINT32(MLN_FRAME_DISPOSITION_RENDERED, result.disposition);
   mln_acquired_frame third = MLN_HANDLE_NULL;
   TEST_ASSERT_EQUAL_UINT32(first_slot, acquire_ring_frame(&fixture, &third));
   expect_texture_color(
@@ -217,17 +194,15 @@ static void a_borrowed_ring_hands_each_frame_to_the_host(void) {
     .width = MLN_TEST_HOST_TARGET_SIZE / 2,
     .height = MLN_TEST_HOST_TARGET_SIZE / 2,
   };
-  mln_test_completion resize = mln_test_completion_default(0);
+  mln_test_rpc resize = mln_test_rpc_open();
   MLN_TEST_STATUS(
     MLN_STATUS_UNSUPPORTED,
-    mln_map_resize(
-      fixture.map, mln_test_render_extent(fixture.map, smaller),
-      &resize.descriptor, MLN_TEST_DIAGNOSTIC
+    mln_test_resize(
+      fixture.map, mln_test_render_extent(fixture.map, smaller), &resize
     )
   );
   TEST_ASSERT_NOT_NULL(strstr(mln_test_last_error(), "sized by its owner"));
-  mln_test_completion_reject(&resize);
-  mln_test_completion_destroy(&resize);
+  mln_test_rpc_close(&resize);
 
   mln_test_render_fixture_destroy(&fixture);
   mln_test_destroy_map(map);
@@ -247,12 +222,8 @@ static void queue_ordered_frames_share_the_hosts_queue(void) {
     ),
     mln_test_graphics_last_error()
   );
-  mln_render_capabilities capabilities = {
-    .size = sizeof(mln_render_capabilities)
-  };
-  MLN_TEST_OK(
-    mln_map_get_render_capabilities(fixture.map, &capabilities, NULL)
-  );
+  mln_msg_render_capabilities capabilities = {0};
+  MLN_TEST_OK(mln_test_render_capabilities(fixture.map, &capabilities, NULL));
   TEST_ASSERT_EQUAL_UINT32(
     MLN_GPU_SYNC_QUEUE_ORDER, capabilities.producer_sync_kind
   );
@@ -264,14 +235,12 @@ static void queue_ordered_frames_share_the_hosts_queue(void) {
   for (uint64_t index = 0; index < 2; index += 1) {
     if (index == 1) paint_background_blue(runtime, map);
     TEST_ASSERT_EQUAL_UINT32(
-      MLN_RENDER_RESULT_RENDERED, render_frame(&fixture, index + 1)
+      MLN_FRAME_DISPOSITION_RENDERED, render_frame(&fixture, index + 1)
     );
     mln_acquired_frame frame = MLN_HANDLE_NULL;
-    MLN_TEST_OK(
-      mln_map_acquire_frame(fixture.map, &frame, NULL)
-    );
+    MLN_TEST_OK(mln_test_acquire_frame(fixture.map, &frame, NULL));
     mln_gpu_sync producer = {.size = sizeof(mln_gpu_sync)};
-    MLN_TEST_OK(mln_acquired_frame_get_producer_sync(frame, &producer, NULL));
+    MLN_TEST_OK(mln_test_producer_sync(frame, &producer, NULL));
     TEST_ASSERT_EQUAL_UINT32(MLN_GPU_SYNC_QUEUE_ORDER, producer.kind);
     TEST_ASSERT_EQUAL_UINT64(0, producer.handle);
     uint32_t slot = UINT32_MAX;
@@ -291,10 +260,10 @@ static void queue_ordered_frames_share_the_hosts_queue(void) {
   // Detach right after a queue-ordered frame and its release, which may both
   // still run on the queue, waits for them before it destroys the ring.
   TEST_ASSERT_EQUAL_UINT32(
-    MLN_RENDER_RESULT_RENDERED, render_frame(&fixture, 3)
+    MLN_FRAME_DISPOSITION_RENDERED, render_frame(&fixture, 3)
   );
   mln_acquired_frame last = MLN_HANDLE_NULL;
-  MLN_TEST_OK(mln_map_acquire_frame(fixture.map, &last, NULL));
+  MLN_TEST_OK(mln_test_acquire_frame(fixture.map, &last, NULL));
   const mln_gpu_sync queued = {
     .size = sizeof(mln_gpu_sync), .kind = MLN_GPU_SYNC_QUEUE_ORDER
   };
@@ -332,20 +301,16 @@ static void a_queue_ordered_ring_takes_new_textures_after_the_hosts_reads(
       TEST_ASSERT_NOT_NULL_MESSAGE(smaller, mln_test_graphics_last_error());
       MLN_TEST_RENDER_AWAIT(
         MLN_STATUS_OK, &fixture,
-        mln_test_render_fixture_set_textures(
-          &fixture, &smaller, 1, &completion.descriptor
-        )
+        mln_test_render_fixture_set_textures(&fixture, &smaller, 1, &completion)
       );
       // A later query completes after the resize that the replacement made.
       MLN_TEST_OK(mln_test_map_fence(map));
     }
     TEST_ASSERT_EQUAL_UINT32(
-      MLN_RENDER_RESULT_RENDERED, render_frame(&fixture, index + 1)
+      MLN_FRAME_DISPOSITION_RENDERED, render_frame(&fixture, index + 1)
     );
     mln_acquired_frame frame = MLN_HANDLE_NULL;
-    MLN_TEST_OK(
-      mln_map_acquire_frame(fixture.map, &frame, NULL)
-    );
+    MLN_TEST_OK(mln_test_acquire_frame(fixture.map, &frame, NULL));
     if (smaller != NULL) {
       uint32_t slot = UINT32_MAX;
       TEST_ASSERT_EQUAL_UINT64(
@@ -383,12 +348,8 @@ static void vulkan_timelines_order_frame_reads_and_slot_reuse(void) {
     ),
     mln_test_graphics_last_error()
   );
-  mln_render_capabilities capabilities = {
-    .size = sizeof(mln_render_capabilities)
-  };
-  MLN_TEST_OK(
-    mln_map_get_render_capabilities(fixture.map, &capabilities, NULL)
-  );
+  mln_msg_render_capabilities capabilities = {0};
+  MLN_TEST_OK(mln_test_render_capabilities(fixture.map, &capabilities, NULL));
   if (
     capabilities.producer_sync_kind != MLN_GPU_SYNC_VULKAN_TIMELINE_SEMAPHORE
   ) {
@@ -418,12 +379,12 @@ static void vulkan_timelines_order_frame_reads_and_slot_reuse(void) {
   mln_test_graphics* graphics = mln_test_render_fixture_graphics(&fixture);
 
   TEST_ASSERT_EQUAL_UINT32(
-    MLN_RENDER_RESULT_RENDERED, render_frame(&fixture, 1)
+    MLN_FRAME_DISPOSITION_RENDERED, render_frame(&fixture, 1)
   );
   mln_acquired_frame first = MLN_HANDLE_NULL;
-  MLN_TEST_OK(mln_map_acquire_frame(fixture.map, &first, NULL));
+  MLN_TEST_OK(mln_test_acquire_frame(fixture.map, &first, NULL));
   mln_gpu_sync producer = {.size = sizeof(mln_gpu_sync)};
-  MLN_TEST_OK(mln_acquired_frame_get_producer_sync(first, &producer, NULL));
+  MLN_TEST_OK(mln_test_producer_sync(first, &producer, NULL));
   TEST_ASSERT_EQUAL_UINT32(
     MLN_GPU_SYNC_VULKAN_TIMELINE_SEMAPHORE, producer.kind
   );
@@ -458,11 +419,11 @@ static void vulkan_timelines_order_frame_reads_and_slot_reuse(void) {
 
   paint_background_blue(runtime, map);
   TEST_ASSERT_EQUAL_UINT32(
-    MLN_RENDER_RESULT_RENDERED, render_frame(&fixture, 2)
+    MLN_FRAME_DISPOSITION_RENDERED, render_frame(&fixture, 2)
   );
   mln_acquired_frame second = MLN_HANDLE_NULL;
-  MLN_TEST_OK(mln_map_acquire_frame(fixture.map, &second, NULL));
-  MLN_TEST_OK(mln_acquired_frame_get_producer_sync(second, &producer, NULL));
+  MLN_TEST_OK(mln_test_acquire_frame(fixture.map, &second, NULL));
+  MLN_TEST_OK(mln_test_producer_sync(second, &producer, NULL));
   TEST_ASSERT_EQUAL_UINT64(produced, producer.handle);
   TEST_ASSERT_GREATER_THAN_UINT64(first_value, producer.value);
   TEST_ASSERT_EQUAL_INT(
@@ -485,10 +446,7 @@ static void vulkan_timelines_order_frame_reads_and_slot_reuse(void) {
   );
   mln_test_render_release_frame(&second);
   // The host's timeline stays valid until detach completes.
-  MLN_TEST_RENDER_AWAIT(
-    MLN_STATUS_OK, &fixture,
-    mln_map_detach_target(fixture.map, &completion.descriptor, NULL)
-  );
+  MLN_TEST_OK(mln_test_map_detach_target(fixture.map));
   mln_test_graphics_vulkan_timeline_destroy(graphics, consumed);
   mln_test_render_fixture_destroy(&fixture);
   mln_test_destroy_map(map);
@@ -511,14 +469,12 @@ static void vulkan_images_go_to_their_owner_between_frames(void) {
   mln_test_graphics* graphics = mln_test_render_fixture_graphics(&fixture);
   for (uint64_t index = 0; index < 2; index += 1) {
     TEST_ASSERT_EQUAL_UINT32(
-      MLN_RENDER_RESULT_RENDERED, render_frame(&fixture, index + 1)
+      MLN_FRAME_DISPOSITION_RENDERED, render_frame(&fixture, index + 1)
     );
     mln_acquired_frame frame = MLN_HANDLE_NULL;
-    MLN_TEST_OK(
-      mln_map_acquire_frame(fixture.map, &frame, NULL)
-    );
+    MLN_TEST_OK(mln_test_acquire_frame(fixture.map, &frame, NULL));
     mln_gpu_sync producer = {.size = sizeof(mln_gpu_sync)};
-    MLN_TEST_OK(mln_acquired_frame_get_producer_sync(frame, &producer, NULL));
+    MLN_TEST_OK(mln_test_producer_sync(frame, &producer, NULL));
     // A frame without a timeline completed with its release.
     if (producer.kind == MLN_GPU_SYNC_VULKAN_TIMELINE_SEMAPHORE) {
       TEST_ASSERT_EQUAL_INT(
@@ -557,12 +513,8 @@ static void sync_files_order_frame_reads_and_slot_reuse(void) {
     ),
     mln_test_graphics_last_error()
   );
-  mln_render_capabilities capabilities = {
-    .size = sizeof(mln_render_capabilities)
-  };
-  MLN_TEST_OK(
-    mln_map_get_render_capabilities(fixture.map, &capabilities, NULL)
-  );
+  mln_msg_render_capabilities capabilities = {0};
+  MLN_TEST_OK(mln_test_render_capabilities(fixture.map, &capabilities, NULL));
   if (capabilities.producer_sync_kind != MLN_GPU_SYNC_SYNC_FD) {
     TEST_ASSERT_FALSE_MESSAGE(
       SYNC_FILES_REQUIRED, "this target's driver hands out no sync files"
@@ -587,14 +539,12 @@ static void sync_files_order_frame_reads_and_slot_reuse(void) {
   for (uint64_t index = 0; index < 2; index += 1) {
     if (index == 1) paint_background_blue(runtime, map);
     TEST_ASSERT_EQUAL_UINT32(
-      MLN_RENDER_RESULT_RENDERED, render_frame(&fixture, index + 1)
+      MLN_FRAME_DISPOSITION_RENDERED, render_frame(&fixture, index + 1)
     );
     mln_acquired_frame frame = MLN_HANDLE_NULL;
-    MLN_TEST_OK(
-      mln_map_acquire_frame(fixture.map, &frame, NULL)
-    );
+    MLN_TEST_OK(mln_test_acquire_frame(fixture.map, &frame, NULL));
     mln_gpu_sync producer = {.size = sizeof(mln_gpu_sync)};
-    MLN_TEST_OK(mln_acquired_frame_get_producer_sync(frame, &producer, NULL));
+    MLN_TEST_OK(mln_test_producer_sync(frame, &producer, NULL));
     // Vulkan can export -1 for an already signaled fence. The C API
     // reports that frame as complete even on a ring using sync files.
     int produced = -1;
@@ -655,12 +605,8 @@ static void d3d12_fences_order_frame_reads_and_slot_reuse(void) {
     ),
     mln_test_graphics_last_error()
   );
-  mln_render_capabilities capabilities = {
-    .size = sizeof(mln_render_capabilities)
-  };
-  MLN_TEST_OK(
-    mln_map_get_render_capabilities(fixture.map, &capabilities, NULL)
-  );
+  mln_msg_render_capabilities capabilities = {0};
+  MLN_TEST_OK(mln_test_render_capabilities(fixture.map, &capabilities, NULL));
   if (capabilities.producer_sync_kind != MLN_GPU_SYNC_D3D12_FENCE) {
     TEST_ASSERT_FALSE_MESSAGE(
       D3D12_FENCES_REQUIRED, "this target's driver shares no D3D12 fences"
@@ -686,12 +632,12 @@ static void d3d12_fences_order_frame_reads_and_slot_reuse(void) {
   mln_test_graphics* graphics = mln_test_render_fixture_graphics(&fixture);
 
   TEST_ASSERT_EQUAL_UINT32(
-    MLN_RENDER_RESULT_RENDERED, render_frame(&fixture, 1)
+    MLN_FRAME_DISPOSITION_RENDERED, render_frame(&fixture, 1)
   );
   mln_acquired_frame first = MLN_HANDLE_NULL;
-  MLN_TEST_OK(mln_map_acquire_frame(fixture.map, &first, NULL));
+  MLN_TEST_OK(mln_test_acquire_frame(fixture.map, &first, NULL));
   mln_gpu_sync producer = {.size = sizeof(mln_gpu_sync)};
-  MLN_TEST_OK(mln_acquired_frame_get_producer_sync(first, &producer, NULL));
+  MLN_TEST_OK(mln_test_producer_sync(first, &producer, NULL));
   TEST_ASSERT_EQUAL_UINT32(MLN_GPU_SYNC_D3D12_FENCE, producer.kind);
   TEST_ASSERT_NOT_EQUAL_UINT64(0, producer.handle);
   TEST_ASSERT_NOT_EQUAL_UINT64(0, producer.value);
@@ -731,11 +677,11 @@ static void d3d12_fences_order_frame_reads_and_slot_reuse(void) {
 
   paint_background_blue(runtime, map);
   TEST_ASSERT_EQUAL_UINT32(
-    MLN_RENDER_RESULT_RENDERED, render_frame(&fixture, 2)
+    MLN_FRAME_DISPOSITION_RENDERED, render_frame(&fixture, 2)
   );
   mln_acquired_frame second = MLN_HANDLE_NULL;
-  MLN_TEST_OK(mln_map_acquire_frame(fixture.map, &second, NULL));
-  MLN_TEST_OK(mln_acquired_frame_get_producer_sync(second, &producer, NULL));
+  MLN_TEST_OK(mln_test_acquire_frame(fixture.map, &second, NULL));
+  MLN_TEST_OK(mln_test_producer_sync(second, &producer, NULL));
   TEST_ASSERT_EQUAL_UINT64(produced_handle, producer.handle);
   TEST_ASSERT_GREATER_THAN_UINT64(first_value, producer.value);
   TEST_ASSERT_EQUAL_INT(
@@ -758,10 +704,7 @@ static void d3d12_fences_order_frame_reads_and_slot_reuse(void) {
   );
   mln_test_render_release_frame(&second);
   // The host's fence handle stays open until detach completes.
-  MLN_TEST_RENDER_AWAIT(
-    MLN_STATUS_OK, &fixture,
-    mln_map_detach_target(fixture.map, &completion.descriptor, NULL)
-  );
+  MLN_TEST_OK(mln_test_map_detach_target(fixture.map));
   mln_test_graphics_d3d12_fence_close(consumed_handle);
   mln_test_graphics_vulkan_timeline_destroy(graphics, consumed);
   mln_test_graphics_vulkan_timeline_destroy(graphics, produced);
@@ -796,12 +739,8 @@ static void metal_shared_events_order_frame_reads_and_slot_reuse(void) {
     ),
     mln_test_graphics_last_error()
   );
-  mln_render_capabilities capabilities = {
-    .size = sizeof(mln_render_capabilities)
-  };
-  MLN_TEST_OK(
-    mln_map_get_render_capabilities(fixture.map, &capabilities, NULL)
-  );
+  mln_msg_render_capabilities capabilities = {0};
+  MLN_TEST_OK(mln_test_render_capabilities(fixture.map, &capabilities, NULL));
 #if defined(MLN_FFI_TEST_BACKEND_VULKAN)
   // A Vulkan host can share Metal events only with VK_EXT_metal_objects.
   mln_test_graphics_context context = {0};
@@ -825,7 +764,7 @@ static void metal_shared_events_order_frame_reads_and_slot_reuse(void) {
       capabilities.consumer_sync_kinds
     );
     TEST_ASSERT_EQUAL_UINT32(
-      MLN_RENDER_RESULT_RENDERED, render_frame(&fixture, 1)
+      MLN_FRAME_DISPOSITION_RENDERED, render_frame(&fixture, 1)
     );
     mln_acquired_frame frame = MLN_HANDLE_NULL;
     const uint32_t slot = acquire_ring_frame(&fixture, &frame);
@@ -852,12 +791,12 @@ static void metal_shared_events_order_frame_reads_and_slot_reuse(void) {
   );
 
   TEST_ASSERT_EQUAL_UINT32(
-    MLN_RENDER_RESULT_RENDERED, render_frame(&fixture, 1)
+    MLN_FRAME_DISPOSITION_RENDERED, render_frame(&fixture, 1)
   );
   mln_acquired_frame first = MLN_HANDLE_NULL;
-  MLN_TEST_OK(mln_map_acquire_frame(fixture.map, &first, NULL));
+  MLN_TEST_OK(mln_test_acquire_frame(fixture.map, &first, NULL));
   mln_gpu_sync producer = {.size = sizeof(mln_gpu_sync)};
-  MLN_TEST_OK(mln_acquired_frame_get_producer_sync(first, &producer, NULL));
+  MLN_TEST_OK(mln_test_producer_sync(first, &producer, NULL));
   TEST_ASSERT_EQUAL_UINT32(MLN_GPU_SYNC_METAL_SHARED_EVENT, producer.kind);
   TEST_ASSERT_NOT_EQUAL_UINT64(0, producer.handle);
   TEST_ASSERT_NOT_EQUAL_UINT64(0, producer.value);
@@ -887,11 +826,11 @@ static void metal_shared_events_order_frame_reads_and_slot_reuse(void) {
 
   paint_background_blue(runtime, map);
   TEST_ASSERT_EQUAL_UINT32(
-    MLN_RENDER_RESULT_RENDERED, render_frame(&fixture, 2)
+    MLN_FRAME_DISPOSITION_RENDERED, render_frame(&fixture, 2)
   );
   mln_acquired_frame second = MLN_HANDLE_NULL;
-  MLN_TEST_OK(mln_map_acquire_frame(fixture.map, &second, NULL));
-  MLN_TEST_OK(mln_acquired_frame_get_producer_sync(second, &producer, NULL));
+  MLN_TEST_OK(mln_test_acquire_frame(fixture.map, &second, NULL));
+  MLN_TEST_OK(mln_test_producer_sync(second, &producer, NULL));
   TEST_ASSERT_EQUAL_UINT64(
     (uint64_t)(uintptr_t)produced.event, producer.handle
   );
@@ -909,10 +848,7 @@ static void metal_shared_events_order_frame_reads_and_slot_reuse(void) {
   );
   mln_test_render_release_frame(&second);
   // The host's event stays valid until detach completes.
-  MLN_TEST_RENDER_AWAIT(
-    MLN_STATUS_OK, &fixture,
-    mln_map_detach_target(fixture.map, &completion.descriptor, NULL)
-  );
+  MLN_TEST_OK(mln_test_map_detach_target(fixture.map));
   mln_test_graphics_metal_shared_event_release(consumed);
   mln_test_render_fixture_destroy(&fixture);
   mln_test_destroy_map(map);
@@ -947,12 +883,12 @@ static void borrowed_opengl_frames_support_gpu_fences(void) {
   TEST_ASSERT_NOT_NULL(finish);
 
   TEST_ASSERT_EQUAL_UINT32(
-    MLN_RENDER_RESULT_RENDERED, render_frame(&fixture, 1)
+    MLN_FRAME_DISPOSITION_RENDERED, render_frame(&fixture, 1)
   );
   mln_acquired_frame first = MLN_HANDLE_NULL;
-  MLN_TEST_OK(mln_map_acquire_frame(fixture.map, &first, NULL));
+  MLN_TEST_OK(mln_test_acquire_frame(fixture.map, &first, NULL));
   mln_gpu_sync producer = {.size = sizeof(mln_gpu_sync)};
-  MLN_TEST_OK(mln_acquired_frame_get_producer_sync(first, &producer, NULL));
+  MLN_TEST_OK(mln_test_producer_sync(first, &producer, NULL));
   TEST_ASSERT_EQUAL_UINT32(MLN_GPU_SYNC_OPEN_GL_FENCE, producer.kind);
   TEST_ASSERT_TRUE(is_sync((void*)(uintptr_t)producer.handle));
   wait_sync((void*)(uintptr_t)producer.handle, 0, UINT64_MAX);
@@ -978,19 +914,16 @@ static void borrowed_opengl_frames_support_gpu_fences(void) {
   flush();
   MLN_TEST_OK(mln_acquired_frame_release(first, &consumer, NULL));
   first = MLN_HANDLE_NULL;
-  MLN_TEST_RENDER_AWAIT(
-    MLN_STATUS_OK, &fixture,
-    mln_map_render_barrier(fixture.map, &completion.descriptor, NULL)
-  );
+  MLN_TEST_OK(mln_test_render_run(&fixture, mln_rpc_render_barrier));
   TEST_ASSERT_FALSE(is_sync((void*)(uintptr_t)consumer.handle));
 
   paint_background_blue(runtime, map);
   TEST_ASSERT_EQUAL_UINT32(
-    MLN_RENDER_RESULT_RENDERED, render_frame(&fixture, 2)
+    MLN_FRAME_DISPOSITION_RENDERED, render_frame(&fixture, 2)
   );
   mln_acquired_frame second = MLN_HANDLE_NULL;
-  MLN_TEST_OK(mln_map_acquire_frame(fixture.map, &second, NULL));
-  MLN_TEST_OK(mln_acquired_frame_get_producer_sync(second, &producer, NULL));
+  MLN_TEST_OK(mln_test_acquire_frame(fixture.map, &second, NULL));
+  MLN_TEST_OK(mln_test_producer_sync(second, &producer, NULL));
   TEST_ASSERT_EQUAL_UINT32(MLN_GPU_SYNC_OPEN_GL_FENCE, producer.kind);
   TEST_ASSERT_TRUE(is_sync((void*)(uintptr_t)producer.handle));
   wait_sync((void*)(uintptr_t)producer.handle, 0, UINT64_MAX);
@@ -1005,10 +938,7 @@ static void borrowed_opengl_frames_support_gpu_fences(void) {
   );
   finish();
   mln_test_render_release_frame(&second);
-  MLN_TEST_RENDER_AWAIT(
-    MLN_STATUS_OK, &fixture,
-    mln_map_detach_target(fixture.map, &completion.descriptor, NULL)
-  );
+  MLN_TEST_OK(mln_test_map_detach_target(fixture.map));
   TEST_ASSERT_FALSE(is_sync((void*)(uintptr_t)producer.handle));
   mln_test_render_fixture_destroy(&fixture);
   mln_test_destroy_map(map);
@@ -1026,22 +956,18 @@ static void a_surface_presents_frames_and_takes_a_resize(void) {
     mln_test_graphics_last_error()
   );
   TEST_ASSERT_EQUAL_UINT32(
-    MLN_RENDER_RESULT_RENDERED, render_frame(&fixture, 1)
+    MLN_FRAME_DISPOSITION_RENDERED, render_frame(&fixture, 1)
   );
   MLN_TEST_STATUS(MLN_STATUS_UNSUPPORTED, read_back(&fixture));
 
   const mln_logical_size size = {.width = 48, .height = 32};
-  MLN_TEST_RENDER_AWAIT(
-    MLN_STATUS_OK, &fixture,
-    mln_map_resize(
-      fixture.map, mln_test_render_extent(fixture.map, size),
-      &completion.descriptor, NULL
-    )
+  MLN_TEST_OK(
+    mln_test_render_resize(&fixture, mln_test_render_extent(fixture.map, size))
   );
   TEST_ASSERT_EQUAL_UINT32(
-    MLN_RENDER_RESULT_RENDERED, render_frame(&fixture, 2)
+    MLN_FRAME_DISPOSITION_RENDERED, render_frame(&fixture, 2)
   );
-  const mln_render_snapshot snapshot = read_snapshot(&fixture);
+  const mln_msg_render_snapshot snapshot = read_snapshot(&fixture);
   TEST_ASSERT_EQUAL_UINT32(48, snapshot.extent.width);
   TEST_ASSERT_EQUAL_UINT32(32, snapshot.extent.height);
 

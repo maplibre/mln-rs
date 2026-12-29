@@ -51,12 +51,12 @@ static mln_test_render_fixture attach_offscreen_session(
   };
   options.driver = fixture.driver;
   fixture.map = map;
-  mln_test_completion attach = mln_test_completion_default(0);
-  MLN_TEST_OK(mln_map_attach_target(
-    map, &descriptor, device, &options, &attach.descriptor, MLN_TEST_DIAGNOSTIC
+  mln_test_rpc attach = mln_test_rpc_open();
+  MLN_TEST_OK(mln_test_attach_target(
+    map, &descriptor, device, &options, &attach, MLN_TEST_DIAGNOSTIC
   ));
-  MLN_TEST_OK(mln_test_render_fixture_finish_operation(&fixture, &attach));
-  mln_test_completion_destroy(&attach);
+  MLN_TEST_OK(mln_test_render_rpc_wait(&fixture, &attach));
+  mln_test_rpc_close(&attach);
   return fixture;
 }
 
@@ -68,11 +68,11 @@ static void detach_offscreen_session(mln_test_render_fixture* fixture) {
 static void read_pixels(
   const mln_test_render_fixture* fixture, uint8_t* pixels
 ) {
-  mln_texture_image_info info = {0};
+  mln_msg_pixel_layout info = {0};
   MLN_TEST_OK(mln_test_render_read_back(fixture, &info, pixels, pixel_bytes));
   TEST_ASSERT_EQUAL_UINT32(extent, info.width);
   TEST_ASSERT_EQUAL_UINT32(extent, info.height);
-  TEST_ASSERT_EQUAL_size_t(pixel_bytes, info.byte_length);
+  TEST_ASSERT_EQUAL_size_t(pixel_bytes, (size_t)info.stride * info.height);
 }
 
 static void render_style(
@@ -88,12 +88,11 @@ static void render_again(
   const mln_test_render_fixture* fixture, uint64_t token, uint8_t* pixels
 ) {
   mln_test_render_demand_forced(fixture, token);
-  const mln_render_frame_batch batch =
-    mln_test_render_wait_for_results(fixture);
-  const mln_render_frame_result result = mln_test_render_batch_result(batch, 0);
+  mln_test_frame_batch* batch = mln_test_render_wait_for_results(fixture);
+  const mln_msg_frame_result result = mln_test_render_batch_result(batch, 0);
   TEST_ASSERT_EQUAL_UINT64(token, result.token);
-  TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_RENDERED, result.disposition);
-  mln_handle_dispose(batch, NULL);
+  TEST_ASSERT_EQUAL_UINT32(MLN_FRAME_DISPOSITION_RENDERED, result.disposition);
+  mln_test_free_frames(batch);
   read_pixels(fixture, pixels);
 }
 

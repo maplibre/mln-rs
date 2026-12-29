@@ -14,7 +14,7 @@
 // The browser, emulator, and simulator runners run many groups in one process,
 // so a case leaves no state behind. Create runtimes, maps, and render fixtures
 // with the mln_test_create_* and fixture helpers, which the harness reclaims
-// after a failure. The log callback, the async log mask, and the network status
+// after a failure. The log subscription and network status
 // belong to the process: a case that changes one runs its body under
 // TEST_PROTECT and then restores the default.
 //

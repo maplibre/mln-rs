@@ -12,6 +12,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "env.h"
 #include "maplibre_native_c.h"
 #include "wait.h"
 
@@ -75,14 +76,14 @@ void mln_test_render_fixture_destroy(mln_test_render_fixture* fixture);
 // still live.
 mln_status mln_test_render_fixture_start_attach(
   mln_map map, const mln_render_attach_options* options,
-  const mln_completion* completion, mln_test_render_fixture* fixture
+  mln_test_rpc* completion, mln_test_render_fixture* fixture
 );
 
 // mln_test_render_fixture_start_attach() for a 64x64 offscreen target, which
 // a core worker drives.
 mln_status mln_test_render_fixture_start_offscreen_attach(
   mln_map map, const mln_render_attach_options* options,
-  const mln_completion* completion, mln_test_render_fixture* fixture
+  mln_test_rpc* completion, mln_test_render_fixture* fixture
 );
 
 // Services driver work when the fixture's session uses the caller-driver, and
@@ -105,43 +106,65 @@ mln_status mln_test_render_step_until(
   void* context, mln_test_deadline deadline, const char* what
 );
 
-// Services the fixture until `completion` is delivered, and returns its
-// status, or MLN_TEST_RENDER_TIMED_OUT when it never arrives.
-mln_status mln_test_render_fixture_finish_operation(
-  const mln_test_render_fixture* fixture, mln_test_completion* completion
+mln_status mln_test_attach_target(
+  mln_map map, const mln_render_target* target, mln_gpu_device device,
+  const mln_render_attach_options* options, mln_test_rpc* rpc,
+  mln_diagnostic* diagnostic
+);
+mln_status mln_test_set_target(
+  mln_map map, const mln_render_target* target, mln_test_rpc* rpc,
+  mln_diagnostic* diagnostic
 );
 
 // Submits a session operation through `expression`, which passes
-// `&completion.descriptor`, services the fixture until it completes, and
+// `&completion`, services the fixture until it completes, and
 // expects its terminal status.
 #define MLN_TEST_RENDER_AWAIT(expected_status, fixture, expression)          \
   do {                                                                       \
-    mln_test_completion completion = mln_test_completion_default(0);         \
+    mln_test_rpc completion = mln_test_rpc_open();                           \
     TEST_ASSERT_EQUAL_INT_MESSAGE(MLN_STATUS_OK, (expression), #expression); \
     TEST_ASSERT_EQUAL_INT_MESSAGE(                                           \
-      (expected_status),                                                     \
-      mln_test_render_fixture_finish_operation((fixture), &completion),      \
+      (expected_status), mln_test_render_rpc_wait((fixture), &completion),   \
       #expression                                                            \
     );                                                                       \
-    mln_test_completion_destroy(&completion);                                \
+    mln_test_rpc_close(&completion);                                         \
   } while (false)
+
+typedef mln_status (*mln_test_render_operation)(
+  mln_rpc_client*, uint64_t, uint64_t, uint64_t, mln_diagnostic*
+);
+
+mln_status mln_test_render_run(
+  const mln_test_render_fixture* fixture, mln_test_render_operation operation
+);
+
+// Service the host driver while waiting for a single mailbox reply.
+mln_status mln_test_render_rpc_wait(
+  const mln_test_render_fixture* fixture, mln_test_rpc* rpc
+);
+mln_status mln_test_render_resize(
+  const mln_test_render_fixture* fixture, mln_msg_logical_extent extent
+);
 
 // The extent of `size` at the scale factor that `map` renders at now, for
 // a resize that keeps it.
-mln_logical_extent mln_test_render_extent(mln_map map, mln_logical_size size);
+mln_msg_logical_extent mln_test_render_extent(
+  mln_map map, mln_logical_size size
+);
 
 // Returns the status of the error that made `map`'s attached target fail,
 // MLN_STATUS_OK while it hasn't failed, and copies the error's message into
 // `message`, which holds `capacity` bytes, when that is nonzero.
-mln_status mln_test_render_failure(
-  mln_map map, char* message, size_t capacity
+mln_status mln_test_render_failure(mln_map map, char* message, size_t capacity);
+
+mln_status mln_test_abandon_target(
+  mln_map map, mln_msg_abandon_mode mode, uint32_t* kept,
+  mln_diagnostic* diagnostic
 );
 
-// Waits for `completion`, the teardown's of the fixture's map or target,
-// servicing the map meanwhile when it uses the caller-driver, and returns its
-// status, or MLN_TEST_RENDER_TIMED_OUT when it never arrives.
-mln_status mln_test_render_fixture_finish_disposal(
-  const mln_test_render_fixture* fixture, mln_test_completion* completion
+// Service a caller-driven teardown until the mailbox receives its reply.
+mln_status mln_test_render_fixture_finish_release(
+  const mln_test_render_fixture* fixture, mln_test_rpc* release
 );
 
 // Detaches `map`'s attached target and waits until it finishes, servicing it

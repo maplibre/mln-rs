@@ -35,9 +35,9 @@ maplibre_native_c = { package = "mln-rs-c", path = "../../ffi/c" }
 mln_location_puck = { package = "mln-rs-location-puck", path = "../../crates/plugins/location-puck" }
 mln_ngon = { package = "mln-rs-ngon", path = "../../crates/plugins/ngon" }
 mln_plugin = { package = "mln-rs-plugin", path = "../../crates/plugin-sdk" }
-mln_plugin_abi = { package = "mln-rs-plugin-abi", path = "../../ffi/plugin-abi" }
-mln_plugin_c = { package = "mln-rs-plugin-c", path = "../../ffi/plugin-c" }
+mln_plugin_guest = { package = "mln-rs-plugin-guest", path = "../../bindings/rust" }
 mln_projections = { package = "mln-rs-projections", path = "../../crates/plugins/projections" }
+mln_rpc = { workspace = true, features = ["application", "plugin"] }
 mln_regex = { package = "mln-rs-regex", path = "../../crates/plugins/regex" }
 mln_gfx = { package = "mln-rs-gfx", path = "../../crates/core/gfx" }
 # The OpenGL backend's renderer name (support/map.rs).

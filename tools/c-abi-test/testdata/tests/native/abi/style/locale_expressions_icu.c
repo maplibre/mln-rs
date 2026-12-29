@@ -19,10 +19,10 @@ typedef struct locale_map {
 
 static void open_map(locale_map* map) {
   map->runtime = mln_test_create_runtime();
-  mln_map_create_options options = mln_test_map_options();
+  mln_msg_create_map options = mln_test_map_options();
   options.initial_extent =
-    (mln_logical_extent){.width = 64, .height = 64, .scale_factor = 1.0};
-  options.map_mode = MLN_MAP_MODE_STATIC;
+    (mln_msg_logical_extent){.width = 64, .height = 64, .scale_factor = 1.0};
+  options.map_mode = MLN_WIRE_MAP_MODE_STATIC;
   map->map = mln_test_create_map_with_options(map->runtime, &options);
   mln_test_load_style_and_wait(
     map->map,
@@ -49,11 +49,9 @@ static void tear_down_map(locale_map* map) {
 // Whether the feature passes `filter`, which is false when evaluating the
 // filter fails.
 static bool selects(const locale_map* map, const char* filter) {
-  mln_source_feature_query_options query = {
-    .size = sizeof(mln_source_feature_query_options),
-    .fields = MLN_SOURCE_FEATURE_QUERY_OPTION_FILTER,
-    .filter = mln_json_value_from_cstr(filter),
-  };
+  mln_msg_query_options query = {0};
+  query.filter =
+    (mln_msg_option_string){true, mln_buffer_view_from_cstr(filter)};
   const mln_test_feature_list list =
     mln_test_style_query_source_with(&map->fixture, "point", &query);
   MLN_TEST_OK(list.status);

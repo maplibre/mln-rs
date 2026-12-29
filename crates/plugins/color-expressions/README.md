@@ -14,7 +14,7 @@ with no extra runtime dependencies:
   2.1 contrast ratio, alpha-compositing translucent candidates over `bg`.
 
 Register them on an in-process `RegistryBuilder` (native or Wasm) or over the C
-Plugin ABI (`mln_plugin_c::RegistryBuilder`):
+Plugin ABI (`mln_plugin_guest::PluginRegistrar`):
 
 ```rust,ignore
 builder.add_expression_plugin(mln_color_expressions::MixColorPlugin::new())?;

@@ -1,4 +1,4 @@
-// A transition callback already running when exit starts returns after the
+// A transition wake already running when exit starts returns after the
 // library's exit gate closes. Its release is a separate host callback.
 
 #include "probe.h"
@@ -11,8 +11,7 @@ static probe_latch callback_thread_ended;
 static bool release_ran_after_exit;
 
 static void signal_latch(probe_latch* latch) {
-  const mln_completion_result result = {.status = MLN_STATUS_OK};
-  probe_latch_deliver(latch, &result);
+  probe_latch_signal(latch, MLN_STATUS_OK);
 }
 
 static pthread_key_t thread_exit_key;
@@ -22,11 +21,8 @@ static void record_thread_exit(void* context) {
   signal_latch(&callback_thread_ended);
 }
 
-static void transition_ended(
-  void* context, const mln_camera_transition_end* end
-) {
+static void transition_ended(void* context) {
   (void)context;
-  (void)end;
   pthread_setspecific(thread_exit_key, &callback_thread_ended);
   signal_latch(&callback_entered);
   probe_require(probe_latch_wait(&exit_started), "exit gate");
@@ -53,45 +49,38 @@ int main(void) {
   // Registered first, so this runs after the library's exit handler.
   if (atexit(after_library_exit_gate) != 0) return 2;
   if (pthread_key_create(&thread_exit_key, record_thread_exit) != 0) return 2;
-  const mln_runtime_options options = {.size = sizeof(mln_runtime_options)};
+  mln_rpc_client rpc = {0};
   mln_runtime runtime = MLN_HANDLE_NULL;
-  probe_require(mln_runtime_create(&options, &runtime, NULL), "create runtime");
-  probe_latch creation;
-  const mln_completion created = probe_latch_completion(&creation);
-  mln_map_create_options map_options = {.size = sizeof(mln_map_create_options)};
-  map_options.initial_extent =
-    (mln_logical_extent){.width = 256, .height = 256, .scale_factor = 1.0};
-  mln_map map = MLN_HANDLE_NULL;
   probe_require(
-    mln_runtime_create_map(runtime, &map_options, &map, &created, NULL),
-    "create map"
+    mln_rpc_create_runtime(&rpc, (mln_msg_create_runtime){0}, &runtime, NULL),
+    "creating a runtime"
   );
-  probe_require(probe_latch_wait(&creation), "map completion");
-  mln_camera_update camera = {
-    .size = sizeof(mln_camera_update),
-    .camera = {.size = sizeof(mln_camera_options)}
+  const mln_map map = probe_empty_map(runtime);
+  const mln_msg_camera_update camera = {
+    .camera.zoom = {true, 3}, .end_token = {true, 1}
   };
-  camera.mode = MLN_CAMERA_UPDATE_MODE_EASE;
-  camera.camera.fields = MLN_CAMERA_OPTION_ZOOM;
-  camera.camera.zoom = 3;
-  camera.animation.fields = MLN_ANIMATION_OPTION_DURATION;
-  camera.animation.duration_ms = 0;
-  camera.animation.end_handler = (mln_camera_transition_handler){
-    .callback = transition_ended,
-    .release_user_data = release_transition,
+  const mln_wake wake = {
+    .callback = transition_ended, .release_user_data = release_transition
   };
+  uint64_t notices = 0;
   probe_require(
-    mln_map_update_camera(map, &camera, &probe_discarding_completion, NULL),
-    "camera command"
+    mln_mailbox_create(&wake, &notices, NULL), "transition mailbox"
+  );
+  probe_require(
+    mln_rpc_update_camera(&rpc, map, camera, notices, 1, NULL), "camera command"
   );
   probe_require(probe_latch_wait(&callback_entered), "transition callback");
+  mln_handle_dispose(notices, NULL);
+  uint64_t mailbox = 0;
+  probe_require(mln_mailbox_create(NULL, &mailbox, NULL), "create mailbox");
   probe_require(
-    mln_map_release(map, &probe_discarding_completion, NULL), "release map"
+    mln_rpc_release_map(&rpc, map, mailbox, 1, NULL), "release map"
   );
   probe_require(
-    mln_runtime_release(runtime, &probe_discarding_completion, NULL),
-    "release runtime"
+    mln_rpc_release_runtime(&rpc, runtime, mailbox, 2, NULL), "release runtime"
   );
+  mln_rpc_close(&rpc);
+  mln_handle_dispose(mailbox, NULL);
   return 0;
 }
 

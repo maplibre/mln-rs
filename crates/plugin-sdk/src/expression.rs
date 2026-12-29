@@ -3,7 +3,7 @@
 //! Implement [`ExpressionPlugin`] to define a custom MapLibre style expression
 //! function that can be registered either directly in-process via
 //! `mln_engine::RegistryBuilder::add_expression_plugin` (native and Wasm) or
-//! over the MapLibre Native C Plugin ABI via `mln_plugin_c::RegistryBuilder`.
+//! over the MapLibre Native C Plugin ABI via `mln_plugin_guest::PluginRegistrar`.
 
 use core::ops::{BitAnd, BitOr, BitOrAssign};
 

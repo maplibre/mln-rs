@@ -16,7 +16,7 @@ rustc-ice-*.txt
 /crates/plugins/*/src/*.br
 /examples/common/src/app/demos/forecast/shader.br
 /examples/desktop/src/overlay.*.spv
-/ffi/plugin-c/examples/quad.br
+/bindings/rust/examples/quad.br
 /tools/spirv/.generated
 # Generated highway shields color font, compiled by mise deps (.config/mise/config.toml).
 /examples/common/assets/highway-shields/americana-shields.woff2

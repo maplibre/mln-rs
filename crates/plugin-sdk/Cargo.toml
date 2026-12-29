@@ -3,7 +3,7 @@
 # Plugins written against `mln_plugin` have zero dependency on `mln_engine`,
 # `mln_style`, `mln_gfx`, or `mln_c`: the same plugin crate registers directly
 # into `mln_engine::RegistryBuilder` (native and Wasm) or over the C Plugin ABI
-# via `mln_plugin_c`.
+# via `mln_plugin_guest`.
 [package]
 name = "mln-rs-plugin"
 version.workspace = true

@@ -29,21 +29,26 @@ static void expect_formatted(const char* options, const char* formatted) {
   );
   TEST_ASSERT_GREATER_THAN_INT(0, size);
   TEST_ASSERT_LESS_THAN_INT(sizeof(expression), size);
-  MLN_TEST_AWAIT_OK(mln_map_set_style_layer_property(
-    map, MLN_BUFFER_LITERAL("background"),
-    MLN_BUFFER_LITERAL("background-opacity"),
-    MLN_TEST_JSON_VALUE(mln_test_buffer_view(expression, (size_t)size)), &completion.descriptor, NULL
+  MLN_TEST_RPC_OK(mln_rpc_set_style_layer_property(
+    &rpc.client, map,
+    (mln_msg_set_layer_property){
+      MLN_BUFFER_LITERAL("background"),
+      MLN_BUFFER_LITERAL("background-opacity"),
+      mln_test_buffer_view(expression, (size_t)size)
+    },
+    rpc.mailbox, 1, NULL
   ));
 
-  mln_test_completion read = mln_test_completion_buffer_view();
-  MLN_TEST_OK(mln_map_get_style_layer_property(
-    map, MLN_BUFFER_LITERAL("background"),
-    MLN_BUFFER_LITERAL("background-opacity"), &read.descriptor, NULL
+  mln_test_rpc rpc = mln_test_rpc_open();
+  MLN_TEST_OK(mln_rpc_style_layer_property(
+    &rpc.client, map,
+    (mln_msg_layer_property){
+      MLN_BUFFER_LITERAL("background"), MLN_BUFFER_LITERAL("background-opacity")
+    },
+    rpc.mailbox, 1, NULL
   ));
   char opacity[64];
-  MLN_TEST_OK(
-    mln_test_style_finish_text(&read, opacity, sizeof(opacity), NULL)
-  );
+  MLN_TEST_OK(mln_test_rpc_text(&rpc, opacity, sizeof(opacity), NULL));
   TEST_ASSERT_EQUAL_STRING_MESSAGE("0.25", opacity, options);
 
   mln_test_destroy_map(map);
@@ -91,10 +96,10 @@ static uint32_t selected_names(
   TEST_ASSERT_LESS_THAN_INT(sizeof(style), style_size);
 
   mln_runtime runtime = mln_test_create_runtime();
-  mln_map_create_options options = mln_test_map_options();
+  mln_msg_create_map options = mln_test_map_options();
   options.initial_extent =
-    (mln_logical_extent){.width = 64, .height = 64, .scale_factor = 1.0};
-  options.map_mode = MLN_MAP_MODE_STATIC;
+    (mln_msg_logical_extent){.width = 64, .height = 64, .scale_factor = 1.0};
+  options.map_mode = MLN_WIRE_MAP_MODE_STATIC;
   mln_map map = mln_test_create_map_with_options(runtime, &options);
   mln_test_load_style_and_wait(
     map, mln_test_buffer_view(style, (size_t)style_size)
@@ -104,11 +109,9 @@ static uint32_t selected_names(
   // The still image waits for the source to load.
   MLN_TEST_OK(mln_test_render_still_image(&fixture, map));
 
-  mln_source_feature_query_options query = {
-    .size = sizeof(mln_source_feature_query_options),
-    .fields = MLN_SOURCE_FEATURE_QUERY_OPTION_FILTER,
-    .filter = mln_json_value_from_cstr(filter),
-  };
+  mln_msg_query_options query = {0};
+  query.filter =
+    (mln_msg_option_string){true, mln_buffer_view_from_cstr(filter)};
   const mln_test_feature_list list =
     mln_test_style_query_source_with(&fixture, "point", &query);
   MLN_TEST_OK(list.status);

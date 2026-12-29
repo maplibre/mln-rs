@@ -118,32 +118,6 @@ typedef struct mln_gpu_device_options {
     MLN_BINDING("mask=fields;bit=MLN_GPU_DEVICE_OPTION_POWER_PREFERENCE");
 } mln_gpu_device_options;
 
-/** What a GPU device can do. */
-typedef struct mln_gpu_device_capabilities {
-  uint32_t size;
-  mln_render_backend backend;
-  /** The kinds of mln_render_target that sessions on the device render to. */
-  mln_render_target_kind_flags target_kinds;
-  /**
-   * The ways that the device can share the textures of an exported ring. A
-   * kind is here only once the device has exported a texture of it, so a
-   * driver that offers an extension but can't allocate the memory reports no
-   * kind of it.
-   */
-  mln_gpu_export_kind_flags export_kinds;
-  /** The kinds of mln_gpu_sync that the device can signal and wait on. */
-  mln_gpu_sync_kind_flags sync_kinds;
-  /** The formats of the depth textures that a borrowed ring takes. */
-  mln_depth_stencil_format_flags depth_stencil_formats;
-  /**
-   * The kinds of `export_kinds` whose rings also share each frame's depth
-   * texture, with mln_render_attach_options.keep_depth. An IOSurface
-   * or a dmabuf holds no depth format, so only MLN_GPU_EXPORT_KIND_OPAQUE_FD
-   * can be here.
-   */
-  mln_gpu_export_kind_flags depth_export_kinds;
-} mln_gpu_device_capabilities;
-
 /**
  * The Vulkan device and queue that a render session uses.
  *
@@ -372,7 +346,7 @@ typedef struct mln_gpu_device_native_context {
  *
  * Maps attached on a device share its GPU and queue: one `VkDevice` and queue,
  * one `MTLDevice` and command queue, or one OpenGL share group.
- * mln_map_attach_target() creates a device of its own when it gets none. Create
+ * `attach_target` creates a device of its own when it gets none. Create
  * one to share it among many maps, or to pick the backend or the GPU. A Vulkan
  * device enables the presentation, timeline semaphore, external memory, and
  * external semaphore extensions that its GPU offers.
@@ -435,18 +409,6 @@ MLN_API mln_status mln_gpu_device_create(
 MLN_API mln_status mln_gpu_device_wrap(
   const mln_gpu_device_descriptor* descriptor,
   mln_gpu_device* out_device MLN_BINDING("direction=out"),
-  mln_diagnostic* out_diagnostic
-) MLN_NOEXCEPT;
-
-/**
- * Reads what the device can do.
- *
- * Check `export_kinds` before you attach an exported ring, to choose between
- * the ring and a way of your own to show the map.
- */
-MLN_API mln_status mln_gpu_device_get_capabilities(
-  mln_gpu_device device,
-  mln_gpu_device_capabilities* out_capabilities MLN_BINDING("direction=out"),
   mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
 

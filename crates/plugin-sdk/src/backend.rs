@@ -1,5 +1,5 @@
 //! Host backend traits implemented by in-process (`mln_engine`) and C ABI
-//! (`mln_plugin_c`) hosts.
+//! (`mln_plugin_guest`) hosts.
 //!
 //! Plugin authors should not implement or depend on these traits directly;
 //! use the safe wrapper types re-exported at the crate root.
@@ -282,7 +282,7 @@ pub trait PrepareCxReadBackend: PaintResourcesBackend {
     fn destination_info(&self) -> SharedTargetInfo;
     fn style_image_version(&self) -> u64;
     fn style_image_info(&self, name: &str) -> Option<StyleImageInfo>;
-    fn style_image_pixels(&self, name: &str) -> Option<&[u8]>;
+    fn style_image_pixels(&self, name: &str) -> Option<Cow<'_, [u8]>>;
 }
 
 pub trait PrepareCxMutBackend {
@@ -324,6 +324,23 @@ pub trait TileBuildCxBackend {
         layout_slot: u32,
         for_current_feature: bool,
     ) -> Result<Option<u32>>;
+    /// Resolve matching features starting at the current selection. A direct
+    /// host has one feature loaded. A standalone host can fill the whole chunk.
+    fn draw_resource_batch(
+        &mut self,
+        layer_index: usize,
+        layout_slot: u32,
+        filter: FeatureType,
+        info: &LoadedFeatureInfo,
+        out: &mut Vec<Option<u32>>,
+    ) -> Result<()> {
+        out.push(if info.feature_type == filter {
+            self.eval_draw_resource(layer_index, layout_slot, true)?
+        } else {
+            None
+        });
+        Ok(())
+    }
     fn eval_layout_resource(
         &mut self,
         layer_index: usize,
@@ -334,6 +351,7 @@ pub trait TileBuildCxBackend {
     fn load_feature(&mut self, selected_index: usize) -> Result<LoadedFeatureInfo>;
     fn feature_ring(&self, ring_index: usize) -> Option<Cow<'_, [PointI16]>>;
     fn ground_frames(&self, points: &[PointI16]) -> Result<Vec<Option<GroundFrame>>>;
+    fn bind_feature(&mut self, selected_index: usize, vertex_count: usize) -> Result<()>;
     fn populate_binders(&mut self, vertex_count: usize) -> Result<()>;
     fn index_current_feature(&mut self) -> Result<()>;
     fn depend_on_image(&mut self, name: &str) -> Result<()>;
@@ -474,4 +492,21 @@ pub trait FrameQueryCxMutBackend {
 
 pub trait TileRequestBackend: Send + Debug {
     fn deliver(self: Box<Self>, response: TileResponse<'_>) -> Result<()>;
+}
+
+/// Validates that `bytes` has length `vertex_count * stride` with a non-zero stride.
+pub fn validate_vertex_bytes(bytes: &[u8], vertex_count: usize, stride: u32) -> Result<()> {
+    if stride == 0 {
+        return Err(crate::Error::invalid_argument("stride must not be zero"));
+    }
+    let expected = vertex_count
+        .checked_mul(stride as usize)
+        .ok_or_else(|| crate::Error::invalid_argument("vertex_count * stride overflow"))?;
+    if bytes.len() != expected {
+        return Err(crate::Error::invalid_argument(format!(
+            "vertex bytes length {} does not match vertex_count ({vertex_count}) * stride ({stride})",
+            bytes.len()
+        )));
+    }
+    Ok(())
 }

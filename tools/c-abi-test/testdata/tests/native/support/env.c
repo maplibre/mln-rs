@@ -44,88 +44,64 @@ const mln_buffer_view mln_test_red_background_style_json =
 // holds. Tracking is thread local so one thread's teardown leaves another
 // thread's runtime alone.
 static MLN_TEST_THREAD_LOCAL mln_runtime tracked_runtime;
-static atomic_flag event_queues_lock = ATOMIC_FLAG_INIT;
+static atomic_flag event_mailboxes_lock = ATOMIC_FLAG_INIT;
 static struct {
   mln_runtime runtime;
-  mln_delivery_queue queue;
-} event_queues[128];
+  uint64_t mailbox;
+} event_mailboxes[128];
 
-static void lock_event_queues(void) {
+static void lock_event_mailboxes(void) {
   while (atomic_flag_test_and_set_explicit(
-    &event_queues_lock, memory_order_acquire
+    &event_mailboxes_lock, memory_order_acquire
   )) {
   }
 }
 
-mln_delivery_queue mln_test_event_queue(mln_runtime runtime) {
-  lock_event_queues();
-  mln_delivery_queue queue = MLN_HANDLE_NULL;
+uint64_t mln_test_event_mailbox(mln_runtime runtime) {
+  lock_event_mailboxes();
+  uint64_t mailbox = MLN_HANDLE_NULL;
   for (size_t index = 0; index < 128; ++index) {
-    if (event_queues[index].runtime == runtime) {
-      queue = event_queues[index].queue;
+    if (event_mailboxes[index].runtime == runtime) {
+      mailbox = event_mailboxes[index].mailbox;
       break;
     }
   }
-  atomic_flag_clear_explicit(&event_queues_lock, memory_order_release);
-  return queue;
-}
-
-// The visit that the running mln_test_dispatch_events() on this thread passes
-// each event to, and whether a dispatched event broke the message contract.
-static MLN_TEST_THREAD_LOCAL mln_test_event_visit current_visit;
-static MLN_TEST_THREAD_LOCAL void* current_visit_context;
-static MLN_TEST_THREAD_LOCAL bool unterminated_message;
-
-// Every queued event's message is lent text, so every dispatch checks it.
-static void visit_events(void* user_data, const mln_event_batch_view* events) {
-  (void)user_data;
-  for (size_t index = 0; index < events->event_count; index += 1) {
-    const mln_runtime_event* event = MLN_STRIDED_AT(
-      mln_runtime_event, events->events, events->event_size, index
-    );
-    if (!mln_test_lent_text_is_terminated(event->message)) {
-      unterminated_message = true;
-    }
-    if (current_visit != NULL) current_visit(event, current_visit_context);
-  }
+  atomic_flag_clear_explicit(&event_mailboxes_lock, memory_order_release);
+  return mailbox;
 }
 
 void mln_test_configure_events(mln_runtime runtime, mln_wake wake) {
-  mln_delivery_queue queue = MLN_HANDLE_NULL;
-  const mln_delivery_queue_options options = {
-    .size = sizeof(options), .wake = wake
-  };
-  MLN_TEST_OK(mln_delivery_queue_create(&options, &queue, NULL));
-  lock_event_queues();
+  uint64_t mailbox = MLN_HANDLE_NULL;
+  MLN_TEST_OK(mln_mailbox_create(&wake, &mailbox, NULL));
+  lock_event_mailboxes();
   size_t slot = 0;
-  while (slot < 128 && event_queues[slot].runtime != MLN_HANDLE_NULL) ++slot;
+  while (slot < 128 && event_mailboxes[slot].runtime != MLN_HANDLE_NULL) ++slot;
   if (slot < 128) {
-    event_queues[slot].runtime = runtime;
-    event_queues[slot].queue = queue;
+    event_mailboxes[slot].runtime = runtime;
+    event_mailboxes[slot].mailbox = mailbox;
   }
-  atomic_flag_clear_explicit(&event_queues_lock, memory_order_release);
+  atomic_flag_clear_explicit(&event_mailboxes_lock, memory_order_release);
   TEST_ASSERT_LESS_THAN_size_t(128, slot);
-  const mln_runtime_event_handler handler = {
-    .size = sizeof(handler), .callback = visit_events, .queue = queue
-  };
-  // Discarded: a handler accepted before a map's creation receives the map's
-  // first events, so no case waits for this command.
-  MLN_TEST_OK(mln_runtime_set_event_handler(runtime, &handler, NULL, NULL));
+  mln_rpc_client client = {0};
+  MLN_TEST_OK(mln_rpc_set_runtime_events(
+    &client, runtime, true, mailbox, UINT64_MAX, NULL
+  ));
+  mln_rpc_close(&client);
 }
 
-static void release_event_queue(mln_runtime runtime) {
-  lock_event_queues();
-  mln_delivery_queue queue = MLN_HANDLE_NULL;
+static void release_event_mailbox(mln_runtime runtime) {
+  lock_event_mailboxes();
+  uint64_t mailbox = MLN_HANDLE_NULL;
   for (size_t index = 0; index < 128; ++index) {
-    if (event_queues[index].runtime == runtime) {
-      queue = event_queues[index].queue;
-      event_queues[index].runtime = MLN_HANDLE_NULL;
-      event_queues[index].queue = MLN_HANDLE_NULL;
+    if (event_mailboxes[index].runtime == runtime) {
+      mailbox = event_mailboxes[index].mailbox;
+      event_mailboxes[index].runtime = MLN_HANDLE_NULL;
+      event_mailboxes[index].mailbox = MLN_HANDLE_NULL;
       break;
     }
   }
-  atomic_flag_clear_explicit(&event_queues_lock, memory_order_release);
-  mln_handle_dispose(queue, NULL);
+  atomic_flag_clear_explicit(&event_mailboxes_lock, memory_order_release);
+  mln_handle_dispose(mailbox, NULL);
 }
 static MLN_TEST_THREAD_LOCAL mln_map* tracked_maps;
 static MLN_TEST_THREAD_LOCAL size_t tracked_map_count;
@@ -169,37 +145,37 @@ static void untrack_map(const mln_map map) {
 }
 
 mln_status mln_test_runtime_release(mln_runtime runtime) {
-  mln_test_completion teardown = mln_test_completion_default(0);
-  const mln_status status =
-    mln_runtime_release(runtime, &teardown.descriptor, MLN_TEST_DIAGNOSTIC);
-  if (status != MLN_STATUS_OK) {
-    // A rejected submission leaves user_data caller-owned, so release it here
-    // before destroy waits for the release marker.
-    mln_test_completion_reject(&teardown);
-    mln_test_completion_destroy(&teardown);
-    return status;
+  mln_test_rpc teardown = mln_test_rpc_open();
+  mln_status status = mln_rpc_release_runtime(
+    &teardown.client, runtime, teardown.mailbox, 1, MLN_TEST_DIAGNOSTIC
+  );
+  if (status == MLN_STATUS_OK) {
+    mln_test_rpc_wait(&teardown);
+    status = teardown.reply.status;
   }
-  // The completion lives in this stack frame, and the caller reads the
-  // teardown status.
-  const bool completed = mln_test_completion_wait(&teardown, -1);
-  const mln_status teardown_status = mln_test_completion_status(&teardown);
-  mln_test_completion_destroy(&teardown);
-  if (!completed) {
-    return MLN_STATUS_NATIVE_ERROR;
-  }
-  return teardown_status;
+  mln_test_rpc_close(&teardown);
+  return status;
+}
+
+mln_status mln_test_open_runtime(
+  mln_msg_create_runtime options, mln_runtime* out, mln_diagnostic* diagnostic
+) {
+  mln_rpc_client client = {0};
+  mln_status status = mln_rpc_create_runtime(&client, options, out, diagnostic);
+  mln_rpc_close(&client);
+  return status;
 }
 
 mln_runtime mln_test_create_runtime(void) {
-  return mln_test_create_runtime_with_options(
-    (mln_runtime_options){.size = sizeof(mln_runtime_options)}
-  );
+  return mln_test_create_runtime_with_options((mln_msg_create_runtime){0});
 }
 
-mln_runtime mln_test_create_runtime_with_options(mln_runtime_options options) {
+mln_runtime mln_test_create_runtime_with_options(
+  mln_msg_create_runtime options
+) {
   mln_runtime runtime = MLN_HANDLE_NULL;
   // Event waits block on this wake rather than polling the queue.
-  MLN_TEST_OK(mln_runtime_create(&options, &runtime, MLN_TEST_DIAGNOSTIC));
+  MLN_TEST_OK(mln_test_open_runtime(options, &runtime, MLN_TEST_DIAGNOSTIC));
   TEST_ASSERT_NOT_EQUAL_UINT64(MLN_HANDLE_NULL, runtime);
   mln_test_configure_events(runtime, mln_test_pulse_wake());
   tracked_runtime = runtime;
@@ -207,22 +183,18 @@ mln_runtime mln_test_create_runtime_with_options(mln_runtime_options options) {
 }
 
 mln_status mln_test_map_create_status(
-  mln_runtime runtime, const mln_map_create_options* options, mln_map* out_map
+  mln_runtime runtime, const mln_msg_create_map* options, mln_map* out_map
 ) {
-  mln_test_completion completion = mln_test_completion_default(0);
+  mln_test_rpc rpc = mln_test_rpc_open();
   mln_map map = MLN_HANDLE_NULL;
-  mln_status status = mln_runtime_create_map(
-    runtime, options, &map, &completion.descriptor, MLN_TEST_DIAGNOSTIC
+  mln_status status = mln_rpc_create_map(
+    &rpc.client, runtime, *options, rpc.mailbox, 1, &map, MLN_TEST_DIAGNOSTIC
   );
   if (status != MLN_STATUS_OK) {
-    completion.descriptor.release_user_data(completion.descriptor.user_data);
-    mln_test_completion_destroy(&completion);
+    mln_test_rpc_close(&rpc);
     return status;
   }
-  status = mln_test_completion_wait(&completion, -1)
-             ? mln_test_completion_status(&completion)
-             : MLN_STATUS_NATIVE_ERROR;
-  mln_test_completion_destroy(&completion);
+  status = mln_test_rpc_finish(&rpc);
   if (status != MLN_STATUS_OK) {
     (void)mln_handle_dispose(map, MLN_TEST_DIAGNOSTIC);
     return status;
@@ -231,15 +203,20 @@ mln_status mln_test_map_create_status(
   return MLN_STATUS_OK;
 }
 
-mln_status mln_test_map_start_release(
-  mln_map map, mln_test_completion* teardown
-) {
-  *teardown = mln_test_completion_default(0);
-  const mln_status status =
-    mln_map_release(map, &teardown->descriptor, MLN_TEST_DIAGNOSTIC);
+mln_status mln_test_rpc_finish(mln_test_rpc* rpc) {
+  mln_test_rpc_wait(rpc);
+  const mln_status status = rpc->reply.status;
+  mln_test_rpc_close(rpc);
+  return status;
+}
+
+mln_status mln_test_map_start_release(mln_map map, mln_test_rpc* teardown) {
+  *teardown = mln_test_rpc_open();
+  const mln_status status = mln_rpc_release_map(
+    &teardown->client, map, teardown->mailbox, 1, MLN_TEST_DIAGNOSTIC
+  );
   if (status != MLN_STATUS_OK) {
-    mln_test_completion_reject(teardown);
-    mln_test_completion_destroy(teardown);
+    mln_test_rpc_close(teardown);
     return status;
   }
   untrack_map(map);
@@ -247,39 +224,81 @@ mln_status mln_test_map_start_release(
 }
 
 mln_status mln_test_map_release(mln_map map) {
-  mln_test_completion teardown;
+  mln_test_rpc teardown;
   const mln_status status = mln_test_map_start_release(map, &teardown);
   if (status != MLN_STATUS_OK) return status;
-  const bool completed = mln_test_completion_wait(&teardown, -1);
-  const mln_status teardown_status = mln_test_completion_status(&teardown);
-  mln_test_completion_destroy(&teardown);
-  return completed ? teardown_status : MLN_STATUS_NATIVE_ERROR;
+  return mln_test_rpc_finish(&teardown);
+}
+
+mln_status mln_test_gpu_device_capabilities(
+  mln_gpu_device device, mln_msg_gpu_device_capabilities* out,
+  mln_diagnostic* diagnostic
+) {
+  mln_rpc_client client = {0};
+  const mln_status status =
+    mln_rpc_gpu_device_capabilities(&client, device, out, diagnostic);
+  mln_rpc_close(&client);
+  return status;
+}
+
+mln_status mln_test_render_capabilities(
+  mln_map map, mln_msg_render_capabilities* out, mln_diagnostic* diagnostic
+) {
+  mln_rpc_client client = {0};
+  const mln_status status =
+    mln_rpc_render_capabilities(&client, map, out, diagnostic);
+  mln_rpc_close(&client);
+  return status;
+}
+
+mln_status mln_test_demand_frame(
+  mln_map map, mln_msg_frame_demand demand, mln_diagnostic* diagnostic
+) {
+  mln_rpc_client client = {0};
+  const mln_status status =
+    mln_rpc_demand_frame(&client, map, demand, diagnostic);
+  mln_rpc_close(&client);
+  return status;
+}
+
+mln_status mln_test_service_driver(mln_map map, mln_diagnostic* diagnostic) {
+  mln_rpc_client client = {0};
+  const mln_status status =
+    mln_rpc_service_driver_work(&client, map, diagnostic);
+  mln_rpc_close(&client);
+  return status;
+}
+
+mln_status mln_test_render_snapshot(
+  mln_map map, mln_msg_render_snapshot* snapshot, mln_diagnostic* diagnostic
+) {
+  mln_rpc_client client = {0};
+  const mln_status status =
+    mln_rpc_render_snapshot(&client, map, snapshot, diagnostic);
+  if (status == MLN_STATUS_OK) snapshot->failure_message = (mln_buffer_view){0};
+  mln_rpc_close(&client);
+  return status;
 }
 
 mln_status mln_test_map_get_event_mask(mln_map map, uint64_t* out_mask) {
   if (out_mask == NULL) {
     return MLN_STATUS_INVALID_ARGUMENT;
   }
-  mln_map_snapshot snapshot = {.size = sizeof(mln_map_snapshot)};
+  mln_view_map_snapshot snapshot = {0};
   const mln_status status =
-    mln_map_get_snapshot(map, &snapshot, MLN_TEST_DIAGNOSTIC);
+    mln_test_snapshot(map, &snapshot, MLN_TEST_DIAGNOSTIC);
   if (status == MLN_STATUS_OK) {
     *out_mask = snapshot.event_mask;
   }
   return status;
 }
 
-mln_status mln_test_map_get_camera(mln_map map, mln_camera* out_camera) {
-  if (out_camera == NULL) {
-    return MLN_STATUS_INVALID_ARGUMENT;
-  }
-  mln_map_snapshot snapshot = {.size = sizeof(mln_map_snapshot)};
-  const mln_status status =
-    mln_map_get_snapshot(map, &snapshot, MLN_TEST_DIAGNOSTIC);
-  if (status == MLN_STATUS_OK) {
-    *out_camera = snapshot.view.camera;
-  }
-  return status;
+static MLN_TEST_THREAD_LOCAL mln_rpc_client snapshots;
+
+mln_status mln_test_snapshot(
+  mln_map map, mln_view_map_snapshot* out, mln_diagnostic* diagnostic
+) {
+  return mln_rpc_map_snapshot(&snapshots, map, out, diagnostic);
 }
 
 static MLN_TEST_THREAD_LOCAL mln_diagnostic test_diagnostic;
@@ -291,74 +310,220 @@ mln_diagnostic* mln_test_diagnostic(void) {
 
 const char* mln_test_last_error(void) { return test_diagnostic.message; }
 
-mln_library_capabilities mln_test_library_capabilities(void) {
-  mln_library_capabilities capabilities = {.size = sizeof(capabilities)};
-  MLN_TEST_OK(mln_library_get_capabilities(&capabilities, MLN_TEST_DIAGNOSTIC));
-  return capabilities;
+mln_test_capabilities mln_test_library_capabilities(void) {
+  mln_rpc_client client = {0};
+  mln_test_capabilities result;
+  MLN_TEST_OK(mln_rpc_capabilities(&client, &result, MLN_TEST_DIAGNOSTIC));
+  mln_rpc_close(&client);
+  return result;
+}
+
+mln_status mln_test_set_network_mode(uint8_t mode, mln_diagnostic* diagnostic) {
+  mln_rpc_client client = {0};
+  mln_status status = mln_rpc_set_network_mode(&client, mode, diagnostic);
+  mln_rpc_close(&client);
+  return status;
+}
+
+mln_registry_builder mln_test_create_registry_builder(bool builtins) {
+  mln_registry_builder builder;
+  MLN_TEST_RPC_DISCARD(mln_rpc_create_registry_builder(
+    &client, builtins, &builder, MLN_TEST_DIAGNOSTIC
+  ));
+  return builder;
+}
+
+mln_registry mln_test_build_registry(mln_registry_builder builder) {
+  mln_registry registry;
+  MLN_TEST_RPC_DISCARD(
+    mln_rpc_build_registry(&client, builder, &registry, MLN_TEST_DIAGNOSTIC)
+  );
+  return registry;
+}
+
+mln_test_rpc mln_test_rpc_open(void) {
+  mln_test_rpc rpc = {0};
+  const mln_wake wake = mln_test_pulse_wake();
+  MLN_TEST_OK(mln_mailbox_create(&wake, &rpc.mailbox, MLN_TEST_DIAGNOSTIC));
+  return rpc;
+}
+
+bool mln_test_rpc_received(void* context) {
+  mln_test_rpc* rpc = context;
+  mln_reply* batch = &rpc->client.reply;
+  MLN_TEST_OK(mln_mailbox_drain(rpc->mailbox, batch, MLN_TEST_DIAGNOSTIC));
+  mln_wire_reader reader = {batch->message.data, batch->message.length};
+  uint64_t count;
+  TEST_ASSERT_TRUE(mln_wire_read_u64(&reader, &count));
+  if (!count) {
+    TEST_ASSERT_EQUAL_size_t(0, reader.length);
+    return false;
+  }
+  TEST_ASSERT_EQUAL_UINT64(1, count);
+  TEST_ASSERT_TRUE(mln_wire_read_envelope(&reader, &rpc->reply));
+  TEST_ASSERT_EQUAL_UINT64(1, rpc->reply.correlation);
+  mln_wire_reader payload = {batch->payload.data, batch->payload.length};
+  TEST_ASSERT_TRUE(
+    mln_wire_take_payload(&payload, rpc->reply.payload_size, &rpc->payload)
+  );
+  TEST_ASSERT_EQUAL_size_t(0, payload.length);
+  TEST_ASSERT_EQUAL_size_t(0, reader.length);
+  return true;
+}
+
+void mln_test_rpc_wait(mln_test_rpc* rpc) {
+  TEST_ASSERT_TRUE(mln_test_await(
+    mln_test_rpc_received, rpc, mln_test_deadline_default(), "an RPC reply"
+  ));
+}
+
+void mln_test_rpc_close(mln_test_rpc* rpc) {
+  MLN_TEST_OK(mln_handle_dispose(rpc->mailbox, NULL));
+  mln_rpc_close(&rpc->client);
+}
+
+void mln_test_rpc_expect(
+  mln_test_rpc* rpc, mln_status status, const char* fragment
+) {
+  const mln_buffer_view diagnostic = rpc->reply.diagnostic;
+  char* text = malloc(diagnostic.size + 1);
+  TEST_ASSERT_NOT_NULL(text);
+  if (diagnostic.size) memcpy(text, diagnostic.data, diagnostic.size);
+  text[diagnostic.size] = 0;
+  TEST_ASSERT_EQUAL_INT_MESSAGE(status, rpc->reply.status, text);
+  TEST_ASSERT_NOT_NULL_MESSAGE(strstr(text, fragment), text);
+  free(text);
+}
+
+mln_status mln_test_rpc_text(
+  mln_test_rpc* rpc, char* out, size_t capacity, bool* found
+) {
+  mln_test_rpc_wait(rpc);
+  const mln_status status = rpc->reply.status;
+  mln_msg_option_string result = {0};
+  if (status == MLN_STATUS_OK) {
+    mln_wire_reader reader = {rpc->reply.message.data, rpc->reply.message.size};
+    switch (rpc->reply.opcode) {
+      case MLN_OP_FEATURE_STATE:
+      case MLN_OP_GLOBAL_STATE:
+      case MLN_OP_LOADED_STYLE_JSON:
+      case MLN_OP_STYLE_SOURCES_JSON:
+        result.present = true;
+        TEST_ASSERT_TRUE(mln_wire_read_string(&reader, &result.value));
+        break;
+      default:
+        TEST_ASSERT_TRUE(mln_wire_read_option_string(&reader, &result));
+        break;
+    }
+    TEST_ASSERT_EQUAL_size_t(0, reader.length);
+  }
+  if (found) *found = result.present;
+  TEST_ASSERT_LESS_THAN_size_t(capacity, result.value.size);
+  if (result.value.size) memcpy(out, result.value.data, result.value.size);
+  out[result.value.size] = 0;
+  mln_test_rpc_close(rpc);
+  return status;
+}
+
+void mln_test_begin_group(mln_map map) {
+  mln_test_rpc rpc = mln_test_rpc_open();
+  MLN_TEST_OK(mln_rpc_begin_command_group(
+    &rpc.client, map, rpc.mailbox, 1, MLN_TEST_DIAGNOSTIC
+  ));
+  mln_test_rpc_wait(&rpc);
+  TEST_ASSERT_EQUAL_UINT32(MLN_OP_BEGIN_COMMAND_GROUP, rpc.reply.opcode);
+  MLN_TEST_OK(rpc.reply.status);
+  mln_test_rpc_close(&rpc);
+}
+
+uint64_t mln_test_end_group(mln_map map) {
+  mln_test_rpc rpc = mln_test_rpc_open();
+  MLN_TEST_OK(mln_rpc_end_command_group(
+    &rpc.client, map, rpc.mailbox, 1, MLN_TEST_DIAGNOSTIC
+  ));
+  mln_test_rpc_wait(&rpc);
+  TEST_ASSERT_EQUAL_UINT32(MLN_OP_END_COMMAND_GROUP, rpc.reply.opcode);
+  MLN_TEST_OK(rpc.reply.status);
+  const uint64_t generation = rpc.reply.render_update_generation;
+  mln_test_rpc_close(&rpc);
+  return generation;
+}
+
+mln_status mln_test_resize(
+  mln_map map, mln_msg_logical_extent extent, mln_test_rpc* rpc
+) {
+  if (rpc)
+    return mln_rpc_resize(
+      &rpc->client, map, extent, rpc->mailbox, 1, MLN_TEST_DIAGNOSTIC
+    );
+  mln_rpc_client client = {0};
+  const mln_status status =
+    mln_rpc_resize(&client, map, extent, 0, 0, MLN_TEST_DIAGNOSTIC);
+  mln_rpc_close(&client);
+  return status;
 }
 
 mln_status mln_test_map_request_repaint(mln_map map) {
-  const mln_completion completion = mln_test_discard_completion();
-  return mln_map_request_repaint(map, &completion, MLN_TEST_DIAGNOSTIC);
+  mln_rpc_client client = {0};
+  const mln_status status =
+    mln_rpc_request_repaint(&client, map, 0, 0, MLN_TEST_DIAGNOSTIC);
+  mln_rpc_close(&client);
+  return status;
+}
+
+mln_status mln_test_submit_settings(
+  mln_map map, mln_msg_map_settings settings, mln_diagnostic* diagnostic
+) {
+  mln_rpc_client client = {0};
+  const mln_status status =
+    mln_rpc_set_map_settings(&client, map, settings, 0, 0, diagnostic);
+  mln_rpc_close(&client);
+  return status;
 }
 
 mln_status mln_test_map_set_event_mask(mln_map map, uint64_t mask) {
-  const mln_completion completion = mln_test_discard_completion();
-  return mln_map_set_options(
-    map,
-    &(mln_map_options){
-      .size = sizeof(mln_map_options),
-      .fields = MLN_MAP_OPTION_EVENT_MASK,
-      .event_mask = mask
-    },
-    &completion, MLN_TEST_DIAGNOSTIC
+  return mln_test_submit_settings(
+    map, (mln_msg_map_settings){.event_mask = {true, mask}}, MLN_TEST_DIAGNOSTIC
   );
 }
 
 mln_status mln_test_map_set_style_json(mln_map map, mln_buffer_view json) {
-  const mln_completion completion = mln_test_discard_completion();
-  return mln_map_set_style(
-    map, MLN_TEST_JSON_TEXT(json), &completion, MLN_TEST_DIAGNOSTIC
-  );
+  mln_rpc_client client = {0};
+  mln_status status =
+    mln_rpc_set_style_json(&client, map, json, 0, 0, MLN_TEST_DIAGNOSTIC);
+  mln_rpc_close(&client);
+  return status;
 }
 
 mln_status mln_test_map_set_style_url(mln_map map, const char* url) {
-  const mln_completion completion = mln_test_discard_completion();
-  return mln_map_set_style(
-    map,
-    MLN_TEST_JSON_URL(
-      (mln_buffer_view){.data = url, .size = url == NULL ? 1 : strlen(url)}
-    ),
-    &completion, MLN_TEST_DIAGNOSTIC
+  mln_rpc_client client = {0};
+  mln_status status = mln_rpc_set_style_url(
+    &client, map, mln_buffer_view_from_cstr(url), 0, 0, MLN_TEST_DIAGNOSTIC
   );
+  mln_rpc_close(&client);
+  return status;
 }
 
 mln_map mln_test_create_map_with_options(
-  mln_runtime runtime, const mln_map_create_options* options
+  mln_runtime runtime, const mln_msg_create_map* options
 ) {
   mln_map map = MLN_HANDLE_NULL;
-  mln_test_completion completion = mln_test_completion_default(0);
   reserve_map_slot();
-  MLN_TEST_OK(mln_runtime_create_map(
-    runtime, options, &map, &completion.descriptor, MLN_TEST_DIAGNOSTIC
-  ));
+  MLN_TEST_OK(mln_test_map_create_status(runtime, options, &map));
   TEST_ASSERT_NOT_EQUAL_UINT64(MLN_HANDLE_NULL, map);
   track_map(map);
-  TEST_ASSERT_TRUE(mln_test_completion_wait(&completion, -1));
-  MLN_TEST_OK(mln_test_completion_status(&completion));
-  mln_test_completion_destroy(&completion);
   return map;
 }
 
-mln_map_create_options mln_test_map_options(void) {
-  mln_map_create_options options = {.size = sizeof(mln_map_create_options)};
+mln_msg_create_map mln_test_map_options(void) {
+  mln_msg_create_map options = {0};
   options.initial_extent =
-    (mln_logical_extent){.width = 256, .height = 256, .scale_factor = 1.0};
+    (mln_msg_logical_extent){.width = 256, .height = 256, .scale_factor = 1.0};
   return options;
 }
 
 mln_map mln_test_create_map(mln_runtime runtime) {
-  mln_map_create_options options = mln_test_map_options();
+  mln_msg_create_map options = mln_test_map_options();
   options.initial_extent.width = 64;
   options.initial_extent.height = 64;
   return mln_test_create_map_with_options(runtime, &options);
@@ -372,52 +537,40 @@ mln_map mln_test_create_styled_map(mln_runtime runtime) {
 
 void mln_test_destroy_runtime(mln_runtime runtime) {
   MLN_TEST_OK(mln_test_runtime_release(runtime));
-  release_event_queue(runtime);
+  release_event_mailbox(runtime);
   if (tracked_runtime == runtime) {
     tracked_runtime = MLN_HANDLE_NULL;
   }
 }
 
 mln_status mln_test_map_fence(mln_map map) {
-  mln_test_completion completion = mln_test_completion_buffer_view();
-  const mln_status status =
-    mln_map_get_style_url(map, &completion.descriptor, MLN_TEST_DIAGNOSTIC);
-  if (status != MLN_STATUS_OK) {
-    mln_test_completion_reject(&completion);
-    mln_test_completion_destroy(&completion);
-    return status;
+  mln_test_rpc rpc = mln_test_rpc_open();
+  mln_status status =
+    mln_rpc_style_url(&rpc.client, map, rpc.mailbox, 1, MLN_TEST_DIAGNOSTIC);
+  if (status == MLN_STATUS_OK) {
+    mln_test_rpc_wait(&rpc);
+    status = rpc.reply.status;
   }
-  return mln_test_completion_settle(&completion);
+  mln_test_rpc_close(&rpc);
+  return status;
 }
 
-static mln_status cancel_camera_transitions(
-  void* context, const mln_completion* completion
-) {
-  return mln_map_cancel_camera_transitions(
-    *(const mln_map*)context, NULL, completion, MLN_TEST_DIAGNOSTIC
-  );
-}
+static void park_worker(void* context) { mln_test_gate_park(context); }
 
 bool mln_test_park_map_worker(mln_map map, mln_test_gate* gate) {
-  return mln_test_gate_park_worker(gate, cancel_camera_transitions, &map);
-}
-
-static mln_status query_camera(
-  void* context, const mln_completion* completion
-) {
-  return mln_map_get_camera(
-    *(const mln_map*)context, completion, MLN_TEST_DIAGNOSTIC
-  );
-}
-
-bool mln_test_park_map_worker_in_query(mln_map map, mln_test_gate* gate) {
-  return mln_test_gate_park_worker(gate, query_camera, &map);
+  const mln_wake wake = {.callback = park_worker, .user_data = gate};
+  mln_test_rpc rpc = {0};
+  MLN_TEST_OK(mln_mailbox_create(&wake, &rpc.mailbox, NULL));
+  MLN_TEST_OK(mln_rpc_camera(&rpc.client, map, rpc.mailbox, 1, NULL));
+  const bool entered = mln_test_gate_wait_entered(gate);
+  mln_test_rpc_close(&rpc);
+  return entered;
 }
 
 void mln_test_destroy_map(mln_map map) {
-  const mln_completion release = mln_test_discard_completion();
-  MLN_TEST_OK(mln_map_release(map, &release, MLN_TEST_DIAGNOSTIC));
-  untrack_map(map);
+  mln_test_rpc teardown;
+  MLN_TEST_OK(mln_test_map_start_release(map, &teardown));
+  mln_test_rpc_close(&teardown);
 }
 
 bool mln_test_fixture_path(
@@ -566,30 +719,73 @@ void mln_test_thread_join(mln_test_thread* thread) {
   free(thread);
 }
 
-mln_status mln_test_dispatch_events(
-  mln_runtime runtime, mln_test_event_visit visit, void* context
+static bool visit_batch(
+  mln_runtime runtime, mln_wire_reader reader, mln_test_event_visit visit,
+  mln_test_reply_visit reply, void* context
 ) {
-  current_visit = visit;
-  current_visit_context = context;
-  unterminated_message = false;
-  const mln_status status = mln_delivery_queue_dispatch(
-    mln_test_event_queue(runtime), MLN_TEST_DIAGNOSTIC
-  );
-  current_visit = NULL;
-  current_visit_context = NULL;
-  // Wait predicates dispatch, so this reports a failure rather than asserting.
-  if (unterminated_message) {
-    (void)snprintf(
-      mln_test_diagnostic()->message, MLN_DIAGNOSTIC_MESSAGE_CAPACITY,
-      "a queued event message lacks its NUL terminator"
-    );
-    return MLN_STATUS_NATIVE_ERROR;
+  uint64_t count;
+  if (!mln_wire_read_u64(&reader, &count)) return false;
+  for (uint64_t i = 0; i < count; ++i) {
+    mln_msg_envelope envelope;
+    if (!mln_wire_read_envelope(&reader, &envelope) || envelope.payload_size)
+      return false;
+    if (envelope.correlation == UINT64_MAX) {
+      if (
+        envelope.opcode != MLN_OP_SET_RUNTIME_EVENTS ||
+        envelope.status != MLN_STATUS_OK
+      )
+        return false;
+    } else if (envelope.correlation != 0) {
+      if (!reply) return false;
+      reply(&envelope, context);
+    } else {
+      mln_wire_reader body = {envelope.message.data, envelope.message.size};
+      mln_view_notice notice;
+      if (
+        envelope.opcode || envelope.status ||
+        !mln_wire_read_notice(&body, &notice) || body.length ||
+        notice.kind != MLN_NOTICE_RUNTIME_EVENTS ||
+        notice.data.runtime_events_value.runtime != runtime
+      )
+        return false;
+      mln_wire_sequence events = notice.data.runtime_events_value.events;
+      for (size_t j = 0; j < events.count; ++j) {
+        mln_view_runtime_event event = {0};
+        if (!mln_wire_read_runtime_event(&events.items, &event)) return false;
+        if (visit) visit(&event, context);
+      }
+    }
   }
+  return reader.length == 0;
+}
+
+mln_status mln_test_dispatch_with_replies(
+  mln_runtime runtime, mln_test_event_visit visit, mln_test_reply_visit reply,
+  void* context
+) {
+  mln_reply batch = {0};
+  mln_status status = mln_mailbox_drain(
+    mln_test_event_mailbox(runtime), &batch, MLN_TEST_DIAGNOSTIC
+  );
+  mln_wire_reader reader = {batch.message.data, batch.message.length};
+  if (
+    status == MLN_STATUS_OK &&
+    !visit_batch(runtime, reader, visit, reply, context)
+  ) {
+    status = MLN_STATUS_NATIVE_ERROR;
+  }
+  mln_reply_free(&batch);
   return status;
 }
 
+mln_status mln_test_dispatch_events(
+  mln_runtime runtime, mln_test_event_visit visit, void* context
+) {
+  return mln_test_dispatch_with_replies(runtime, visit, NULL, context);
+}
+
 size_t mln_test_drain_all(mln_runtime runtime) {
-  return mln_test_drain_counting(runtime, 0);
+  return mln_test_drain_counting(runtime, UINT32_MAX);
 }
 
 typedef struct type_count {
@@ -597,9 +793,10 @@ typedef struct type_count {
   size_t total;
 } type_count;
 
-static void count_type(const mln_runtime_event* event, void* context) {
+static void count_type(const mln_view_runtime_event* event, void* context) {
   type_count* count = context;
-  if (count->type == 0 || event->type == count->type) count->total += 1;
+  if (count->type == UINT32_MAX || event->payload.kind == count->type)
+    count->total += 1;
 }
 
 size_t mln_test_drain_counting(mln_runtime runtime, uint32_t type) {
@@ -616,7 +813,7 @@ typedef struct event_search {
   bool drain_failed;
 } event_search;
 
-static void match_event(const mln_runtime_event* event, void* context) {
+static void match_event(const mln_view_runtime_event* event, void* context) {
   event_search* search = context;
   if (!search->matched) search->matched = search->match(event, search->context);
 }
@@ -654,7 +851,7 @@ typedef struct match_count {
   size_t total;
 } match_count;
 
-static void count_match(const mln_runtime_event* event, void* context) {
+static void count_match(const mln_view_runtime_event* event, void* context) {
   match_count* count = context;
   if (count->match(event, count->context)) count->total += 1;
 }
@@ -670,15 +867,17 @@ size_t mln_test_drain_counting_matching(
 typedef struct event_copy {
   uint32_t type;
   mln_map source;
-  mln_runtime_event* out_event;
+  mln_view_runtime_event* out_event;
   char* out_message;
   size_t message_capacity;
 } event_copy;
 
-static bool copy_matching_event(const mln_runtime_event* event, void* context) {
+static bool copy_matching_event(
+  const mln_view_runtime_event* event, void* context
+) {
   event_copy* copy = context;
   if (
-    event->type != copy->type ||
+    event->payload.kind != copy->type ||
     (copy->source != MLN_HANDLE_NULL && event->source != copy->source)
   ) {
     return false;
@@ -701,7 +900,7 @@ static bool copy_matching_event(const mln_runtime_event* event, void* context) {
 
 bool mln_test_await_event(
   mln_runtime runtime, uint32_t type, mln_map source,
-  mln_runtime_event* out_event, char* out_message, size_t message_capacity
+  mln_view_runtime_event* out_event, char* out_message, size_t message_capacity
 ) {
   event_copy copy = {
     .type = type,
@@ -744,16 +943,13 @@ bool mln_test_wait_until(mln_runtime runtime, const atomic_bool* flag) {
 }
 
 void mln_test_load_style_and_wait(mln_map map, mln_buffer_view json) {
-  mln_test_completion applied = mln_test_completion_default(0);
-  MLN_TEST_OK(mln_map_set_style(
-    map, MLN_TEST_JSON_TEXT(json), &applied.descriptor, MLN_TEST_DIAGNOSTIC
+  MLN_TEST_RPC_OK(mln_rpc_set_style_json(
+    &rpc.client, map, json, rpc.mailbox, 1, MLN_TEST_DIAGNOSTIC
   ));
-  // MapLibre parses an inline document and notifies its observer inside the
-  // command, so the events the load produces are queued once it commits.
-  MLN_TEST_OK(mln_test_completion_settle(&applied));
 }
 
 bool mln_test_reclaim_thread_resources(void) {
+  mln_rpc_close(&snapshots);
   // Render session before map before runtime: the C API keeps a map with a live
   // session and a runtime with live maps alive on purpose.
   bool reclaimed = mln_test_render_reclaim_thread_sessions();
@@ -765,7 +961,7 @@ bool mln_test_reclaim_thread_resources(void) {
   release_empty_map_slots();
   if (tracked_runtime != MLN_HANDLE_NULL) {
     (void)mln_test_runtime_release(tracked_runtime);
-    release_event_queue(tracked_runtime);
+    release_event_mailbox(tracked_runtime);
     tracked_runtime = MLN_HANDLE_NULL;
     reclaimed = true;
   }

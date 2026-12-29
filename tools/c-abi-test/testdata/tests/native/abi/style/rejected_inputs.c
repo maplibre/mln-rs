@@ -3,11 +3,6 @@
 #include "support/style.h"
 #include "support/test_support.h"
 
-// Expects `expression`, which submits with `completion.descriptor`, to refuse
-// the empty view `name` before it returns.
-#define EXPECT_EMPTY_REJECTED(name, expression) \
-  MLN_TEST_EXPECT_COMMAND_REJECTED(name " must not be empty", expression)
-
 // One shared check guards every input that must not be empty, so one ID and
 // one other view stand for them.
 static void empty_views_are_rejected_at_submission(void) {
@@ -15,75 +10,55 @@ static void empty_views_are_rejected_at_submission(void) {
   mln_map map = mln_test_create_map(runtime);
   const mln_buffer_view empty = MLN_BUFFER_LITERAL("");
   const mln_buffer_view id = MLN_BUFFER_LITERAL("id");
-  const mln_json_value json = mln_json_value_from_text(MLN_BUFFER_LITERAL("{}"));
+  const mln_buffer_view json = MLN_BUFFER_LITERAL("{}");
 
-  EXPECT_EMPTY_REJECTED(
-    "source_id", mln_map_add_style_source_json(
-                   map, empty, &json, &completion.descriptor, MLN_TEST_DIAGNOSTIC
-                 )
+  mln_test_rpc rpc = mln_test_rpc_open();
+  MLN_TEST_INVALID(mln_rpc_add_style_source(
+    &rpc.client, map, (mln_msg_add_source){empty, mln_json_text(json)}, rpc.mailbox, 1,
+    MLN_TEST_DIAGNOSTIC
+  ));
+  TEST_ASSERT_NOT_NULL(
+    strstr(mln_test_last_error(), "source_id must not be empty")
   );
-  EXPECT_EMPTY_REJECTED(
-    "property_name",
-    mln_map_set_style_layer_property(
-      map, id, empty, &json, &completion.descriptor, MLN_TEST_DIAGNOSTIC
-    )
+  const mln_msg_set_layer_property input = {id, empty, mln_json_text(json)};
+  MLN_TEST_INVALID(mln_rpc_set_style_layer_property(
+    &rpc.client, map, input, rpc.mailbox, 1, MLN_TEST_DIAGNOSTIC
+  ));
+  TEST_ASSERT_NOT_NULL(
+    strstr(mln_test_last_error(), "property_name must not be empty")
   );
+  mln_test_rpc_close(&rpc);
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
 }
 
-// Some inputs are refused at submission and some by the command, so this reads
-// the status and diagnostic from whichever stage refused `expression`, which
-// submits with `completion.descriptor` and `&diagnostic`.
-#define EXPECT_REFUSED(fragment, expression)                                \
-  do {                                                                      \
-    mln_test_completion completion = mln_test_completion_default(0);        \
-    mln_diagnostic diagnostic = {.size = sizeof(mln_diagnostic)};           \
-    mln_status status = (expression);                                       \
-    const char* message = diagnostic.message;                               \
-    if (status == MLN_STATUS_OK) {                                          \
-      status = mln_test_completion_finish(&completion);                     \
-      message = mln_test_completion_diagnostic(&completion);                \
-    } else {                                                                \
-      mln_test_completion_reject(&completion);                              \
-    }                                                                       \
-    TEST_ASSERT_EQUAL_INT_MESSAGE(                                          \
-      MLN_STATUS_INVALID_ARGUMENT, status, #expression                      \
-    );                                                                      \
-    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(message, (fragment)), #expression); \
-    mln_test_completion_destroy(&completion);                               \
-  } while (false)
-
 static void style_commands_reject_invalid_inputs(void) {
   mln_runtime runtime = mln_test_create_runtime();
-  mln_test_style_serve(runtime, NULL, 0);
+  mln_test_style_server server;
+  mln_test_style_serve(&server, runtime, NULL, 0);
   mln_map map = mln_test_create_map(runtime);
   mln_test_load_style_and_wait(map, mln_test_background_style_json);
-  mln_premultiplied_rgba8_image no_pixels = {
-    .size = sizeof(mln_premultiplied_rgba8_image)
+  mln_test_rpc rpc = mln_test_rpc_open();
+  const mln_msg_set_style_image image = {
+    .frame = {MLN_BUFFER_LITERAL("marker"), 1, 1, 4}
   };
-  no_pixels.width = 1;
-  no_pixels.height = 1;
-  no_pixels.stride = 4;
-  no_pixels.byte_length = 4;
-  EXPECT_REFUSED(
-    "pixels must not be null", mln_map_set_style_image(
-                                 map, MLN_BUFFER_LITERAL("marker"), &no_pixels,
-                                 NULL, &completion.descriptor, &diagnostic
-                               )
+  MLN_TEST_INVALID(mln_rpc_set_style_image(
+    &rpc.client, map, image, (mln_buffer_view){NULL, 4}, rpc.mailbox, 1,
+    MLN_TEST_DIAGNOSTIC
+  ));
+  TEST_ASSERT_NOT_NULL(strstr(mln_test_last_error(), "payload is null"));
+  mln_test_rpc_close(&rpc);
+  MLN_TEST_INVALID(
+    mln_test_map_set_style_json(map, MLN_BUFFER_LITERAL("{\0}"))
   );
-  // Last: a style that fails to load leaves the map without its style.
-  static const char nul_json[] = "{\0}";
-  EXPECT_REFUSED(
-    "must not contain embedded NUL",
-    mln_map_set_style(
-      map,
-      MLN_TEST_JSON_TEXT(mln_test_buffer_view(nul_json, sizeof(nul_json) - 1)),
-      &completion.descriptor, &diagnostic
-    )
+  TEST_ASSERT_NOT_NULL(strstr(mln_test_last_error(), "embedded NUL"));
+  MLN_TEST_INVALID(
+    mln_test_map_set_style_json(map, MLN_BUFFER_LITERAL("\xff"))
   );
+  TEST_ASSERT_NOT_NULL(strstr(mln_test_last_error(), "UTF-8"));
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
+  mln_test_host_close(&server.host);
 }
 
 static void source_commands_fail_on_the_wrong_source_type(void) {
@@ -93,70 +68,84 @@ static void source_commands_fail_on_the_wrong_source_type(void) {
   static mln_test_style_route routes[] = {
     {.url = "fixture://taken.geojson", .body = "{}"},
   };
-  mln_test_style_serve(runtime, routes, 1);
+  mln_test_style_server server;
+  mln_test_style_serve(&server, runtime, routes, 1);
   const mln_buffer_view taken = MLN_BUFFER_LITERAL("taken");
   const mln_buffer_view png = MLN_BUFFER_LITERAL("fixture://image.png");
   const mln_buffer_view geojson_url =
     MLN_BUFFER_LITERAL("fixture://taken.geojson");
-  MLN_TEST_AWAIT_OK(mln_map_add_style_source_json(
-    map, taken, MLN_TEST_JSON_VALUE_LITERAL(MLN_TEST_EMPTY_GEOJSON_SOURCE),
-    &completion.descriptor, NULL
+  MLN_TEST_RPC_OK(mln_rpc_add_style_source(
+    &rpc.client, map,
+    (mln_msg_add_source){
+      taken, MLN_JSON_LITERAL(MLN_TEST_EMPTY_GEOJSON_SOURCE)
+    },
+    rpc.mailbox, 1, NULL
   ));
 
-  MLN_TEST_EXPECT_COMMAND_FAILED(
+  MLN_TEST_RPC_EXPECT(
     MLN_STATUS_INVALID_ARGUMENT, "style source",
-    mln_map_add_style_source_json(
-      map, MLN_BUFFER_LITERAL("unknown-type"),
-      MLN_TEST_JSON_VALUE_LITERAL("{\"type\":\"no-such-source-type\"}"),
-      &completion.descriptor, NULL
+    mln_rpc_add_style_source(
+      &rpc.client, map,
+      (mln_msg_add_source){
+        MLN_BUFFER_LITERAL("unknown-type"),
+        MLN_JSON_LITERAL("{\"type\":\"no-such-source-type\"}")
+      },
+      rpc.mailbox, 1, NULL
     )
   );
-  const mln_image_source_options image_url = {
-    .size = sizeof(mln_image_source_options),
-    .fields = MLN_IMAGE_SOURCE_OPTION_URL,
-    .url = png,
+  const mln_msg_image_source_update image_url = {
+    .source_id = taken, .url = {true, png}
   };
-  MLN_TEST_EXPECT_COMMAND_FAILED(
+  MLN_TEST_RPC_EXPECT(
     MLN_STATUS_INVALID_ARGUMENT, "not an image source",
-    mln_map_update_image_source(
-      map, taken, &image_url, &completion.descriptor, NULL
+    mln_rpc_update_image_source(
+      &rpc.client, map, image_url, (mln_buffer_view){0}, rpc.mailbox, 1, NULL
     )
   );
 
   // A URL update and the synchronous tiling override belong to GeoJSON
   // sources alone.
   const mln_buffer_view image = MLN_BUFFER_LITERAL("image");
-  MLN_TEST_AWAIT_OK(mln_map_add_style_source_json(
-    map, image,
-    MLN_TEST_JSON_VALUE_LITERAL(
-      "{\"type\":\"image\",\"url\":\"fixture://image.png\","
-      "\"coordinates\":[[2,1],[3,1],[3,0],[2,0]]}"
-    ),
-    &completion.descriptor, NULL
+  MLN_TEST_RPC_OK(mln_rpc_add_style_source(
+    &rpc.client, map,
+    (mln_msg_add_source){
+      image, MLN_JSON_LITERAL(
+               "{\"type\":\"image\",\"url\":\"fixture://image.png\","
+               "\"coordinates\":[[2,1],[3,1],[3,0],[2,0]]}"
+             )
+    },
+    rpc.mailbox, 1, NULL
   ));
-  MLN_TEST_EXPECT_COMMAND_FAILED(
+  MLN_TEST_RPC_EXPECT(
     MLN_STATUS_INVALID_ARGUMENT, "not a GeoJSON source",
-    mln_map_set_geo_json_source_data(
-      map, image, MLN_TEST_JSON_URL(geojson_url), &completion.descriptor, NULL
+    mln_rpc_set_geo_json_source_url(
+      &rpc.client, map, (mln_msg_source_url){image, geojson_url}, rpc.mailbox,
+      1, NULL
     )
   );
   const mln_buffer_view vector = MLN_BUFFER_LITERAL("vector");
-  MLN_TEST_AWAIT_OK(mln_map_add_style_source_json(
-    map, vector,
-    MLN_TEST_JSON_VALUE_LITERAL(
-      "{\"type\":\"vector\",\"tiles\":[\"fixture://tiles/{z}/{x}/{y}.mvt\"]}"
-    ),
-    &completion.descriptor, NULL
+  MLN_TEST_RPC_OK(mln_rpc_add_style_source(
+    &rpc.client, map,
+    (mln_msg_add_source){
+      vector,
+      MLN_JSON_LITERAL(
+        "{\"type\":\"vector\",\"tiles\":[\"fixture://tiles/{z}/{x}/{y}.mvt\"]}"
+      )
+    },
+    rpc.mailbox, 1, NULL
   ));
-  MLN_TEST_EXPECT_COMMAND_FAILED(
+  const mln_msg_source_options options = {
+    .source_id = vector, .synchronous_tiling = {true, true}
+  };
+  MLN_TEST_RPC_EXPECT(
     MLN_STATUS_INVALID_ARGUMENT, "not a GeoJSON source",
-    mln_map_set_style_source_options(
-      map, vector, MLN_TEST_SYNCHRONOUS_TILING(true), &completion.descriptor,
-      NULL
+    mln_rpc_set_style_source_options(
+      &rpc.client, map, options, rpc.mailbox, 1, NULL
     )
   );
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
+  mln_test_host_close(&server.host);
 }
 
 MLN_TEST_GROUP {

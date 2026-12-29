@@ -3,13 +3,12 @@ name = "mln-rs-runtime"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "Internal actor runtime for mln-rs's C API (ffi/c); not published to crates.io."
+description = "Shared map runtime and host services for native and browser applications"
 license.workspace = true
 repository.workspace = true
 keywords.workspace = true
 categories.workspace = true
 include.workspace = true
-# Internal FFI actor runtime for ffi/c, not published to crates.io.
 publish = false
 # The one [[test]] below, whose tests/main.rs holds the other files in tests/.
 autotests = false
@@ -61,7 +60,7 @@ default-backends = [
   "dep:mln_vulkan",
   "dep:mln_gl",
 ]
-webgpu = ["mln_engine/webgpu", "dep:mln_wgpu", "dep:wgpu"]
+webgpu = ["mln_engine/webgpu", "dep:mln_wgpu", "dep:wgpu", "dep:mln_webgpu"]
 metal = ["mln_engine/metal", "dep:mln_mtl"]
 vulkan = ["mln_engine/vulkan", "dep:mln_vulkan", "mln_vulkan?/macos"]
 d3d12 = ["mln_engine/d3d12", "dep:mln_d3d12"]
@@ -77,14 +76,58 @@ font-face-shaper = ["mln_engine/font-face-shaper"]
 # Device system font fallback (CoreText, DirectWrite, fontconfig, Android, OHOS).
 system-fonts = ["font-face-shaper", "mln_engine/system-fonts"]
 # All ten built-in MapLibre Style Spec layer types.
-layers = ["mln_builtins/layers"]
+layers = [
+  "layer-background",
+  "layer-circle",
+  "layer-color-relief",
+  "layer-fill",
+  "layer-fill-extrusion",
+  "fill-extrusion-roof",
+  "layer-heatmap",
+  "layer-hillshade",
+  "layer-line",
+  "layer-raster",
+  "layer-symbol",
+]
+layer-background = ["mln_builtins/layer-background"]
+layer-circle = ["mln_builtins/layer-circle"]
+layer-color-relief = ["mln_builtins/layer-color-relief"]
+layer-fill = ["mln_builtins/layer-fill"]
+layer-fill-extrusion = ["mln_builtins/layer-fill-extrusion"]
+fill-extrusion-roof = ["mln_builtins/fill-extrusion-roof"]
+layer-heatmap = ["mln_builtins/layer-heatmap"]
+layer-hillshade = ["mln_builtins/layer-hillshade"]
+layer-line = ["mln_builtins/layer-line"]
+layer-raster = ["mln_builtins/layer-raster"]
+layer-symbol = ["mln_builtins/layer-symbol"]
 # Built-in `video` source type and platform video players.
 video = ["mln_builtins/video"]
 # `testing`, the settings of tests that no host has a use for. Not API: hidden
 # from the documentation.
 testing = ["mln_engine/testing"]
 
+# Applications using the wire service. Direct Rust users only need the actor runtime.
+host = [
+  "dep:mln_rpc",
+  "dep:glam",
+  "dep:tracing-log",
+  "dep:raw-window-handle",
+  "dep:thiserror",
+  "dep:libc",
+  "dep:web-sys",
+  "dep:objc2",
+]
+plugins = ["host", "dep:libloading", "dep:mln_plugin", "mln_rpc/plugin"]
+mlt = ["mln_engine/mlt"]
+mlt-v2 = ["mlt", "mln_engine/mlt-v2"]
+
 [dependencies]
+mln_rpc = { workspace = true, optional = true, features = ["application"] }
+mln_plugin = { workspace = true, optional = true }
+glam = { workspace = true, optional = true }
+tracing-log = { workspace = true, optional = true }
+raw-window-handle = { workspace = true, optional = true }
+thiserror = { workspace = true, optional = true }
 geo-types.workspace = true
 tracing.workspace = true
 mln_builtins.workspace = true
@@ -96,16 +139,21 @@ parking_lot.workspace = true
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 # The host's WebGPU devices and surfaces.
+libc = { workspace = true, optional = true }
+libloading = { workspace = true, optional = true }
 mln_wgpu = { workspace = true, optional = true }
 wgpu = { workspace = true, optional = true }
 
 # The browser build's instance: runtime pump and async session preparation.
 [target.'cfg(target_family = "wasm")'.dependencies]
+web-sys = { workspace = true, optional = true, features = ["WebGlTexture"] }
+mln_webgpu = { workspace = true, optional = true }
 js-sys.workspace = true
 wasm-bindgen.workspace = true
 wasm-bindgen-futures.workspace = true
 
 [target.'cfg(target_vendor = "apple")'.dependencies]
+objc2 = { workspace = true, optional = true }
 mln_mtl = { workspace = true, optional = true }
 
 [target.'cfg(not(any(all(target_vendor = "apple", not(target_os = "macos")), target_family = "wasm")))'.dependencies]
@@ -174,6 +222,7 @@ ohos-window-sys.workspace = true
 # the borrowed ring tests, and the windows and DirectComposition visuals of
 # the Win32 surface tests and whether their session shows windows.
 [target.'cfg(windows)'.dev-dependencies]
+windows-sys.workspace = true
 windows = { workspace = true, features = [
   "Win32_Graphics_Direct3D12",
   "Win32_Graphics_DirectComposition",

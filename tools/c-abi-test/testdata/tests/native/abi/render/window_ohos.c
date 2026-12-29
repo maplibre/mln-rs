@@ -74,7 +74,7 @@ static mln_render_target window_target(OHNativeWindow* window) {
 // session once the call succeeds.
 static mln_status start_attach(
   mln_map map, OHNativeWindow* window, mln_gpu_device device,
-  mln_render_driver_kind driver, mln_test_completion* completion,
+  mln_render_driver_kind driver, mln_test_rpc* completion,
   mln_test_render_fixture* fixture
 ) {
   const mln_render_target target = window_target(window);
@@ -84,12 +84,11 @@ static mln_status start_attach(
   options.frame_wake = mln_test_pulse_wake();
   fixture->map = map;
   fixture->driver = driver;
-  const mln_status status = mln_map_attach_target(
-    map, &target, device, &options, &completion->descriptor, MLN_TEST_DIAGNOSTIC
+  const mln_status status = mln_test_attach_target(
+    map, &target, device, &options, completion, MLN_TEST_DIAGNOSTIC
   );
   if (status != MLN_STATUS_OK) {
     fixture->map = MLN_HANDLE_NULL;
-    mln_test_completion_reject(completion);
   }
   return status;
 }
@@ -145,16 +144,16 @@ static void expect_red_frame(window_consumer* consumer) {
 }
 
 static void finish_attach(
-  const mln_test_render_fixture* fixture, mln_test_completion* completion
+  const mln_test_render_fixture* fixture, mln_test_rpc* completion
 ) {
-  MLN_TEST_OK(mln_test_render_fixture_finish_operation(fixture, completion));
-  mln_test_completion_destroy(completion);
+  MLN_TEST_OK(mln_test_render_rpc_wait(fixture, completion));
+  mln_test_rpc_close(completion);
 }
 
 static void attach(
   mln_map map, OHNativeWindow* window, mln_test_render_fixture* fixture
 ) {
-  mln_test_completion completion = mln_test_completion_default(0);
+  mln_test_rpc completion = mln_test_rpc_open();
   MLN_TEST_OK(start_attach(
     map, window, MLN_HANDLE_NULL, MLN_RENDER_DRIVER_CORE_WORKER, &completion,
     fixture
@@ -162,17 +161,20 @@ static void attach(
   finish_attach(fixture, &completion);
 }
 
-static mln_render_result demand_frame(const mln_test_render_fixture* fixture) {
+static mln_msg_frame_disposition demand_frame(
+  const mln_test_render_fixture* fixture
+) {
   mln_test_render_demand_forced(fixture, 0);
-  const mln_render_frame_batch batch =
-    mln_test_render_wait_for_results(fixture);
-  const mln_render_frame_result result = mln_test_render_batch_result(batch, 0);
-  mln_handle_dispose(batch, NULL);
+  mln_test_frame_batch* batch = mln_test_render_wait_for_results(fixture);
+  const mln_msg_frame_result result = mln_test_render_batch_result(batch, 0);
+  mln_test_free_frames(batch);
   return result.disposition;
 }
 
 static void render_frame(const mln_test_render_fixture* fixture) {
-  TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_RENDERED, demand_frame(fixture));
+  TEST_ASSERT_EQUAL_UINT32(
+    MLN_FRAME_DISPOSITION_RENDERED, demand_frame(fixture)
+  );
 }
 
 static void set_window(
@@ -181,9 +183,7 @@ static void set_window(
   const mln_render_target target = window_target(window);
   MLN_TEST_RENDER_AWAIT(
     MLN_STATUS_OK, fixture,
-    mln_map_set_target(
-      fixture->map, &target, &completion.descriptor, MLN_TEST_DIAGNOSTIC
-    )
+    mln_test_set_target(fixture->map, &target, &completion, MLN_TEST_DIAGNOSTIC)
   );
 }
 
@@ -212,7 +212,7 @@ static void a_session_presents_to_a_window_that_the_host_let_go_of(void) {
     TEST_ASSERT_EQUAL_INT(
       0, OH_NativeWindow_NativeObjectReference(consumer.window)
     );
-    mln_test_completion completion = mln_test_completion_default(0);
+    mln_test_rpc completion = mln_test_rpc_open();
     const mln_status attached = start_attach(
       map, consumer.window, MLN_HANDLE_NULL, MLN_RENDER_DRIVER_CORE_WORKER,
       &completion, &fixture
@@ -244,12 +244,7 @@ static void a_session_presents_to_each_window_that_it_gets(void) {
     render_frame(&fixture);
     expect_red_frame(&first);
 
-    MLN_TEST_RENDER_AWAIT(
-      MLN_STATUS_OK, &fixture,
-      mln_map_release_target(
-        fixture.map, &completion.descriptor, MLN_TEST_DIAGNOSTIC
-      )
-    );
+    MLN_TEST_OK(mln_test_render_run(&fixture, mln_rpc_release_target));
     set_window(&fixture, second.window);
     render_frame(&fixture);
     expect_red_frame(&second);
@@ -282,15 +277,10 @@ static void a_session_survives_a_window_whose_consumer_went_away(void) {
     consumer_destroy(&first);
     for (int frame = 0; frame < 2; frame += 1) {
       TEST_ASSERT_EQUAL_UINT32(
-        MLN_RENDER_RESULT_TARGET_NOT_READY, demand_frame(&fixture)
+        MLN_FRAME_DISPOSITION_TARGET_NOT_READY, demand_frame(&fixture)
       );
     }
-    MLN_TEST_RENDER_AWAIT(
-      MLN_STATUS_OK, &fixture,
-      mln_map_release_target(
-        fixture.map, &completion.descriptor, MLN_TEST_DIAGNOSTIC
-      )
-    );
+    MLN_TEST_OK(mln_test_render_run(&fixture, mln_rpc_release_target));
     consumer_create(&second);
     set_window(&fixture, second.window);
     render_frame(&fixture);
@@ -312,7 +302,7 @@ static void an_ohos_surface_rejects_the_callers_graphics_thread(void) {
   if (TEST_PROTECT()) {
     consumer_create(&consumer);
     mln_test_render_fixture fixture = {0};
-    mln_test_completion completion = mln_test_completion_default(0);
+    mln_test_rpc completion = mln_test_rpc_open();
     MLN_TEST_STATUS(
       MLN_STATUS_UNSUPPORTED,
       start_attach(
@@ -320,7 +310,7 @@ static void an_ohos_surface_rejects_the_callers_graphics_thread(void) {
         MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD, &completion, &fixture
       )
     );
-    mln_test_completion_destroy(&completion);
+    mln_test_rpc_close(&completion);
     TEST_ASSERT_EQUAL_UINT64(MLN_HANDLE_NULL, fixture.map);
   }
   consumer_destroy(&consumer);

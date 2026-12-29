@@ -47,7 +47,7 @@ use crate::draw::projection::{
 use crate::image::image_store::{ImageDependencies, ImageStore, ImageType};
 use crate::layer::bucket_geometry::{bucket_indexes, bucket_vertices};
 use crate::layer::dynamic::{DynamicBucket, DynamicFrameTile, DynamicTileData, DynamicUpdateCx, PaintVertexCache};
-use crate::layer::layer_drawing::TileMap;
+use crate::layer::layer_drawing::{BucketChanges, TileMap};
 use crate::layer::layer_resource::PaintResources;
 use crate::layer::render_layer::Evaluation;
 use crate::placement::{Shape, TestedShape};
@@ -661,9 +661,9 @@ impl PrepareCxReadBackend for EnginePrepareCxRo<'_, '_> {
         })
     }
 
-    fn style_image_pixels(&self, name: &str) -> Option<&[u8]> {
+    fn style_image_pixels(&self, name: &str) -> Option<Cow<'_, [u8]>> {
         self.record_lookup(name);
-        self.images.image(name)?.pixels().map(|pixels| pixels.data.as_slice())
+        self.images.image(name)?.pixels().map(|pixels| Cow::Borrowed(pixels.data.as_slice()))
     }
 }
 
@@ -702,21 +702,7 @@ impl PrepareCxMutBackend for EnginePrepareCxRw<'_, '_> {
         let Some(mut entry) = self.tiles.entry(&id) else {
             return TileChanges::default();
         };
-        let c = entry.take_changes();
-        let mut changes = TileChanges::NONE;
-        if c.paint {
-            changes |= TileChanges::PAINT;
-        }
-        if c.opacity {
-            changes |= TileChanges::OPACITY;
-        }
-        if c.dynamic {
-            changes |= TileChanges::DYNAMIC;
-        }
-        if c.sort {
-            changes |= TileChanges::SORT;
-        }
-        changes
+        entry.take_changes().into()
     }
 
     fn style_image_texture(&mut self, name: &str) -> Option<PluginTexture> {
@@ -854,5 +840,24 @@ impl DrawGroupBackend for Group {
         let blend = to_layer_blend(composite.blend);
         self.composite(Some(Composite { opacity: composite.opacity, blend, frame_depth: composite.frame_depth }));
         Ok(())
+    }
+}
+
+impl From<BucketChanges> for TileChanges {
+    fn from(c: BucketChanges) -> Self {
+        let mut changes = TileChanges::NONE;
+        if c.paint {
+            changes |= TileChanges::PAINT;
+        }
+        if c.opacity {
+            changes |= TileChanges::OPACITY;
+        }
+        if c.dynamic {
+            changes |= TileChanges::DYNAMIC;
+        }
+        if c.sort {
+            changes |= TileChanges::SORT;
+        }
+        changes
     }
 }

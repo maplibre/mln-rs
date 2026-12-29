@@ -32,7 +32,7 @@ typedef struct mln_test_target_call {
   mln_render_attach_options options;
   bool null_descriptor;
   bool null_options;
-  bool null_completion;
+  bool null_mailbox;
   union {
     mln_render_target target;
   } descriptor;
@@ -53,38 +53,39 @@ static inline mln_test_target_call mln_test_target_call_default(
   mln_map map, uint32_t driver
 ) {
   mln_test_target_call call = {.map = map};
-  call.options = (mln_render_attach_options){
-    .size = sizeof(mln_render_attach_options)
-  };
+  call.options =
+    (mln_render_attach_options){.size = sizeof(mln_render_attach_options)};
   call.options.driver = driver;
   return call;
 }
 
-// Submits `call`'s target through mln_map_attach_target(), on its device.
 static inline mln_status mln_test_submit_target_attach(
   void* context, const void* raw, mln_diagnostic* diagnostic
 ) {
   (void)context;
   const mln_test_target_call* call = raw;
-  const mln_completion completion = mln_test_discard_completion();
-  return mln_map_attach_target(
+  mln_test_rpc rpc = {0};
+  if (!call->null_mailbox) rpc = mln_test_rpc_open();
+  const mln_status status = mln_test_attach_target(
     call->map, call->null_descriptor ? NULL : &call->descriptor.target,
-    call->device, call->null_options ? NULL : &call->options,
-    call->null_completion ? NULL : &completion, diagnostic
+    call->device, call->null_options ? NULL : &call->options, &rpc, diagnostic
   );
+  mln_test_rpc_close(&rpc);
+  return status;
 }
 
-// Submits `call`'s target through mln_map_set_target().
 static inline mln_status mln_test_submit_target_set_target(
   void* context, const void* raw, mln_diagnostic* diagnostic
 ) {
   (void)context;
   const mln_test_target_call* call = raw;
-  const mln_completion completion = mln_test_discard_completion();
-  return mln_map_set_target(
-    call->map, call->null_descriptor ? NULL : &call->descriptor.target,
-    call->null_completion ? NULL : &completion, diagnostic
+  mln_test_rpc rpc = mln_test_rpc_open();
+  const mln_status status = mln_test_set_target(
+    call->map, call->null_descriptor ? NULL : &call->descriptor.target, &rpc,
+    diagnostic
   );
+  mln_test_rpc_close(&rpc);
+  return status;
 }
 
 static inline void mln_test_call_without_map(void* call) {
@@ -103,8 +104,8 @@ static inline void mln_test_call_with_undersized_options(void* call) {
   ((mln_test_target_call*)call)->options.size =
     sizeof(mln_render_attach_options) - 1;
 }
-static inline void mln_test_call_without_completion(void* call) {
-  ((mln_test_target_call*)call)->null_completion = true;
+static inline void mln_test_call_without_mailbox(void* call) {
+  ((mln_test_target_call*)call)->null_mailbox = true;
 }
 
 // Runs the rows every attach checks itself, then the backend's `rows`, from
@@ -122,8 +123,8 @@ static inline void mln_test_run_attach_table(
      NULL},
     {"undersized options", mln_test_call_with_undersized_options,
      MLN_STATUS_INVALID_ARGUMENT, NULL},
-    {"null completion", mln_test_call_without_completion,
-     MLN_STATUS_INVALID_ARGUMENT, NULL},
+    {"null mailbox", mln_test_call_without_mailbox, MLN_STATUS_INVALID_ARGUMENT,
+     NULL},
   };
   mln_test_run_validation_table(
     shared, sizeof(shared) / sizeof(shared[0]), call, sizeof(*call), submit,
@@ -135,7 +136,7 @@ static inline void mln_test_run_attach_table(
 }
 
 // A handle that names a map the call creates and then releases.
-// mln_map_set_target() reports it as MLN_STATUS_INVALID_STATE.
+// mln_test_set_target() reports it as MLN_STATUS_INVALID_STATE.
 static inline mln_map mln_test_create_disposed_map(mln_runtime runtime) {
   mln_map disposed = mln_test_create_map(runtime);
   mln_test_destroy_map(disposed);
@@ -232,7 +233,7 @@ static inline mln_logical_size mln_test_target_size(void) {
 // A map for the attach tables, at a scale factor of 2, so that a logical width
 // of UINT32_MAX overflows once scaled.
 static inline mln_map mln_test_create_target_map(mln_runtime runtime) {
-  mln_map_create_options options = mln_test_map_options();
+  mln_msg_create_map options = mln_test_map_options();
   options.initial_extent.width = 64;
   options.initial_extent.height = 64;
   options.initial_extent.scale_factor = 2.0;

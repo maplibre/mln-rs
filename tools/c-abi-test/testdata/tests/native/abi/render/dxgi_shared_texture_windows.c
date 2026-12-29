@@ -9,7 +9,7 @@
 enum { ring_width = 64, ring_height = 48, texture_count = 3 };
 
 static mln_status start_attach(
-  mln_map map, mln_render_driver_kind driver, mln_test_completion* completion,
+  mln_map map, mln_render_driver_kind driver, mln_test_rpc* completion,
   mln_test_render_fixture* fixture
 ) {
   const mln_render_target target = {
@@ -30,13 +30,11 @@ static mln_status start_attach(
   options.frame_wake = mln_test_pulse_wake();
   fixture->map = map;
   fixture->driver = driver;
-  const mln_status status = mln_map_attach_target(
-    map, &target, MLN_HANDLE_NULL, &options, &completion->descriptor,
-    MLN_TEST_DIAGNOSTIC
+  const mln_status status = mln_test_attach_target(
+    map, &target, MLN_HANDLE_NULL, &options, completion, MLN_TEST_DIAGNOSTIC
   );
   if (status != MLN_STATUS_OK) {
     fixture->map = MLN_HANDLE_NULL;
-    mln_test_completion_reject(completion);
   }
   return status;
 }
@@ -55,11 +53,11 @@ static void expect_attach_unsupported(mln_render_driver_kind driver) {
   const mln_map map = mln_test_create_map(runtime);
   if (TEST_PROTECT()) {
     mln_test_render_fixture fixture = {0};
-    mln_test_completion completion = mln_test_completion_default(0);
+    mln_test_rpc completion = mln_test_rpc_open();
     MLN_TEST_STATUS(
       MLN_STATUS_UNSUPPORTED, start_attach(map, driver, &completion, &fixture)
     );
-    mln_test_completion_destroy(&completion);
+    mln_test_rpc_close(&completion);
     TEST_ASSERT_EQUAL_UINT64(MLN_HANDLE_NULL, fixture.map);
   }
   destroy_map_and_runtime(map, runtime);

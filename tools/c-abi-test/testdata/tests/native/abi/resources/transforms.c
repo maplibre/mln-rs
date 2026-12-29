@@ -7,61 +7,20 @@
 #include "support/http_server.h"
 #endif
 
-static void keep_request(
-  void* user_data, uint32_t kind, mln_buffer_view url,
-  mln_resource_transform_request request
-) {
-  (void)user_data;
-  (void)kind;
-  (void)url;
-  (void)mln_resource_transform_request_complete(request, NULL, NULL);
-}
-
-static mln_status submit_resource_transform(
-  void* context, const void* descriptor, mln_diagnostic* diagnostic
-) {
-  mln_test_completion completion = mln_test_completion_default(0);
-  const mln_status status = mln_runtime_set_resource_transform(
-    *(const mln_runtime*)context, descriptor, &completion.descriptor, diagnostic
-  );
-  if (status == MLN_STATUS_OK) {
-    (void)mln_test_completion_finish(&completion);
-  } else {
-    mln_test_completion_reject(&completion);
-  }
-  mln_test_completion_destroy(&completion);
-  return status;
-}
-
-static void resource_transform_with_zero_size(void* descriptor) {
-  ((mln_resource_transform*)descriptor)->size = 0;
-}
-
-static void resource_transform_without_callback(void* descriptor) {
-  ((mln_resource_transform*)descriptor)->callback = NULL;
-}
-
-static const mln_test_validation_case resource_transform_cases[] = {
-  {"a well-formed transform", NULL, MLN_STATUS_OK, NULL},
-  {"a zero size", resource_transform_with_zero_size,
-   MLN_STATUS_INVALID_ARGUMENT, "size"},
-  {"no callback", resource_transform_without_callback,
-   MLN_STATUS_INVALID_ARGUMENT, "callback"},
-};
-
-static void resource_transform_registration_validates_its_descriptor(void) {
+static void a_transform_requires_a_live_runtime_and_mailbox(void) {
   mln_runtime runtime = mln_test_create_runtime();
-  const mln_resource_transform transform = {
-    .size = sizeof(mln_resource_transform),
-    .callback = keep_request,
-  };
-  mln_test_run_validation_table(
-    resource_transform_cases,
-    sizeof(resource_transform_cases) / sizeof(resource_transform_cases[0]),
-    &transform, sizeof(transform), submit_resource_transform, &runtime
+  mln_test_rpc rpc = mln_test_rpc_open();
+  MLN_TEST_INVALID(
+    mln_rpc_set_resource_transform(&rpc.client, 0, true, rpc.mailbox, 1, NULL)
   );
-  MLN_TEST_INVALID(mln_test_set_resource_transform(MLN_HANDLE_NULL, NULL));
-  MLN_TEST_OK(mln_test_set_resource_transform(runtime, NULL));
+  MLN_TEST_INVALID(
+    mln_rpc_set_resource_transform(&rpc.client, runtime, true, 0, 0, NULL)
+  );
+  MLN_TEST_OK(mln_rpc_set_resource_transform(
+    &rpc.client, runtime, true, rpc.mailbox, 1, NULL
+  ));
+  MLN_TEST_OK(mln_test_rpc_finish(&rpc));
+  mln_test_clear_transform(runtime);
   mln_test_destroy_runtime(runtime);
 }
 
@@ -88,30 +47,29 @@ typedef struct transform_probe {
   atomic_int calls;
   atomic_uint last_kind;
   char last_url[512];
-  // Whether every call's URL arrived NUL-terminated, as native lends text.
-  atomic_bool urls_terminated;
+  mln_test_host host;
 } transform_probe;
 
 static void probe_init(transform_probe* probe) {
   atomic_init(&probe->calls, 0);
-  atomic_init(&probe->last_kind, MLN_RESOURCE_KIND_UNKNOWN);
-  atomic_init(&probe->urls_terminated, true);
+  atomic_init(&probe->last_kind, MLN_RESOURCE_TYPE_UNKNOWN);
   probe->last_url[0] = '\0';
 }
 
 static void transform_request(
-  void* user_data, uint32_t kind, mln_buffer_view url_view,
-  mln_resource_transform_request request
+  void* user_data, const mln_view_notice* notice, mln_buffer_view bulk
 ) {
+  (void)bulk;
   transform_probe* probe = user_data;
-  const char* url = url_view.data;
-  // The library calls a transform from one thread.
+  TEST_ASSERT_EQUAL_UINT32(MLN_NOTICE_TRANSFORM_REQUEST, notice->kind);
+  const mln_msg_transform_task task = notice->data.transform_request_value;
+  const mln_msg_transform_request input = task.input;
+  TEST_ASSERT_LESS_THAN_size_t(sizeof(probe->last_url), input.url.size);
+  memcpy(probe->last_url, input.url.data, input.url.size);
+  probe->last_url[input.url.size] = 0;
+  const char* url = probe->last_url;
   const int call = atomic_load(&probe->calls) + 1;
-  (void)snprintf(probe->last_url, sizeof(probe->last_url), "%s", url);
-  atomic_store(&probe->last_kind, kind);
-  if (!mln_test_lent_text_is_terminated(url_view)) {
-    atomic_store(&probe->urls_terminated, false);
-  }
+  atomic_store(&probe->last_kind, input.resource_type);
   atomic_store(&probe->calls, call);
 
   char rewritten[512] = "";
@@ -124,40 +82,33 @@ static void transform_request(
   } else if (probe->numbers_attempts) {
     (void)snprintf(rewritten, sizeof(rewritten), "%s?attempt=%d", url, call);
   }
-  mln_http_header headers[2];
+  mln_msg_http_header headers[2];
   size_t header_count = 0;
   if (probe->adds_token) {
-    headers[header_count++] = (mln_http_header){
+    headers[header_count++] = (mln_msg_http_header){
       .name = mln_buffer_view_from_cstr(token_header),
       .value = mln_buffer_view_from_cstr(token_value),
     };
   }
   if (probe->user_agent != NULL) {
-    headers[header_count++] = (mln_http_header){
+    headers[header_count++] = (mln_msg_http_header){
       .name = MLN_BUFFER_LITERAL("User-Agent"),
       .value = mln_buffer_view_from_cstr(probe->user_agent),
     };
   }
-  const mln_resource_transform_response response = {
-    .size = sizeof(mln_resource_transform_response),
-    .url = mln_buffer_view_from_cstr(rewritten),
-    .headers = headers,
-    .header_count = header_count,
-  };
-  TEST_ASSERT_EQUAL_INT(
-    MLN_STATUS_OK,
-    mln_resource_transform_request_complete(request, &response, NULL)
-  );
+  mln_msg_transform_answer answer = {.kind = MLN_TRANSFORM_ANSWER_SEND};
+  if (rewritten[0])
+    answer.data.send_value.url =
+      (mln_msg_option_string){true, mln_buffer_view_from_cstr(rewritten)};
+  answer.data.send_value.headers =
+    (mln_msg_vec_http_header){headers, header_count};
+  MLN_TEST_OK(mln_test_answer_transform(task.request, answer));
 }
 
 static void install_transform(mln_runtime runtime, transform_probe* probe) {
   probe_init(probe);
-  const mln_resource_transform transform = {
-    .size = sizeof(mln_resource_transform),
-    .callback = transform_request,
-    .user_data = probe,
-  };
-  MLN_TEST_OK(mln_test_set_resource_transform(runtime, &transform));
+  mln_test_host_open(&probe->host, transform_request, probe);
+  mln_test_enable_transform(runtime, &probe->host);
 }
 
 static void load_from_server(
@@ -222,12 +173,12 @@ static void a_resource_transform_changes_requests_until_cleared(void) {
   );
   TEST_ASSERT_TRUE(request_carried_token(server, "/b/first.json"));
   TEST_ASSERT_EQUAL_UINT32(
-    MLN_RESOURCE_KIND_STYLE, atomic_load(&probe.last_kind)
+    MLN_RESOURCE_TYPE_STYLE, atomic_load(&probe.last_kind)
   );
   const int calls = atomic_load(&probe.calls);
   TEST_ASSERT_GREATER_OR_EQUAL_INT(1, calls);
 
-  MLN_TEST_OK(mln_test_set_resource_transform(runtime, NULL));
+  mln_test_clear_transform(runtime);
   load_from_server(runtime, server, "/a/second.json");
   TEST_ASSERT_EQUAL_INT(
     1, mln_test_http_server_requests(server, "/a/second.json")
@@ -235,6 +186,7 @@ static void a_resource_transform_changes_requests_until_cleared(void) {
   TEST_ASSERT_FALSE(request_carried_token(server, "/a/second.json"));
   TEST_ASSERT_EQUAL_INT(calls, atomic_load(&probe.calls));
   mln_test_destroy_runtime(runtime);
+  mln_test_host_close(&probe.host);
   mln_test_http_server_stop(server);
 }
 
@@ -259,6 +211,7 @@ static void a_retry_asks_the_transform_again(void) {
   expect_request_target(server, "/limited.json", 1, "/limited.json?attempt=2");
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
+  mln_test_host_close(&probe.host);
   mln_test_http_server_stop(server);
 }
 
@@ -267,15 +220,18 @@ static char provided_url[256];
 static atomic_bool provided;
 
 static void record_and_pass_through(
-  void* user_data, const mln_resource_request_info* request,
-  mln_resource_request handle
+  void* user_data, const mln_view_notice* notice, mln_buffer_view bulk
 ) {
+  (void)bulk;
+  uint64_t handle;
+  const mln_msg_resource_request* request = mln_test_resource(notice, &handle);
+  if (!request) return;
   (void)user_data;
   if (!atomic_load(&provided)) {
-    const size_t size = request->requested_url.size < sizeof(provided_url)
-                          ? request->requested_url.size
+    const size_t size = request->url.size < sizeof(provided_url)
+                          ? request->url.size
                           : sizeof(provided_url) - 1;
-    memcpy(provided_url, request->requested_url.data, size);
+    memcpy(provided_url, request->url.data, size);
     provided_url[size] = '\0';
     mln_test_flag_set(&provided);
   }
@@ -295,11 +251,8 @@ static void a_passed_through_request_reaches_the_transform(void) {
   mln_runtime runtime = mln_test_create_runtime();
   transform_probe probe = {.rewrites_a_to_b = true, .adds_token = true};
   install_transform(runtime, &probe);
-  const mln_resource_provider provider = {
-    .size = sizeof(mln_resource_provider),
-    .callback = record_and_pass_through,
-  };
-  MLN_TEST_OK(mln_test_set_resource_provider(runtime, &provider));
+  mln_test_host host;
+  mln_test_serve(runtime, &host, record_and_pass_through, NULL);
 
   char url[256];
   mln_test_http_server_url(server, "/a/provided.json", url, sizeof(url));
@@ -308,6 +261,8 @@ static void a_passed_through_request_reaches_the_transform(void) {
   TEST_ASSERT_EQUAL_STRING(url, provided_url);
   TEST_ASSERT_TRUE(request_carried_token(server, "/b/provided.json"));
   mln_test_destroy_runtime(runtime);
+  mln_test_host_close(&host);
+  mln_test_host_close(&probe.host);
   mln_test_http_server_stop(server);
 }
 
@@ -340,12 +295,12 @@ static void an_image_source_request_reaches_the_transform_as_an_image(void) {
   );
   TEST_ASSERT_GREATER_OR_EQUAL_INT(1, atomic_load(&probe.calls));
   TEST_ASSERT_EQUAL_UINT32(
-    MLN_RESOURCE_KIND_IMAGE, atomic_load(&probe.last_kind)
+    MLN_RESOURCE_TYPE_IMAGE, atomic_load(&probe.last_kind)
   );
   TEST_ASSERT_EQUAL_STRING(overlay_url, probe.last_url);
-  TEST_ASSERT_TRUE(atomic_load(&probe.urls_terminated));
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
+  mln_test_host_close(&probe.host);
   mln_test_http_server_stop(server);
 }
 
@@ -378,6 +333,7 @@ static void a_resource_transform_skips_requests_that_are_not_network(void) {
   TEST_ASSERT_EQUAL_INT(0, atomic_load(&probe.calls));
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
+  mln_test_host_close(&probe.host);
   (void)remove(path);
 }
 
@@ -424,6 +380,7 @@ static void a_redirect_keeps_headers_only_within_the_origin(void) {
   );
   TEST_ASSERT_FALSE(request_carried_token(other, "/elsewhere.json"));
   mln_test_destroy_runtime(runtime);
+  mln_test_host_close(&probe.host);
   mln_test_http_server_stop(server);
   mln_test_http_server_stop(other);
 }
@@ -450,15 +407,12 @@ static void a_transforms_user_agent_replaces_the_runtimes(void) {
     {.path = "/default.json",
      .body = empty_style_json,
      .body_size = sizeof(empty_style_json) - 1},
-    {.path = "/override.json",
-     .status = 302,
-     .headers = cross_origin_location},
+    {.path = "/override.json", .status = 302, .headers = cross_origin_location},
   };
   mln_test_http_server* server = mln_test_http_server_start(routes, 2);
   mln_runtime runtime =
-    mln_test_create_runtime_with_options((mln_runtime_options){
-      .size = sizeof(mln_runtime_options),
-      .user_agent = MLN_BUFFER_LITERAL("RuntimeApp/1.0"),
+    mln_test_create_runtime_with_options((mln_msg_create_runtime){
+      .user_agent = {true, MLN_BUFFER_LITERAL("RuntimeApp/1.0")},
     });
 
   load_from_server(runtime, server, "/default.json");
@@ -477,6 +431,7 @@ static void a_transforms_user_agent_replaces_the_runtimes(void) {
     request_carried_header(other, "/elsewhere.json", "User-Agent", runtime_ua)
   );
   mln_test_destroy_runtime(runtime);
+  mln_test_host_close(&probe.host);
   mln_test_http_server_stop(server);
   mln_test_http_server_stop(other);
 }
@@ -484,7 +439,7 @@ static void a_transforms_user_agent_replaces_the_runtimes(void) {
 #endif
 
 MLN_TEST_GROUP {
-  RUN_TEST(resource_transform_registration_validates_its_descriptor);
+  RUN_TEST(a_transform_requires_a_live_runtime_and_mailbox);
 #if MLN_TEST_PLATFORM_HTTP
   RUN_TEST(a_resource_transform_changes_requests_until_cleared);
   RUN_TEST(a_retry_asks_the_transform_again);

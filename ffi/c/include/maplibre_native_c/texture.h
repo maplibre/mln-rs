@@ -15,28 +15,11 @@
 #include <stdint.h>
 
 #include "base.h"
-#include "completion.h"
 #include "render_target.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
-
-/** The texture of an acquired frame, whatever its render backend. */
-typedef struct mln_acquired_frame_info {
-  uint32_t size;
-  /** The texture's width in pixels. */
-  uint32_t width;
-  /** The texture's height in pixels. */
-  uint32_t height;
-  /** The map's scale factor in the frame. */
-  double scale_factor;
-  /**
-   * The texture's index in its ring: in a borrowed ring's descriptor's
-   * `textures`, or among an exported ring's textures.
-   */
-  uint32_t slot;
-} mln_acquired_frame_info;
 
 /**
  * The Metal texture of an acquired frame: a borrowed ring's, or an exported
@@ -253,7 +236,7 @@ typedef struct mln_dxgi_shared_texture_frame {
  * VK_IMAGE_LAYOUT_GENERAL, released to VK_QUEUE_FAMILY_EXTERNAL.
  *
  * With mln_render_attach_options.keep_depth, on a device whose
- * mln_gpu_device_capabilities.depth_export_kinds has
+ * GpuDeviceCapabilities.depth_export_kinds has
  * MLN_GPU_EXPORT_KIND_OPAQUE_FD, the depth members share the memory of the
  * frame's depth image in the same way. Otherwise `depth_fd` is -1 and the
  * others are zero. The depth image is 2D, of `depth_format`, with one mip
@@ -295,7 +278,7 @@ typedef struct mln_opaque_fd_frame {
  * mln_acquired_frame_get_texture() gets.
  *
  * A borrowed ring's frame has the texture of its device's backend. An exported
- * ring's frame has the shared texture that mln_render_capabilities.export_kind
+ * ring's frame has the shared texture that render_capabilities.export_kind
  * names, and on some devices also the texture of the device's backend, as each
  * kind's struct says.
  */
@@ -374,57 +357,10 @@ typedef struct mln_acquired_frame_texture {
   mln_acquired_frame_texture_data data MLN_BINDING("tag=kind");
 } mln_acquired_frame_texture;
 
-/** The layout of the pixels that mln_map_read_texture() reads. */
-typedef struct mln_texture_image_info {
-  uint32_t width;
-  uint32_t height;
-  /** The bytes from the start of one row to the start of the next. */
-  uint32_t stride;
-  size_t byte_length;
-} mln_texture_image_info;
-
-/** The pixels that mln_map_read_texture() reads. */
-typedef struct mln_texture_readback_result {
-  /**
-   * Premultiplied RGBA pixels with 8 bits per channel, in rows from top to
-   * bottom.
-   */
-  mln_buffer_view data MLN_BINDING("encoding=bytes");
-  mln_texture_image_info info;
-} mln_texture_readback_result;
-
-/**
- * Reads the pixels of the last frame that the map rendered.
- *
- * Returns:
- * - MLN_STATUS_UNSUPPORTED when the map's render capabilities lack
- *   MLN_RENDER_CAPABILITY_READBACK.
- *
- * Completes with:
- * - MLN_STATUS_INVALID_STATE when the map hasn't rendered a frame since its
- *   target attached, resized, or changed.
- */
-MLN_BINDING("execution=query;result=mln_texture_readback_result")
-MLN_API mln_status mln_map_read_texture(
-  mln_map map, const mln_completion* completion, mln_diagnostic* out_diagnostic
-) MLN_NOEXCEPT;
-
-/**
- * Reads the size, scale factor, and ring slot of an acquired frame's texture.
- *
- * It succeeds until you release or dispose of the frame, whatever the session's
- * state.
- */
-MLN_API mln_status mln_acquired_frame_get_info(
-  mln_acquired_frame frame,
-  mln_acquired_frame_info* out_info MLN_BINDING("direction=out"),
-  mln_diagnostic* out_diagnostic
-) MLN_NOEXCEPT;
-
 /**
  * Gets a texture of an acquired frame, of the kind `kind`.
  *
- * Wait for mln_acquired_frame_get_producer_sync() before you use the texture.
+ * Wait for the frame’s `producer_sync` before you use the texture.
  * Once you release the frame with mln_acquired_frame_release(), the session may
  * render into the texture again.
  *
@@ -445,79 +381,6 @@ MLN_API mln_status mln_acquired_frame_get_texture(
   mln_acquired_frame_texture* out_texture MLN_BINDING("direction=out"),
   mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
-
-/** How an mln_gpu_texture exports its memory across APIs or processes. */
-typedef enum mln_gpu_texture_export_kind : uint32_t {
-  /** No cross-API export; use the device's own API. */
-  MLN_GPU_TEXTURE_EXPORT_KIND_NONE = 0u,
-  MLN_GPU_TEXTURE_EXPORT_KIND_IO_SURFACE = 1u,
-  MLN_GPU_TEXTURE_EXPORT_KIND_ANDROID_HARDWARE_BUFFER = 2u,
-  MLN_GPU_TEXTURE_EXPORT_KIND_DMA_BUF = 3u,
-  MLN_GPU_TEXTURE_EXPORT_KIND_OPAQUE_FD = 4u,
-  MLN_GPU_TEXTURE_EXPORT_KIND_DXGI_SHARED_HANDLE = 5u,
-} mln_gpu_texture_export_kind;
-
-/** Android hardware buffer export settings for mln_gpu_texture_create(). */
-typedef struct mln_gpu_texture_android_hardware_buffer_export {
-  /** Extra `AHARDWAREBUFFER_USAGE_*` bits requested alongside GPU-sampled. */
-  uint64_t usage;
-} mln_gpu_texture_android_hardware_buffer_export;
-
-/** Linux/FreeBSD DMA-BUF export settings for mln_gpu_texture_create(). */
-typedef struct mln_gpu_texture_dma_buf_export {
-  /**
-   * Acceptable RGBA8 (`DRM_FORMAT_ABGR8888`) dmabuf modifiers, or empty to let
-   * the library pick a linear RGBA8 modifier.
-   */
-  const mln_dma_buf_format* formats MLN_BINDING("length=format_count");
-  size_t format_count;
-} mln_gpu_texture_dma_buf_export;
-
-/** Export-specific settings for mln_gpu_texture_export. */
-typedef union mln_gpu_texture_export_data {
-  mln_gpu_texture_android_hardware_buffer_export android_hardware_buffer
-    MLN_BINDING(
-      "variant=MLN_GPU_TEXTURE_EXPORT_KIND_ANDROID_HARDWARE_BUFFER;"
-      "platforms=android"
-    );
-  mln_gpu_texture_dma_buf_export dma_buf MLN_BINDING(
-    "variant=MLN_GPU_TEXTURE_EXPORT_KIND_DMA_BUF;platforms=freebsd,linux"
-  );
-} mln_gpu_texture_export_data;
-
-/** Cross-API sharing configuration for mln_gpu_texture_create(). */
-typedef struct mln_gpu_texture_export {
-  mln_gpu_texture_export_kind kind;
-  mln_gpu_texture_export_data data MLN_BINDING(
-    "tag=kind;"
-    "empty_variant=MLN_GPU_TEXTURE_EXPORT_KIND_NONE,"
-    "MLN_GPU_TEXTURE_EXPORT_KIND_IO_SURFACE,"
-    "MLN_GPU_TEXTURE_EXPORT_KIND_OPAQUE_FD,"
-    "MLN_GPU_TEXTURE_EXPORT_KIND_DXGI_SHARED_HANDLE"
-  );
-} mln_gpu_texture_export;
-
-/** The fields that mln_gpu_texture_options sets. */
-typedef enum MLN_BINDING(
-  "kind=bitmask"
-) mln_gpu_texture_option_field : uint32_t {
-  MLN_GPU_TEXTURE_OPTION_EXPORT = 1U << 0U,
-} mln_gpu_texture_option_field;
-
-/** A set of mln_gpu_texture_option_field bits. */
-typedef uint32_t mln_gpu_texture_option_fields;
-
-/** Options for mln_gpu_texture_create(). */
-typedef struct mln_gpu_texture_options {
-  uint32_t size;
-  mln_gpu_texture_option_fields fields;
-  /**
-   * Cross-API sharing mode, defaulting to MLN_GPU_TEXTURE_EXPORT_KIND_NONE
-   * when omitted.
-   */
-  mln_gpu_texture_export export_mode
-    MLN_BINDING("mask=fields;bit=MLN_GPU_TEXTURE_OPTION_EXPORT");
-} mln_gpu_texture_options;
 
 /** A Metal `MTLTexture` backing an mln_gpu_texture. */
 typedef struct mln_metal_gpu_texture {
@@ -627,29 +490,6 @@ typedef struct mln_gpu_texture_info {
   mln_gpu_texture_kind kind;
   mln_gpu_texture_data data MLN_BINDING("tag=kind");
 } mln_gpu_texture_info;
-
-/**
- * Allocates a writable premultiplied RGBA8 2D GPU texture on `device` (with
- * row zero at the top) for publishing dynamic style images and image sources
- * via mln_map_update_dynamic_images().
- *
- * When publishing an mln_gpu_texture via MLN_GPU_IMAGE_FRAME_KIND_TEXTURE,
- * leave the texture in `VK_IMAGE_LAYOUT_GENERAL` on Vulkan and
- * `D3D12_RESOURCE_STATE_COMMON` on D3D12.
- *
- * Returns:
- * - MLN_STATUS_INVALID_ARGUMENT when `device` is invalid, `width` or `height`
- *   is zero or exceeds device limits, or `options` is invalid.
- * - MLN_STATUS_UNSUPPORTED when `device` does not support the requested
- *   `export_mode`.
- * - MLN_STATUS_NATIVE_ERROR when the graphics driver refuses the allocation.
- */
-MLN_API mln_status mln_gpu_texture_create(
-  mln_gpu_device device, uint32_t width, uint32_t height,
-  const mln_gpu_texture_options* options MLN_BINDING("nullable=true"),
-  mln_gpu_texture* out_texture MLN_BINDING("direction=out"),
-  mln_diagnostic* out_diagnostic
-) MLN_NOEXCEPT;
 
 /**
  * Reads a native or exported texture backing of `texture`, of the kind `kind`.

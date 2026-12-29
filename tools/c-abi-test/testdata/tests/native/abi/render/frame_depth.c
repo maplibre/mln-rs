@@ -20,13 +20,15 @@ static const char circle_style[] =
   "\"source\":\"dot\",\"paint\":{\"circle-color\":\"#ff0000\","
   "\"circle-radius\":3}}],\"transition\":{\"duration\":0,\"delay\":0}}";
 
-static const mln_lat_lng dot = {.latitude = 10.0, .longitude = 20.0};
+static const mln_msg_wire_lat_lng dot = {.latitude = 10.0, .longitude = 20.0};
 
 // The centroid of the red pixels of the fixture's latest frame, in pixels from
 // the top-left corner, measured at pixel centers.
-static mln_screen_point drawn_dot(const mln_test_render_fixture* fixture) {
+static mln_msg_wire_screen_point drawn_dot(
+  const mln_test_render_fixture* fixture
+) {
   static uint8_t pixels[side * side * 4];
-  mln_texture_image_info info = {0};
+  mln_msg_pixel_layout info = {0};
   MLN_TEST_OK(
     mln_test_render_read_back(fixture, &info, pixels, sizeof(pixels))
   );
@@ -44,13 +46,15 @@ static mln_screen_point drawn_dot(const mln_test_render_fixture* fixture) {
     }
   }
   TEST_ASSERT_GREATER_THAN_size_t(0, count);
-  return (mln_screen_point){.x = x / (double)count, .y = y / (double)count};
+  return (mln_msg_wire_screen_point){
+    .x = x / (double)count, .y = y / (double)count
+  };
 }
 
 // `coordinate` through the transform's matrix: its pixel from the top-left
 // corner of a frame of `side` pixels.
-static mln_screen_point projected(
-  const mln_frame_transform* transform, mln_lat_lng coordinate
+static mln_msg_wire_screen_point projected(
+  const mln_msg_frame_transform* transform, mln_msg_wire_lat_lng coordinate
 ) {
   const double pi = 3.14159265358979323846;
   const double latitude = coordinate.latitude * pi / 180.0;
@@ -58,8 +62,10 @@ static mln_screen_point projected(
     (coordinate.longitude + 180.0) / 360.0,
     (1.0 - log(tan(pi / 4.0 + latitude / 2.0)) / pi) / 2.0, 0.0, 1.0
   };
-  const mln_mat4* matrix = &transform->matrix;
-  const mln_vec4* columns[4] = {&matrix->x, &matrix->y, &matrix->z, &matrix->w};
+  const mln_msg_matrix4* matrix = &transform->matrix;
+  const mln_msg_vector4* columns[4] = {
+    &matrix->x, &matrix->y, &matrix->z, &matrix->w
+  };
   double clip[4] = {0};
   for (int column = 0; column < 4; column += 1) {
     clip[0] += columns[column]->x * world[column];
@@ -67,7 +73,7 @@ static mln_screen_point projected(
     clip[2] += columns[column]->z * world[column];
     clip[3] += columns[column]->w * world[column];
   }
-  return (mln_screen_point){
+  return (mln_msg_wire_screen_point){
     .x = (clip[0] / clip[3] + 1.0) / 2.0 * side,
     .y = (1.0 - clip[1] / clip[3]) / 2.0 * side,
   };
@@ -77,38 +83,42 @@ static void a_frame_transform_places_points_where_the_frame_drew_them(void) {
   mln_runtime runtime = mln_test_create_runtime();
   mln_map map = mln_test_create_map(runtime);
   mln_test_load_style_and_wait(map, MLN_BUFFER_LITERAL(circle_style));
-  MLN_TEST_AWAIT_OK(mln_map_set_style_source_options(
-    map, MLN_BUFFER_LITERAL("dot"), MLN_TEST_SYNCHRONOUS_TILING(true),
-    &completion.descriptor, NULL
+  MLN_TEST_RPC_OK(mln_rpc_set_style_source_options(
+    &rpc.client, map,
+    (mln_msg_source_options){
+      .source_id = MLN_BUFFER_LITERAL("dot"), .synchronous_tiling = {true, true}
+    },
+    rpc.mailbox, 1, NULL
   ));
   mln_test_render_fixture fixture = {0};
   TEST_ASSERT_TRUE(mln_test_render_fixture_create_offscreen(map, &fixture));
-  mln_camera_update update = {
-    .size = sizeof(mln_camera_update),
-    .camera = {.size = sizeof(mln_camera_options)}
-  };
-  update.camera.fields = MLN_CAMERA_OPTION_CENTER | MLN_CAMERA_OPTION_ZOOM |
-                         MLN_CAMERA_OPTION_BEARING | MLN_CAMERA_OPTION_PITCH |
-                         MLN_CAMERA_OPTION_ROLL | MLN_CAMERA_OPTION_FOCUS;
-  update.camera.center = (mln_lat_lng){
+  mln_msg_camera_update update = {0};
+  update.camera.center.present = true;
+  update.camera.zoom.present = true;
+  update.camera.bearing.present = true;
+  update.camera.pitch.present = true;
+  update.camera.roll.present = true;
+  update.camera.focus.present = true;
+  update.camera.center.value = (mln_msg_wire_lat_lng){
     .latitude = dot.latitude + 0.01, .longitude = dot.longitude - 0.015
   };
-  update.camera.zoom = 9.0;
-  update.camera.bearing = 30.0;
-  update.camera.pitch = 40.0;
-  update.camera.roll = 12.0;
-  update.camera.focus = (mln_focus){.x = 0.6, .y = 0.65};
-  MLN_TEST_AWAIT_OK(
-    mln_map_update_camera(map, &update, &completion.descriptor, NULL)
+  update.camera.zoom.value = 9.0;
+  update.camera.bearing.value = 30.0;
+  update.camera.pitch.value = 40.0;
+  update.camera.roll.value = 12.0;
+  update.camera.focus.value = (mln_msg_focus){.x = 0.6, .y = 0.65};
+  MLN_TEST_RPC_OK(
+    mln_rpc_update_camera(&rpc.client, map, update, rpc.mailbox, 1, NULL)
   );
   mln_test_render_until_idle(runtime, map, &fixture);
 
   mln_test_render_demand_forced(&fixture, 1);
-  mln_render_frame_batch batch = mln_test_render_wait_for_results(&fixture);
-  const mln_render_frame_result frame = mln_test_render_batch_result(batch, 0);
-  mln_handle_dispose(batch, NULL);
-  TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_RENDERED, frame.disposition);
-  const mln_frame_transform* transform = &frame.frame_transform;
+  mln_test_frame_batch* batch = mln_test_render_wait_for_results(&fixture);
+  const mln_msg_frame_result frame = mln_test_render_batch_result(batch, 0);
+  mln_test_free_frames(batch);
+  TEST_ASSERT_EQUAL_UINT32(MLN_FRAME_DISPOSITION_RENDERED, frame.disposition);
+  TEST_ASSERT_TRUE(frame.transform.present);
+  const mln_msg_frame_transform* transform = &frame.transform.value;
   // A session without a device renders with the platform's own backend,
   // whatever the build tests, so the transform names its convention.
   TEST_ASSERT_TRUE(
@@ -119,8 +129,8 @@ static void a_frame_transform_places_points_where_the_frame_drew_them(void) {
   TEST_ASSERT_TRUE(transform->near_distance > 0.0);
   TEST_ASSERT_TRUE(transform->near_distance < transform->far_distance);
   TEST_ASSERT_FALSE(transform->globe);
-  const mln_screen_point drawn = drawn_dot(&fixture);
-  const mln_screen_point point = projected(transform, dot);
+  const mln_msg_wire_screen_point drawn = drawn_dot(&fixture);
+  const mln_msg_wire_screen_point point = projected(transform, dot);
   TEST_ASSERT_DOUBLE_WITHIN(1.0, drawn.x, point.x);
   TEST_ASSERT_DOUBLE_WITHIN(1.0, drawn.y, point.y);
 
@@ -128,22 +138,21 @@ static void a_frame_transform_places_points_where_the_frame_drew_them(void) {
   // left an update to draw, such as a placement's, so demand until one doesn't
   // render.
   const mln_test_deadline deadline = mln_test_deadline_default();
-  mln_render_frame_result unchanged = {0};
+  mln_msg_frame_result unchanged = {0};
   do {
     TEST_ASSERT_FALSE_MESSAGE(
       mln_test_deadline_passed(deadline), "the map kept publishing updates"
     );
-    mln_frame_demand demand = {.size = sizeof(mln_frame_demand)};
-    MLN_TEST_OK(
-      mln_map_demand_frame(fixture.map, &demand, NULL)
-    );
+    mln_msg_frame_demand demand = {0};
+    MLN_TEST_OK(mln_test_demand_frame(fixture.map, demand, NULL));
     batch = mln_test_render_wait_for_results(&fixture);
     unchanged = mln_test_render_batch_result(batch, 0);
-    mln_handle_dispose(batch, NULL);
-  } while (unchanged.disposition == MLN_RENDER_RESULT_RENDERED);
-  TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_NO_UPDATE, unchanged.disposition);
-  TEST_ASSERT_EQUAL_UINT32(0, unchanged.frame_transform.clip_depth_range);
-  TEST_ASSERT_EQUAL_DOUBLE(0.0, unchanged.frame_transform.matrix.w.w);
+    mln_test_free_frames(batch);
+  } while (unchanged.disposition == MLN_FRAME_DISPOSITION_RENDERED);
+  TEST_ASSERT_EQUAL_UINT32(
+    MLN_FRAME_DISPOSITION_NO_UPDATE, unchanged.disposition
+  );
+  TEST_ASSERT_FALSE(unchanged.transform.present);
 
   mln_test_render_fixture_destroy(&fixture);
   mln_test_destroy_map(map);
@@ -153,8 +162,8 @@ static void a_frame_transform_places_points_where_the_frame_drew_them(void) {
 static void a_device_reports_the_depth_that_its_rings_keep(void) {
   mln_gpu_device device = MLN_HANDLE_NULL;
   MLN_TEST_OK(mln_gpu_device_create(NULL, &device, MLN_TEST_DIAGNOSTIC));
-  mln_gpu_device_capabilities capabilities = {.size = sizeof(capabilities)};
-  MLN_TEST_OK(mln_gpu_device_get_capabilities(device, &capabilities, NULL));
+  mln_msg_gpu_device_capabilities capabilities = {0};
+  MLN_TEST_OK(mln_test_gpu_device_capabilities(device, &capabilities, NULL));
   const mln_render_target_kind_flags borrowed =
     MLN_RENDER_TARGET_KIND_FLAG_METAL_BORROWED_TEXTURES |
     MLN_RENDER_TARGET_KIND_FLAG_VULKAN_BORROWED_TEXTURES |
@@ -191,13 +200,14 @@ static void only_an_exported_ring_keeps_depth(void) {
     .driver = MLN_RENDER_DRIVER_CORE_WORKER,
     .keep_depth = true,
   };
-  const mln_completion discard = mln_test_discard_completion();
+  mln_test_rpc discard = mln_test_rpc_open();
   TEST_ASSERT_EQUAL_INT32(
-    MLN_STATUS_UNSUPPORTED, mln_map_attach_target(
-                              map, &target, MLN_HANDLE_NULL, &options,
-                              &discard, MLN_TEST_DIAGNOSTIC
-                            )
+    MLN_STATUS_UNSUPPORTED,
+    mln_test_attach_target(
+      map, &target, MLN_HANDLE_NULL, &options, &discard, MLN_TEST_DIAGNOSTIC
+    )
   );
+  mln_test_rpc_close(&discard);
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
 }

@@ -53,8 +53,8 @@ static void a_wrap_checks_the_queue_family_against_the_physical_device(void) {
   descriptor.data.vulkan.context.graphics_queue_family_index =
     context.vulkan_queue_family_index;
   MLN_TEST_OK(mln_gpu_device_wrap(&descriptor, &device, NULL));
-  mln_gpu_device_capabilities capabilities = {.size = sizeof(capabilities)};
-  MLN_TEST_OK(mln_gpu_device_get_capabilities(device, &capabilities, NULL));
+  mln_msg_gpu_device_capabilities capabilities = {0};
+  MLN_TEST_OK(mln_test_gpu_device_capabilities(device, &capabilities, NULL));
   TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_BACKEND_VULKAN, capabilities.backend);
   TEST_ASSERT_BITS_HIGH(
     MLN_RENDER_TARGET_KIND_FLAG_VULKAN_BORROWED_TEXTURES,
@@ -112,8 +112,8 @@ static void a_wrap_offers_what_the_hosts_extensions_allow(void) {
   }
   mln_gpu_device device = MLN_HANDLE_NULL;
   MLN_TEST_OK(mln_gpu_device_wrap(&descriptor, &device, NULL));
-  mln_gpu_device_capabilities capabilities = {.size = sizeof(capabilities)};
-  MLN_TEST_OK(mln_gpu_device_get_capabilities(device, &capabilities, NULL));
+  mln_msg_gpu_device_capabilities capabilities = {0};
+  MLN_TEST_OK(mln_test_gpu_device_capabilities(device, &capabilities, NULL));
   if (!listed) {
     TEST_ASSERT_BITS_LOW(
       MLN_GPU_SYNC_KIND_FLAG_SYNC_FD, capabilities.sync_kinds
@@ -149,22 +149,21 @@ static void a_wrap_uses_only_the_features_the_host_reports(void) {
     .size = sizeof(mln_gpu_device_descriptor),
     .kind = MLN_GPU_DEVICE_KIND_VULKAN,
     .data.vulkan = {
-      .context =
-        {
-          .instance = context.vulkan_instance,
-          .physical_device = context.vulkan_physical_device,
-          .device = context.vulkan_device,
-          .graphics_queue = context.vulkan_queue,
-          .graphics_queue_family_index = context.vulkan_queue_family_index,
-          .get_instance_proc_addr = context.vulkan_get_instance_proc_addr,
-          .get_device_proc_addr = context.vulkan_get_device_proc_addr,
-        },
+      .context = {
+        .instance = context.vulkan_instance,
+        .physical_device = context.vulkan_physical_device,
+        .device = context.vulkan_device,
+        .graphics_queue = context.vulkan_queue,
+        .graphics_queue_family_index = context.vulkan_queue_family_index,
+        .get_instance_proc_addr = context.vulkan_get_instance_proc_addr,
+        .get_device_proc_addr = context.vulkan_get_device_proc_addr,
+      },
     },
   };
   mln_gpu_device device = MLN_HANDLE_NULL;
-  mln_gpu_device_capabilities capabilities = {.size = sizeof(capabilities)};
+  mln_msg_gpu_device_capabilities capabilities = {0};
   MLN_TEST_OK(mln_gpu_device_wrap(&descriptor, &device, NULL));
-  MLN_TEST_OK(mln_gpu_device_get_capabilities(device, &capabilities, NULL));
+  MLN_TEST_OK(mln_test_gpu_device_capabilities(device, &capabilities, NULL));
   TEST_ASSERT_BITS_LOW(
     MLN_GPU_SYNC_KIND_FLAG_VULKAN_TIMELINE_SEMAPHORE, capabilities.sync_kinds
   );
@@ -173,7 +172,7 @@ static void a_wrap_uses_only_the_features_the_host_reports(void) {
   descriptor.data.vulkan.enabled_features = context.vulkan_device_features;
   device = MLN_HANDLE_NULL;
   MLN_TEST_OK(mln_gpu_device_wrap(&descriptor, &device, NULL));
-  MLN_TEST_OK(mln_gpu_device_get_capabilities(device, &capabilities, NULL));
+  MLN_TEST_OK(mln_test_gpu_device_capabilities(device, &capabilities, NULL));
   TEST_ASSERT_EQUAL(
     timeline, (capabilities.sync_kinds &
                MLN_GPU_SYNC_KIND_FLAG_VULKAN_TIMELINE_SEMAPHORE) != 0
@@ -353,19 +352,15 @@ static void render_one_frame(
   const mln_test_render_fixture* fixture, uint64_t token
 ) {
   mln_test_render_demand_forced(fixture, token);
-  const mln_render_frame_batch batch =
-    mln_test_render_wait_for_results(fixture);
-  const mln_render_frame_result result = mln_test_render_batch_result(batch, 0);
-  mln_handle_dispose(batch, NULL);
+  mln_test_frame_batch* batch = mln_test_render_wait_for_results(fixture);
+  const mln_msg_frame_result result = mln_test_render_batch_result(batch, 0);
+  mln_test_free_frames(batch);
   TEST_ASSERT_EQUAL_UINT64(token, result.token);
-  TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_RENDERED, result.disposition);
+  TEST_ASSERT_EQUAL_UINT32(MLN_FRAME_DISPOSITION_RENDERED, result.disposition);
 }
 
 static void detach(const mln_test_render_fixture* fixture) {
-  MLN_TEST_RENDER_AWAIT(
-    MLN_STATUS_OK, fixture,
-    mln_map_detach_target(fixture->map, &completion.descriptor, NULL)
-  );
+  MLN_TEST_OK(mln_test_map_detach_target(fixture->map));
 }
 
 // Asserts that teardown drained the session's queue through its own device
@@ -450,8 +445,13 @@ static void session_takes_queue_lock(void* user_data) {
   host_queue_lock* lock = user_data;
   host_queue_lock_take(lock);
   if (atomic_fetch_add(&lock->locks, 1) == 0) {
-    mln_network_state network = {.size = sizeof(network)};
-    atomic_store(&lock->reentry_status, mln_network_get_state(&network, NULL));
+    mln_reply reply = {0};
+    const mln_buffer_view empty = {0};
+    atomic_store(
+      &lock->reentry_status,
+      mln_call_sync(MLN_OP_NETWORK_STATE, 0, empty, empty, &reply, NULL)
+    );
+    mln_reply_free(&reply);
   }
 }
 
@@ -924,14 +924,11 @@ static void assert_no_live_objects(void) {
 // Abandons a session that can destroy everything it holds, and asserts that it
 // did: the host may then destroy its device.
 static void abandon_destroying_everything(mln_map session) {
-  mln_render_abandon_result abandoned = {
-    .size = sizeof(mln_render_abandon_result)
-  };
-  MLN_TEST_OK(mln_map_abandon_target(session, false, &abandoned, NULL));
-  TEST_ASSERT_EQUAL_UINT32(
-    MLN_RENDER_ABANDON_DISPOSITION_CLEAN, abandoned.disposition
-  );
-  TEST_ASSERT_EQUAL_UINT32(0, abandoned.quarantined_resource_count);
+  uint32_t kept;
+  MLN_TEST_OK(mln_test_abandon_target(
+    session, MLN_ABANDON_MODE_RELEASE_IF_SAFE, &kept, NULL
+  ));
+  TEST_ASSERT_EQUAL_UINT32(0, kept);
   assert_no_live_objects();
 }
 
@@ -953,10 +950,7 @@ static void abandon_drains_under_the_host_queue_lock_and_releases_it(void) {
   const unsigned int locks_before = atomic_load(&shared_lock.locks);
   TEST_ASSERT_GREATER_THAN_UINT(0, locks_before);
   // The barrier orders the rest of the frame's driver call before the watch.
-  MLN_TEST_RENDER_AWAIT(
-    MLN_STATUS_OK, &fixture,
-    mln_map_render_barrier(fixture.map, &completion.descriptor, NULL)
-  );
+  MLN_TEST_OK(mln_test_render_run(&fixture, mln_rpc_render_barrier));
   atomic_store(&watching_teardown, true);
 
   abandon_destroying_everything(fixture.map);

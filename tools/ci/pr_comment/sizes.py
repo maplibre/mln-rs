@@ -12,7 +12,7 @@ MAX_CRATE_ROWS = 10
 
 # Display order for binary size tables (unknown modules sort alphabetically after).
 SIZE_ORDER = (
-    "maplibre_native_c_bg.wasm",
+    "mln_wasm_bg.wasm",
     "libmaplibre_native_c.so",
     "mln_web_bg.wasm",
     "mln_web_webgl_bg.wasm",
@@ -21,7 +21,7 @@ SIZE_ORDER = (
 
 # Short human-readable labels for the summary line.
 PRIMARY_SIZE_MODULES = (
-    "maplibre_native_c_bg.wasm",
+    "mln_wasm_bg.wasm",
     "libmaplibre_native_c.so",
 )
 
@@ -49,6 +49,9 @@ def parse_size_snapshot(payload: dict) -> SizeSnapshot | None:
         return None
     kind = payload.get("kind")
     name = payload.get("name")
+    # Compare the transport across its artifact rename.
+    if name == "maplibre_native_c_bg.wasm":
+        name = "mln_wasm_bg.wasm"
     total = payload.get("total")
     if kind not in {"wasm", "native"} or not isinstance(name, str) or not isinstance(total, int):
         return None

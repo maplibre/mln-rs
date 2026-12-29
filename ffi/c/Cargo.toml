@@ -14,18 +14,9 @@ publish = false
 [lib]
 # The C library's name, which hosts and the ABI suite (tools/c-abi-test) link.
 name = "maplibre_native_c"
-# And an rlib for a Rust app in the browser that links the library into its
-# own wasm module.
 crate-type = ["cdylib", "staticlib", "rlib"]
 doctest = false
 
-# By default, the full C library for the target: Metal only on Apple
-# platforms, D3D12/Vulkan/OpenGL on Windows, Vulkan/OpenGL on other native
-# targets, and WebGL2 in the browser, together with all built-in layers,
-# video, plugins, MLT, SQLite cache, and in-process font shaping. Pass
-# `--no-default-features --features <...>` to build a smaller subset (for
-# example a single backend, or without `sqlite-cache`, `video`, `plugins`,
-# or unused layer types).
 [features]
 default = [
   "default-backends",
@@ -41,156 +32,40 @@ default = [
   "video",
   "plugins",
 ]
-# The target's default render backends: Metal only on Apple platforms, and
-# the platform's native backends elsewhere (and WebGL2 in the browser).
-default-backends = [
-  "metal",
-  "d3d12",
-  "mln_runtime/default-backends",
-  "dep:mln_vulkan",
-  "dep:mln_gl",
-]
-webgpu = ["mln_runtime/webgpu", "dep:mln_webgpu"]
-metal = ["mln_runtime/metal", "dep:mln_mtl", "dep:objc2"]
-vulkan = ["mln_runtime/vulkan", "dep:mln_vulkan", "mln_vulkan?/macos"]
-d3d12 = ["mln_runtime/d3d12", "dep:mln_d3d12"]
-gl = ["mln_runtime/gl", "dep:mln_gl", "mln_gl?/macos"]
-# Locale-sensitive expressions (`collator`, `number-format`, `resolved-locale`).
-locale = ["mln_runtime/locale", "mln_engine/locale"]
-# Spatial expressions (`within`, `distance`).
-spatial-expressions = [
-  "mln_runtime/spatial-expressions",
-  "mln_engine/spatial-expressions",
-]
-# PMTiles archive file source (`pmtiles://` URLs).
-pmtiles = ["mln_runtime/pmtiles", "mln_engine/pmtiles"]
-# Mapbox Vector Tiles (MVT) decoding.
-mvt = ["mln_runtime/mvt", "mln_engine/mvt"]
-# MapLibre Tiles (MLT) decoding.
-mlt = ["mln_engine/mlt"]
-# Opt in to the experimental MLT v2 wire format.
-mlt-v2 = ["mlt", "mln_engine/mlt-v2"]
-# SQLite ambient cache, offline regions, and mbtiles:// sources (native only;
-# no-op on wasm32).
+default-backends = ["mln_runtime/default-backends"]
+webgpu = ["mln_runtime/webgpu"]
+metal = ["mln_runtime/metal"]
+vulkan = ["mln_runtime/vulkan"]
+d3d12 = ["mln_runtime/d3d12"]
+gl = ["mln_runtime/gl"]
+locale = ["mln_runtime/locale"]
+spatial-expressions = ["mln_runtime/spatial-expressions"]
+pmtiles = ["mln_runtime/pmtiles"]
+mvt = ["mln_runtime/mvt"]
+mlt = ["mln_runtime/mlt"]
+mlt-v2 = ["mln_runtime/mlt-v2"]
 sqlite-cache = ["mln_runtime/sqlite-cache"]
-# In-memory ambient cache for native builds without `sqlite-cache`.
 memory-cache = ["mln_runtime/memory-cache"]
-# In-process shaping and rasterization of style font faces (HarfRust, skrifa).
-# The browser build leaves this off and ships `ffi/web-shaper` separately.
-font-face-shaper = [
-  "mln_runtime/font-face-shaper",
-  "mln_engine/font-face-shaper",
-]
-# Device system font fallback (CoreText, DirectWrite, fontconfig, Android, OHOS).
-system-fonts = [
-  "font-face-shaper",
-  "mln_runtime/system-fonts",
-  "mln_engine/system-fonts",
-]
-# All ten built-in MapLibre Style Spec layer types.
-layers = [
-  "layer-background",
-  "layer-circle",
-  "layer-color-relief",
-  "layer-fill",
-  "layer-fill-extrusion",
-  "fill-extrusion-roof",
-  "layer-heatmap",
-  "layer-hillshade",
-  "layer-line",
-  "layer-raster",
-  "layer-symbol",
-]
-layer-background = ["mln_builtins/layer-background"]
-layer-circle = ["mln_builtins/layer-circle"]
-layer-color-relief = ["mln_builtins/layer-color-relief"]
-layer-fill = ["mln_builtins/layer-fill"]
-layer-fill-extrusion = ["mln_builtins/layer-fill-extrusion"]
-# Procedural pitched roof geometry for `fill-extrusion` layers.
-fill-extrusion-roof = ["mln_builtins/fill-extrusion-roof"]
-layer-heatmap = ["mln_builtins/layer-heatmap"]
-layer-hillshade = ["mln_builtins/layer-hillshade"]
-layer-line = ["mln_builtins/layer-line"]
-layer-raster = ["mln_builtins/layer-raster"]
-layer-symbol = ["mln_builtins/layer-symbol"]
-# Built-in `video` source type and platform video players.
-video = ["mln_builtins/video"]
-# Memory-isolated Plugin ABI host (`mln_registry_builder_load_plugin`).
-plugins = ["dep:libloading", "dep:mln_plugin", "dep:mln_plugin_abi"]
+font-face-shaper = ["mln_runtime/font-face-shaper"]
+system-fonts = ["mln_runtime/system-fonts"]
+layers = ["mln_runtime/layers"]
+layer-background = ["mln_runtime/layer-background"]
+layer-circle = ["mln_runtime/layer-circle"]
+layer-color-relief = ["mln_runtime/layer-color-relief"]
+layer-fill = ["mln_runtime/layer-fill"]
+layer-fill-extrusion = ["mln_runtime/layer-fill-extrusion"]
+fill-extrusion-roof = ["mln_runtime/fill-extrusion-roof"]
+layer-heatmap = ["mln_runtime/layer-heatmap"]
+layer-hillshade = ["mln_runtime/layer-hillshade"]
+layer-line = ["mln_runtime/layer-line"]
+layer-raster = ["mln_runtime/layer-raster"]
+layer-symbol = ["mln_runtime/layer-symbol"]
+video = ["mln_runtime/video"]
+plugins = ["mln_runtime/plugins"]
 
 [dependencies]
-geo-types.workspace = true
-glam.workspace = true
-tracing.workspace = true
-tracing-log.workspace = true
-mln_gfx.workspace = true
-# The MapLibre Style Spec built-ins, enabled selectively by feature.
-mln_builtins.workspace = true
-# The memory-isolated Plugin ABI protocol shared with plugin crates.
-mln_plugin = { workspace = true, optional = true }
-mln_plugin_abi = { workspace = true, optional = true }
-mln_wire.workspace = true
-# The plugin layer and source types, and the engine types that the C API names.
-mln_engine = { workspace = true, features = ["web-exports"] }
-# The runtime that the C API's maps and render sessions run on.
-mln_runtime.workspace = true
-mln_style.workspace = true
-parking_lot.workspace = true
-# The windows that window targets name, as the runtime takes them.
-raw-window-handle.workspace = true
-thiserror.workspace = true
-
-# The CAMetalLayers of Metal layer targets, and the command buffers that
-# plugin layers draw into.
-[target.'cfg(target_vendor = "apple")'.dependencies]
-mln_mtl = { workspace = true, optional = true }
-objc2 = { workspace = true, optional = true }
-
-# The host's EGL, WGL and WebGL2 contexts, textures and surfaces.
-[target.'cfg(any(windows, all(unix, not(all(target_vendor = "apple", not(target_os = "macos")))), target_family = "wasm"))'.dependencies]
-mln_gl = { workspace = true, optional = true }
-
-# The browser build: JavaScript objects, and the ports of the instance's tile
-# workers.
-[target.'cfg(target_family = "wasm")'.dependencies]
-mln_webgpu = { workspace = true, optional = true }
-js-sys.workspace = true
-wasm-bindgen.workspace = true
-web-sys = { workspace = true, features = ["WebGlTexture"] }
-
-# The host's Vulkan devices, images and surfaces.
-[target.'cfg(not(any(all(target_vendor = "apple", not(target_os = "macos")), target_family = "wasm")))'.dependencies]
-mln_vulkan = { workspace = true, optional = true }
-
-# The host's D3D12 devices and textures, and the composition targets that
-# D3D12 presents to.
-[target.'cfg(windows)'.dependencies]
-mln_d3d12 = { workspace = true, optional = true }
-
-# The C runtime: its atexit, which marks the start of process exit.
-# `libloading` loads native shared-library plugins when `plugins` is on.
-[target.'cfg(not(target_family = "wasm"))'.dependencies]
-libc.workspace = true
-libloading = { workspace = true, optional = true }
-
-# The X11 windows of the window target test.
-[target.'cfg(target_os = "linux")'.dev-dependencies]
-winit.workspace = true
-
-# The sync files of the exported ring test, whose hardware buffers it locks.
-[target.'cfg(target_os = "android")'.dev-dependencies]
-libc.workspace = true
-
-# The host's windows and WGL contexts of the OpenGL tests, which read the
-# frames back.
-[target.'cfg(windows)'.dev-dependencies]
-windows.workspace = true
-windows-sys.workspace = true
-
-[dev-dependencies]
-approx.workspace = true
-# The display refreshes that the pacing tests give in place of the display.
-mln_runtime = { workspace = true, features = ["testing"] }
+mln_runtime = { workspace = true, features = ["host"] }
+mln_rpc.workspace = true
 
 [lints]
 workspace = true

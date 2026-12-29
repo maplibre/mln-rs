@@ -9,22 +9,14 @@
 static void read_center_pixel(
   const mln_test_render_fixture* fixture, uint8_t out[4]
 ) {
-  mln_test_completion readback = mln_test_completion_readback();
-  MLN_TEST_OK(mln_map_read_texture(
-    fixture->map, &readback.descriptor, NULL
-  ));
-  MLN_TEST_OK(mln_test_render_fixture_finish_operation(fixture, &readback));
-  mln_texture_readback_result result = {0};
-  TEST_ASSERT_TRUE(
-    mln_test_completion_copy_value(&readback, &result, sizeof(result))
-  );
-  TEST_ASSERT_EQUAL_UINT32(64, result.info.width);
-  TEST_ASSERT_EQUAL_UINT32(64, result.info.height);
-  TEST_ASSERT_EQUAL_size_t(result.info.byte_length, result.data.size);
-  const size_t offset = (size_t)(result.info.height / 2) * result.info.stride +
-                        (size_t)(result.info.width / 2) * 4;
-  memcpy(out, (const uint8_t*)result.data.data + offset, 4);
-  mln_test_completion_destroy(&readback);
+  mln_test_rpc readback = mln_test_rpc_open();
+  const mln_msg_pixel_layout layout = mln_test_read_texture(fixture, &readback);
+  TEST_ASSERT_EQUAL_UINT32(64, layout.width);
+  TEST_ASSERT_EQUAL_UINT32(64, layout.height);
+  const size_t offset = (size_t)(layout.height / 2) * layout.stride +
+                        (size_t)(layout.width / 2) * 4;
+  memcpy(out, (const uint8_t*)readback.payload.data + offset, 4);
+  mln_test_rpc_close(&readback);
 }
 
 static void expect_center_pixel(
@@ -37,23 +29,26 @@ static void expect_center_pixel(
 }
 
 static void set_property(mln_map map, const char* property, const char* value) {
-  MLN_TEST_AWAIT_OK(mln_map_set_style_layer_property(
-    map, MLN_BUFFER_LITERAL("background"), mln_buffer_view_from_cstr(property),
-    MLN_TEST_JSON_VALUE(mln_buffer_view_from_cstr(value)), &completion.descriptor, NULL
+  MLN_TEST_RPC_OK(mln_rpc_set_style_layer_property(
+    &rpc.client, map,
+    (mln_msg_set_layer_property){
+      MLN_BUFFER_LITERAL("background"), mln_buffer_view_from_cstr(property),
+      mln_json_cstr(value)
+    },
+    rpc.mailbox, 1, NULL
   ));
 }
 
-static const mln_feature_state_selector point_one = {
-  .size = sizeof(mln_feature_state_selector),
-  .fields = MLN_FEATURE_STATE_SELECTOR_FEATURE_ID,
+static const mln_msg_feature_selector point_one = {
   .source_id = {.data = "point", .size = 5},
-  .feature_id = {.type = MLN_FEATURE_ID_TYPE_UINT, .data.uint_value = 1},
+  .feature_id = {true, {.kind = MLN_WIRE_FEATURE_ID_U64, .data.u64_value = 1}},
 };
 
 static void set_selected(mln_map map, const char* state) {
-  MLN_TEST_AWAIT_OK(mln_map_set_feature_state(
-    map, &point_one, MLN_TEST_JSON_VALUE(mln_buffer_view_from_cstr(state)), &completion.descriptor,
-    NULL
+  MLN_TEST_RPC_OK(mln_rpc_set_feature_state(
+    &rpc.client, map,
+    (mln_msg_set_feature_state){point_one, mln_json_cstr(state)},
+    rpc.mailbox, 1, NULL
   ));
 }
 
@@ -67,17 +62,12 @@ static const uint8_t red_swatch[16] = {
 };
 
 static void add_swatch(mln_map map) {
-  mln_premultiplied_rgba8_image image = {
-    .size = sizeof(mln_premultiplied_rgba8_image)
+  const mln_msg_set_style_image input = {
+    .frame = {MLN_BUFFER_LITERAL("swatch"), 2, 2, 8}
   };
-  image.width = 2;
-  image.height = 2;
-  image.stride = 8;
-  image.pixels = red_swatch;
-  image.byte_length = sizeof(red_swatch);
-  MLN_TEST_AWAIT_OK(mln_map_set_style_image(
-    map, MLN_BUFFER_LITERAL("swatch"), &image, NULL, &completion.descriptor,
-    NULL
+  MLN_TEST_RPC_OK(mln_rpc_set_style_image(
+    &rpc.client, map, input, (mln_buffer_view){red_swatch, sizeof(red_swatch)},
+    rpc.mailbox, 1, NULL
   ));
 }
 
@@ -106,12 +96,7 @@ static void select_then_clear_renderer_data(
   set_selected(map, "{\"selected\":true}");
   mln_test_render_until_idle(runtime, map, fixture);
   expect_center_pixel(fixture, green, "the selected point");
-  MLN_TEST_RENDER_AWAIT(
-    MLN_STATUS_OK, fixture,
-    mln_map_clear_data(
-      fixture->map, &completion.descriptor, NULL
-    )
-  );
+  MLN_TEST_OK(mln_test_render_run(fixture, mln_rpc_clear_data));
 }
 
 static void add_the_late_source(
@@ -119,18 +104,21 @@ static void add_the_late_source(
 ) {
   (void)runtime;
   (void)fixture;
-  MLN_TEST_AWAIT_OK(mln_map_add_style_source_json(
-    map, MLN_BUFFER_LITERAL("late"),
-    MLN_TEST_JSON_VALUE(MLN_BUFFER_LITERAL(MLN_TEST_EMPTY_GEOJSON_SOURCE)), &completion.descriptor,
-    NULL
+  MLN_TEST_RPC_OK(mln_rpc_add_style_source(
+    &rpc.client, map,
+    (mln_msg_add_source){
+      MLN_BUFFER_LITERAL("late"),
+      MLN_JSON_LITERAL(MLN_TEST_EMPTY_GEOJSON_SOURCE)
+    },
+    rpc.mailbox, 1, NULL
   ));
-  MLN_TEST_AWAIT_OK(mln_map_set_geo_json_source_data(
-    map, MLN_BUFFER_LITERAL("late"),
-    MLN_TEST_JSON_TEXT(MLN_BUFFER_LITERAL(
+  MLN_TEST_RPC_OK(mln_rpc_set_geo_json_source_data(
+    &rpc.client, map, MLN_BUFFER_LITERAL("late"),
+    MLN_BUFFER_LITERAL(
       "{\"type\":\"Feature\",\"properties\":{},\"geometry\":"
       "{\"type\":\"Point\",\"coordinates\":[0,0]}}"
-    )),
-    &completion.descriptor, NULL
+    ),
+    rpc.mailbox, 1, NULL
   ));
 }
 
@@ -139,8 +127,8 @@ static void remove_the_swatch(
 ) {
   (void)runtime;
   (void)fixture;
-  MLN_TEST_AWAIT_OK(mln_map_remove_style_image(
-    map, MLN_BUFFER_LITERAL("swatch"), &completion.descriptor, NULL
+  MLN_TEST_RPC_OK(mln_rpc_remove_style_image(
+    &rpc.client, map, MLN_BUFFER_LITERAL("swatch"), rpc.mailbox, 1, NULL
   ));
 }
 
@@ -149,9 +137,12 @@ static void set_the_global_color(
 ) {
   (void)runtime;
   (void)fixture;
-  MLN_TEST_AWAIT_OK(mln_map_set_global_state_property(
-    map, MLN_BUFFER_LITERAL("color"), MLN_TEST_JSON_VALUE(MLN_BUFFER_LITERAL("\"#0000ff\"")),
-    &completion.descriptor, NULL
+  MLN_TEST_RPC_OK(mln_rpc_set_global_state_property(
+    &rpc.client, map,
+    (mln_msg_set_property){
+      MLN_BUFFER_LITERAL("color"), MLN_JSON_LITERAL("\"#0000ff\"")
+    },
+    rpc.mailbox, 1, NULL
   ));
 }
 
@@ -246,19 +237,15 @@ static void a_frame_shows_a_command_group_whole_or_not_at_all(void) {
   mln_test_render_until_idle(runtime, map, &fixture);
   expect_center_pixel(&fixture, red, "before the group");
 
-  MLN_TEST_AWAIT_OK(
-    mln_map_begin_command_group(map, &completion.descriptor, NULL)
-  );
+  mln_test_begin_group(map);
   set_property(map, "background-color", "\"#0000ff\"");
   mln_test_render_demand_forced(&fixture, 1);
-  mln_render_frame_batch batch = mln_test_render_wait_for_results(&fixture);
-  mln_handle_dispose(batch, NULL);
+  mln_test_frame_batch* batch = mln_test_render_wait_for_results(&fixture);
+  mln_test_free_frames(batch);
   expect_center_pixel(&fixture, red, "inside the group");
 
   set_property(map, "background-color", "\"#00ff00\"");
-  MLN_TEST_AWAIT_OK(
-    mln_map_end_command_group(map, &completion.descriptor, NULL)
-  );
+  mln_test_end_group(map);
   mln_test_render_until_idle(runtime, map, &fixture);
   expect_center_pixel(&fixture, green, "after the group");
 
@@ -287,20 +274,15 @@ static void feature_state_stays_with_the_update_held_by_a_command_group(void) {
   ));
   mln_test_render_until_idle(runtime, map, &fixture);
   expect_center_pixel(&fixture, red, "before the feature-state group");
-  MLN_TEST_AWAIT_OK(
-    mln_map_begin_command_group(map, &completion.descriptor, NULL)
-  );
+  mln_test_begin_group(map);
   set_selected(map, "{\"selected\":true}");
   mln_test_render_demand_forced(&fixture, 9001);
-  const mln_render_frame_batch batch =
-    mln_test_render_wait_for_results(&fixture);
-  const mln_render_frame_result held = mln_test_render_batch_result(batch, 0);
-  mln_handle_dispose(batch, NULL);
+  mln_test_frame_batch* batch = mln_test_render_wait_for_results(&fixture);
+  const mln_msg_frame_result held = mln_test_render_batch_result(batch, 0);
+  mln_test_free_frames(batch);
   uint8_t inside[4];
   read_center_pixel(&fixture, inside);
-  MLN_TEST_AWAIT_OK(
-    mln_map_end_command_group(map, &completion.descriptor, NULL)
-  );
+  mln_test_end_group(map);
   mln_test_render_until_idle(runtime, map, &fixture);
   uint8_t after[4];
   read_center_pixel(&fixture, after);
@@ -308,7 +290,7 @@ static void feature_state_stays_with_the_update_held_by_a_command_group(void) {
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
   TEST_ASSERT_EQUAL_UINT64(9001, held.token);
-  TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_RENDERED, held.disposition);
+  TEST_ASSERT_EQUAL_UINT32(MLN_FRAME_DISPOSITION_RENDERED, held.disposition);
   TEST_ASSERT_EQUAL_HEX8_ARRAY_MESSAGE(
     red, inside, 4, "inside the feature-state group"
   );
@@ -318,85 +300,84 @@ static void feature_state_stays_with_the_update_held_by_a_command_group(void) {
 }
 
 typedef struct update_state {
-  mln_map_tile_settings initial_tile;
+  mln_msg_tile_settings initial_tile;
 } update_state;
 
 static void add_empty_geojson(mln_map map, update_state* state) {
   (void)state;
-  MLN_TEST_AWAIT_OK(mln_map_add_style_source_json(
-    map, MLN_BUFFER_LITERAL("geo"),
-    MLN_TEST_JSON_VALUE(MLN_BUFFER_LITERAL(MLN_TEST_EMPTY_GEOJSON_SOURCE)), &completion.descriptor,
-    NULL
+  MLN_TEST_RPC_OK(mln_rpc_add_style_source(
+    &rpc.client, map,
+    (mln_msg_add_source){
+      MLN_BUFFER_LITERAL("geo"),
+      MLN_JSON_LITERAL(MLN_TEST_EMPTY_GEOJSON_SOURCE)
+    },
+    rpc.mailbox, 1, NULL
   ));
 }
 static void remove_geojson(mln_map map, update_state* state) {
   (void)state;
-  MLN_TEST_AWAIT_OK(mln_map_remove_style_source(
-    map, MLN_BUFFER_LITERAL("geo"), &completion.descriptor, NULL
+  MLN_TEST_RPC_OK(mln_rpc_remove_style_source(
+    &rpc.client, map, MLN_BUFFER_LITERAL("geo"), rpc.mailbox, 1, NULL
   ));
 }
 static const uint8_t white_pixel[4] = {255, 255, 255, 255};
-static mln_premultiplied_rgba8_image white_image(void) {
-  mln_premultiplied_rgba8_image image = {
-    .size = sizeof(mln_premultiplied_rgba8_image)
-  };
-  image.width = 1;
-  image.height = 1;
-  image.stride = 4;
-  image.pixels = white_pixel;
-  image.byte_length = sizeof(white_pixel);
-  return image;
-}
 static void add_image_source(mln_map map, update_state* state) {
   (void)state;
-  MLN_TEST_AWAIT_OK(mln_map_add_style_source_json(
-    map, MLN_BUFFER_LITERAL("image"),
-    MLN_TEST_JSON_VALUE(MLN_BUFFER_LITERAL(
-      "{\"type\":\"image\",\"coordinates\":[[-1,1],[1,1],[1,-1],[-1,-1]]}"
-    )),
-    &completion.descriptor, NULL
+  MLN_TEST_RPC_OK(mln_rpc_add_style_source(
+    &rpc.client, map,
+    (mln_msg_add_source){
+      MLN_BUFFER_LITERAL("image"),
+      MLN_JSON_LITERAL(
+        "{\"type\":\"image\",\"coordinates\":[[-1,1],[1,1],[1,-1],[-1,-1]]}"
+      )
+    },
+    rpc.mailbox, 1, NULL
   ));
 }
 static void set_image_source_image(mln_map map, update_state* state) {
   (void)state;
-  const mln_image_source_options options = {
-    .size = sizeof(mln_image_source_options),
-    .fields = MLN_IMAGE_SOURCE_OPTION_IMAGE,
-    .image = white_image(),
+  const mln_msg_image_source_update input = {
+    .source_id = MLN_BUFFER_LITERAL("image"),
+    .image = {true, {1, 1, 4}},
   };
-  MLN_TEST_AWAIT_OK(mln_map_update_image_source(
-    map, MLN_BUFFER_LITERAL("image"), &options, &completion.descriptor, NULL
+  MLN_TEST_RPC_OK(mln_rpc_update_image_source(
+    &rpc.client, map, input,
+    (mln_buffer_view){white_pixel, sizeof(white_pixel)}, rpc.mailbox, 1, NULL
   ));
 }
 static void add_icon(mln_map map, update_state* state) {
   (void)state;
-  const mln_premultiplied_rgba8_image image = white_image();
-  MLN_TEST_AWAIT_OK(mln_map_set_style_image(
-    map, MLN_BUFFER_LITERAL("icon"), &image, NULL, &completion.descriptor, NULL
+  const mln_msg_set_style_image input = {
+    .frame = {MLN_BUFFER_LITERAL("icon"), 1, 1, 4}
+  };
+  MLN_TEST_RPC_OK(mln_rpc_set_style_image(
+    &rpc.client, map, input,
+    (mln_buffer_view){white_pixel, sizeof(white_pixel)}, rpc.mailbox, 1, NULL
   ));
 }
 static void remove_icon(mln_map map, update_state* state) {
   (void)state;
-  MLN_TEST_AWAIT_OK(mln_map_remove_style_image(
-    map, MLN_BUFFER_LITERAL("icon"), &completion.descriptor, NULL
+  MLN_TEST_RPC_OK(mln_rpc_remove_style_image(
+    &rpc.client, map, MLN_BUFFER_LITERAL("icon"), rpc.mailbox, 1, NULL
   ));
 }
-static void set_map_options(mln_map map, const mln_map_options* options) {
-  MLN_TEST_AWAIT_OK(
-    mln_map_set_options(map, options, &completion.descriptor, NULL)
+static void set_map_options(mln_map map, const mln_msg_map_settings* options) {
+  MLN_TEST_RPC_OK(
+    mln_rpc_set_map_settings(&rpc.client, map, *options, rpc.mailbox, 1, NULL)
   );
 }
 static void raise_prefetch_delta(mln_map map, update_state* state) {
-  mln_map_options options = {.size = sizeof(mln_map_options)};
-  options.fields = MLN_MAP_OPTION_PREFETCH_ZOOM_DELTA;
-  options.prefetch_zoom_delta = state->initial_tile.prefetch_zoom_delta + 1;
+  mln_msg_map_settings options = {0};
+  options.prefetch_zoom_delta.present = true;
+  options.prefetch_zoom_delta.value =
+    state->initial_tile.prefetch_zoom_delta + 1;
   set_map_options(map, &options);
 }
 static void lower_lod_zoom_tolerance(mln_map map, update_state* state) {
   (void)state;
-  mln_map_options options = {.size = sizeof(mln_map_options)};
-  options.fields = MLN_MAP_OPTION_LOD_ZOOM_TOLERANCE;
-  options.lod_zoom_tolerance = 0.0;
+  mln_msg_map_settings options = {0};
+  options.lod_zoom_tolerance.present = true;
+  options.lod_zoom_tolerance.value = 0.0;
   set_map_options(map, &options);
 }
 static void set_layer_transition(mln_map map, update_state* state) {
@@ -405,9 +386,12 @@ static void set_layer_transition(mln_map map, update_state* state) {
 }
 static void set_style_transition(mln_map map, update_state* state) {
   (void)state;
-  MLN_TEST_AWAIT_OK(mln_map_set_style_root_property(
-    map, MLN_BUFFER_LITERAL("transition"),
-    MLN_TEST_JSON_VALUE(MLN_BUFFER_LITERAL("{\"duration\":123}")), &completion.descriptor, NULL
+  MLN_TEST_RPC_OK(mln_rpc_set_style_root_property(
+    &rpc.client, map,
+    (mln_msg_set_property){
+      MLN_BUFFER_LITERAL("transition"), MLN_JSON_LITERAL("{\"duration\":123}")
+    },
+    rpc.mailbox, 1, NULL
   ));
 }
 static void select_point(mln_map map, update_state* state) {
@@ -420,9 +404,9 @@ static void merge_no_state(mln_map map, update_state* state) {
 }
 static void remove_point_state(mln_map map, update_state* state) {
   (void)state;
-  MLN_TEST_AWAIT_OK(
-    mln_map_remove_feature_state(map, &point_one, &completion.descriptor, NULL)
-  );
+  MLN_TEST_RPC_OK(mln_rpc_remove_feature_state(
+    &rpc.client, map, point_one, rpc.mailbox, 1, NULL
+  ));
 }
 
 typedef struct update_row {
@@ -478,19 +462,19 @@ static void each_mutation_publishes_a_render_update_only_when_it_changes(void) {
   TEST_ASSERT_TRUE(mln_test_render_fixture_create_offscreen(map, &fixture));
   mln_test_render_until_idle(runtime, map, &fixture);
   update_state state = {0};
-  mln_map_snapshot snapshot = {.size = sizeof(mln_map_snapshot)};
-  MLN_TEST_OK(mln_map_get_snapshot(map, &snapshot, NULL));
+  mln_view_map_snapshot snapshot = {0};
+  MLN_TEST_OK(mln_test_snapshot(map, &snapshot, NULL));
   state.initial_tile = snapshot.tile;
 
   for (size_t index = 0; index < sizeof(update_rows) / sizeof(update_rows[0]);
        index += 1) {
     const update_row* row = &update_rows[index];
-    mln_map_snapshot before = {.size = sizeof(before)};
-    MLN_TEST_OK(mln_map_get_snapshot(map, &before, NULL));
+    mln_view_map_snapshot before = {0};
+    MLN_TEST_OK(mln_test_snapshot(map, &before, NULL));
     row->mutate(map, &state);
     MLN_TEST_OK(mln_test_map_fence(map));
-    mln_map_snapshot after = {.size = sizeof(after)};
-    MLN_TEST_OK(mln_map_get_snapshot(map, &after, NULL));
+    mln_view_map_snapshot after = {0};
+    MLN_TEST_OK(mln_test_snapshot(map, &after, NULL));
     const uint64_t updates = after.latest_render_update_generation -
                              before.latest_render_update_generation;
     if (row->publishes) {
@@ -507,7 +491,7 @@ static void each_mutation_publishes_a_render_update_only_when_it_changes(void) {
 
 typedef struct frame_seek {
   const mln_test_render_fixture* fixture;
-  uint32_t flags;
+  mln_msg_demand_mode mode;
   uint32_t disposition;
   // For a rendered frame: the needs_repaint value to find.
   bool needs_repaint;
@@ -515,23 +499,18 @@ typedef struct frame_seek {
 
 static bool frame_matches(void* context) {
   const frame_seek* seek = context;
-  mln_frame_demand demand = {.size = sizeof(mln_frame_demand)};
-  demand.flags = seek->flags;
-  MLN_TEST_OK(
-    mln_map_demand_frame(seek->fixture->map, &demand, NULL)
-  );
-  const mln_render_frame_batch batch =
-    mln_test_render_wait_for_results(seek->fixture);
-  const mln_render_frame_batch_view view = mln_test_render_batch_view(batch);
+  mln_msg_frame_demand demand = {0};
+  demand.mode = seek->mode;
+  MLN_TEST_OK(mln_test_demand_frame(seek->fixture->map, demand, NULL));
+  mln_test_frame_batch* batch = mln_test_render_wait_for_results(seek->fixture);
   bool matched = false;
-  for (size_t index = 0; index < view.result_count; index += 1) {
-    const mln_render_frame_result* result =
-      mln_test_render_view_result(&view, index);
+  for (size_t index = 0; index < batch->count; index += 1) {
+    const mln_msg_frame_result* result = &batch->results[index];
     matched |= result->disposition == seek->disposition &&
-               (result->disposition != MLN_RENDER_RESULT_RENDERED ||
+               (result->disposition != MLN_FRAME_DISPOSITION_RENDERED ||
                 result->needs_repaint == seek->needs_repaint);
   }
-  mln_handle_dispose(batch, NULL);
+  mln_test_free_frames(batch);
   return matched;
 }
 
@@ -556,8 +535,8 @@ static void frame_results_report_whether_the_map_needs_another_frame(void) {
   demand_until(
     (frame_seek){
       .fixture = &fixture,
-      .flags = MLN_FRAME_DEMAND_FORCE,
-      .disposition = MLN_RENDER_RESULT_RENDERED,
+      .mode = MLN_DEMAND_MODE_FORCE,
+      .disposition = MLN_FRAME_DISPOSITION_RENDERED,
       .needs_repaint = false,
     },
     "the map never settled"
@@ -567,26 +546,34 @@ static void frame_results_report_whether_the_map_needs_another_frame(void) {
   demand_until(
     (frame_seek){
       .fixture = &fixture,
-      .flags = 0,
-      .disposition = MLN_RENDER_RESULT_NO_UPDATE,
+      .mode = MLN_DEMAND_MODE_IF_CHANGED,
+      .disposition = MLN_FRAME_DISPOSITION_NO_UPDATE,
     },
     "an if-needed demand never found the map settled"
   );
 
-  MLN_TEST_AWAIT_OK(mln_map_set_style_layer_property(
-    map, MLN_BUFFER_LITERAL("bg"),
-    MLN_BUFFER_LITERAL("background-color-transition"),
-    MLN_TEST_JSON_VALUE(MLN_BUFFER_LITERAL("{\"duration\":60000}")), &completion.descriptor, NULL
+  MLN_TEST_RPC_OK(mln_rpc_set_style_layer_property(
+    &rpc.client, map,
+    (mln_msg_set_layer_property){
+      MLN_BUFFER_LITERAL("bg"),
+      MLN_BUFFER_LITERAL("background-color-transition"),
+      MLN_JSON_LITERAL("{\"duration\":60000}")
+    },
+    rpc.mailbox, 1, NULL
   ));
-  MLN_TEST_AWAIT_OK(mln_map_set_style_layer_property(
-    map, MLN_BUFFER_LITERAL("bg"), MLN_BUFFER_LITERAL("background-color"),
-    MLN_TEST_JSON_VALUE(MLN_BUFFER_LITERAL("\"#0000ff\"")), &completion.descriptor, NULL
+  MLN_TEST_RPC_OK(mln_rpc_set_style_layer_property(
+    &rpc.client, map,
+    (mln_msg_set_layer_property){
+      MLN_BUFFER_LITERAL("bg"), MLN_BUFFER_LITERAL("background-color"),
+      MLN_JSON_LITERAL("\"#0000ff\"")
+    },
+    rpc.mailbox, 1, NULL
   ));
   demand_until(
     (frame_seek){
       .fixture = &fixture,
-      .flags = MLN_FRAME_DEMAND_FORCE,
-      .disposition = MLN_RENDER_RESULT_RENDERED,
+      .mode = MLN_DEMAND_MODE_FORCE,
+      .disposition = MLN_FRAME_DISPOSITION_RENDERED,
       .needs_repaint = true,
     },
     "a running transition never asked for another frame"
@@ -603,18 +590,17 @@ static const mln_test_provided_resource held_tile[] = {
   {.url = held_tile_url,
    .held = true,
    .has_later_response = true,
-   .later_response = {.status = MLN_RESOURCE_RESPONSE_STATUS_OK}},
+   .later_response = {.metadata.outcome.kind = MLN_RESOURCE_OUTCOME_DATA}},
 };
 
-static mln_render_frame_result render_forced(
+static mln_msg_frame_result render_forced(
   const mln_test_render_fixture* fixture, uint64_t token
 ) {
   mln_test_render_demand_forced(fixture, token);
-  const mln_render_frame_batch batch =
-    mln_test_render_wait_for_results(fixture);
-  const mln_render_frame_result result = mln_test_render_batch_result(batch, 0);
-  mln_handle_dispose(batch, NULL);
-  TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_RENDERED, result.disposition);
+  mln_test_frame_batch* batch = mln_test_render_wait_for_results(fixture);
+  const mln_msg_frame_result result = mln_test_render_batch_result(batch, 0);
+  mln_test_free_frames(batch);
+  TEST_ASSERT_EQUAL_UINT32(MLN_FRAME_DISPOSITION_RENDERED, result.disposition);
   return result;
 }
 
@@ -638,29 +624,26 @@ static void frame_results_report_whether_the_map_was_fully_loaded(void) {
   // session finds can still be one from before the style loaded.
   const mln_test_deadline deadline = mln_test_deadline_default();
   while (mln_test_provider_requests(provider, held_tile_url) == 0) {
-    mln_frame_demand demand = {.size = sizeof(mln_frame_demand)};
-    MLN_TEST_OK(
-      mln_map_demand_frame(fixture.map, &demand, NULL)
-    );
-    mln_handle_dispose(mln_test_render_wait_for_results(&fixture), NULL);
+    mln_msg_frame_demand demand = {0};
+    MLN_TEST_OK(mln_test_demand_frame(fixture.map, demand, NULL));
+    mln_test_free_frames(mln_test_render_wait_for_results(&fixture));
     TEST_ASSERT_FALSE_MESSAGE(
       mln_test_deadline_passed(deadline), "the map never asked for its tile"
     );
   }
-  const mln_render_frame_result loading = render_forced(&fixture, 1);
-  TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_MODE_PARTIAL, loading.mode);
+  const mln_msg_frame_result loading = render_forced(&fixture, 1);
+  TEST_ASSERT_EQUAL_UINT32(MLN_FRAME_MODE_PARTIAL, loading.mode);
 
   const mln_test_provider_request* request =
     mln_test_provider_request_at(provider, held_tile_url, 0);
   TEST_ASSERT_NOT_NULL(request);
-  const mln_resource_response empty = {
-    .size = sizeof(mln_resource_response),
-    .status = MLN_RESOURCE_RESPONSE_STATUS_OK,
+  const mln_test_response empty = {
+    .metadata.outcome.kind = MLN_RESOURCE_OUTCOME_DATA,
   };
   mln_test_request_answer(request->handle, &empty);
   mln_test_render_until_idle(runtime, map, &fixture);
-  const mln_render_frame_result loaded = render_forced(&fixture, 2);
-  TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_MODE_FULL, loaded.mode);
+  const mln_msg_frame_result loaded = render_forced(&fixture, 2);
+  TEST_ASSERT_EQUAL_UINT32(MLN_FRAME_MODE_FULL, loaded.mode);
 
   mln_test_render_fixture_destroy(&fixture);
   mln_test_destroy_map(map);
@@ -694,18 +677,21 @@ static void a_frame_shows_feature_state_moved_between_features(void) {
   mln_test_render_until_idle(runtime, map, &fixture);
   expect_center_pixel(&fixture, red, "before the state moves");
 
-  const mln_feature_state_selector point_two = {
-    .size = sizeof(mln_feature_state_selector),
-    .fields = MLN_FEATURE_STATE_SELECTOR_FEATURE_ID,
+  const mln_msg_feature_selector point_two = {
     .source_id = {.data = "point", .size = 5},
-    .feature_id = {.type = MLN_FEATURE_ID_TYPE_UINT, .data.uint_value = 2},
+    .feature_id = {
+      true, {.kind = MLN_WIRE_FEATURE_ID_U64, .data.u64_value = 2}
+    },
   };
-  MLN_TEST_AWAIT_OK(
-    mln_map_remove_feature_state(map, &point_one, &completion.descriptor, NULL)
-  );
-  MLN_TEST_AWAIT_OK(mln_map_set_feature_state(
-    map, &point_two, MLN_TEST_JSON_VALUE(MLN_BUFFER_LITERAL("{\"selected\":true}")),
-    &completion.descriptor, NULL
+  MLN_TEST_RPC_OK(mln_rpc_remove_feature_state(
+    &rpc.client, map, point_one, rpc.mailbox, 1, NULL
+  ));
+  MLN_TEST_RPC_OK(mln_rpc_set_feature_state(
+    &rpc.client, map,
+    (mln_msg_set_feature_state){
+      point_two, MLN_JSON_LITERAL("{\"selected\":true}")
+    },
+    rpc.mailbox, 1, NULL
   ));
   render_forced(&fixture, 1);
   expect_center_pixel(&fixture, green, "the frame that moves the state");
@@ -724,19 +710,22 @@ static void a_frame_shows_feature_state_moved_between_features(void) {
 #ifdef COUNTS_DRAWS_PER_FRAME
 typedef struct drawn_frame_wait {
   mln_map map;
-  mln_rendering_stats stats;
+  mln_msg_frame_stats stats;
 } drawn_frame_wait;
 
-static bool capture_drawn_frame(const mln_runtime_event* event, void* context) {
+static bool capture_drawn_frame(
+  const mln_view_runtime_event* event, void* context
+) {
   drawn_frame_wait* wait = context;
   if (
-    event->type != MLN_RUNTIME_EVENT_MAP_RENDER_FRAME_FINISHED ||
+    event->payload.kind != MLN_EVENT_KIND_MAP_RENDER_FRAME_FINISHED ||
     event->source != wait->map ||
-    event->payload.render_frame.stats.draw_call_count == 0
+    event->payload.data.map_render_frame_finished_value.stats.draw_call_count ==
+      0
   ) {
     return false;
   }
-  wait->stats = event->payload.render_frame.stats;
+  wait->stats = event->payload.data.map_render_frame_finished_value.stats;
   return true;
 }
 
@@ -758,7 +747,7 @@ static void a_drawn_frame_reports_its_statistics(void) {
   // The settled map draws its circle in this frame, whatever the frames before
   // it reported.
   mln_test_render_demand_forced(&fixture, 1);
-  mln_handle_dispose(mln_test_render_wait_for_results(&fixture), NULL);
+  mln_test_free_frames(mln_test_render_wait_for_results(&fixture));
 
   drawn_frame_wait wait = {.map = map};
   TEST_ASSERT_TRUE(mln_test_await_event_matching(

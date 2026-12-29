@@ -10,9 +10,12 @@
 #define SOURCE_JSON_CAPACITY 1024
 
 static void add_source_json(mln_map map, const char* id, const char* json) {
-  MLN_TEST_AWAIT_OK(mln_map_add_style_source_json(
-    map, mln_buffer_view_from_cstr(id), MLN_TEST_JSON_VALUE(mln_buffer_view_from_cstr(json)),
-    &completion.descriptor, NULL
+  MLN_TEST_RPC_OK(mln_rpc_add_style_source(
+    &rpc.client, map,
+    (mln_msg_add_source){
+      mln_buffer_view_from_cstr(id), mln_json_cstr(json)
+    },
+    rpc.mailbox, 1, NULL
   ));
 }
 
@@ -28,7 +31,8 @@ static void read_source(
 static void a_source_reports_its_style_json(void) {
   mln_runtime runtime = mln_test_create_runtime();
   mln_map map = mln_test_create_styled_map(runtime);
-  mln_test_style_serve(runtime, NULL, 0);
+  mln_test_style_server server;
+  mln_test_style_serve(&server, runtime, NULL, 0);
 
   add_source_json(
     map, "remote", "{\"type\":\"raster\",\"url\":\"fixture://tiles.json\"}"
@@ -43,10 +47,13 @@ static void a_source_reports_its_style_json(void) {
     map, "geojson",
     "{\"type\":\"geojson\",\"data\":\"fixture://first.geojson\"}"
   );
-  MLN_TEST_AWAIT_OK(mln_map_set_geo_json_source_data(
-    map, MLN_BUFFER_LITERAL("geojson"),
-    MLN_TEST_JSON_URL(MLN_BUFFER_LITERAL("fixture://second.geojson")),
-    &completion.descriptor, NULL
+  MLN_TEST_RPC_OK(mln_rpc_set_geo_json_source_url(
+    &rpc.client, map,
+    (mln_msg_source_url){
+      MLN_BUFFER_LITERAL("geojson"),
+      MLN_BUFFER_LITERAL("fixture://second.geojson")
+    },
+    rpc.mailbox, 1, NULL
   ));
 
   char json[SOURCE_JSON_CAPACITY];
@@ -70,6 +77,7 @@ static void a_source_reports_its_style_json(void) {
 
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
+  mln_test_host_close(&server.host);
 }
 
 // Sources whose JSON round-trips: what a source reports adds a source that
@@ -93,7 +101,8 @@ static const char* const round_trip_sources[] = {
 static void a_sources_json_adds_the_same_source(void) {
   mln_runtime runtime = mln_test_create_runtime();
   mln_map map = mln_test_create_styled_map(runtime);
-  mln_test_style_serve(runtime, NULL, 0);
+  mln_test_style_server server;
+  mln_test_style_serve(&server, runtime, NULL, 0);
   for (size_t index = 0;
        index < sizeof(round_trip_sources) / sizeof(round_trip_sources[0]);
        index += 1) {
@@ -106,15 +115,16 @@ static void a_sources_json_adds_the_same_source(void) {
     TEST_ASSERT_EQUAL_STRING_MESSAGE(
       reported, copied, round_trip_sources[index]
     );
-    MLN_TEST_AWAIT_OK(mln_map_remove_style_source(
-      map, MLN_BUFFER_LITERAL("original"), &completion.descriptor, NULL
+    MLN_TEST_RPC_OK(mln_rpc_remove_style_source(
+      &rpc.client, map, MLN_BUFFER_LITERAL("original"), rpc.mailbox, 1, NULL
     ));
-    MLN_TEST_AWAIT_OK(mln_map_remove_style_source(
-      map, MLN_BUFFER_LITERAL("copy"), &completion.descriptor, NULL
+    MLN_TEST_RPC_OK(mln_rpc_remove_style_source(
+      &rpc.client, map, MLN_BUFFER_LITERAL("copy"), rpc.mailbox, 1, NULL
     ));
   }
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
+  mln_test_host_close(&server.host);
 }
 
 // A GeoJSON source keeps the attribution it was added with when new data
@@ -127,12 +137,10 @@ static void geojson_data_set_through_the_api_leaves_the_sources_json(void) {
     "{\"type\":\"geojson\",\"data\":{\"type\":\"FeatureCollection\","
     "\"features\":[]},\"attribution\":\"Fixture data\"}"
   );
-  MLN_TEST_AWAIT_OK(mln_map_set_geo_json_source_data(
-    map, MLN_BUFFER_LITERAL("attributed"),
-    MLN_TEST_JSON_TEXT(
-      MLN_BUFFER_LITERAL("{\"type\":\"Point\",\"coordinates\":[0,0]}")
-    ),
-    &completion.descriptor, NULL
+  MLN_TEST_RPC_OK(mln_rpc_set_geo_json_source_data(
+    &rpc.client, map, MLN_BUFFER_LITERAL("attributed"),
+    MLN_BUFFER_LITERAL("{\"type\":\"Point\",\"coordinates\":[0,0]}"),
+    rpc.mailbox, 1, NULL
   ));
   char json[SOURCE_JSON_CAPACITY];
   read_source(map, "attributed", json);
@@ -149,7 +157,8 @@ static void geojson_data_set_through_the_api_leaves_the_sources_json(void) {
 static void sources_list_in_style_order_with_their_json(void) {
   mln_runtime runtime = mln_test_create_runtime();
   mln_map map = mln_test_create_map(runtime);
-  mln_test_style_serve(runtime, NULL, 0);
+  mln_test_style_server server;
+  mln_test_style_serve(&server, runtime, NULL, 0);
   mln_test_load_style_and_wait(
     map,
     MLN_BUFFER_LITERAL(
@@ -162,15 +171,17 @@ static void sources_list_in_style_order_with_their_json(void) {
     "{\"type\":\"vector\",\"attribution\":\"Third "
     "tiles\",\"tiles\":[\"fixture://tiles/{z}/{x}/{y}\"]}"
   );
-  MLN_TEST_AWAIT_OK(mln_map_remove_style_source(
-    map, MLN_BUFFER_LITERAL("first"), &completion.descriptor, NULL
+  MLN_TEST_RPC_OK(mln_rpc_remove_style_source(
+    &rpc.client, map, MLN_BUFFER_LITERAL("first"), rpc.mailbox, 1, NULL
   ));
 
-  mln_test_completion listed = mln_test_completion_buffer_view();
-  MLN_TEST_OK(mln_map_list_style_sources(map, &listed.descriptor, NULL));
+  mln_test_rpc rpc = mln_test_rpc_open();
+  MLN_TEST_OK(
+    mln_rpc_style_sources_json(&rpc.client, map, rpc.mailbox, 1, NULL)
+  );
   char list[2 * SOURCE_JSON_CAPACITY];
   bool found = false;
-  MLN_TEST_OK(mln_test_style_finish_text(&listed, list, sizeof(list), &found));
+  MLN_TEST_OK(mln_test_rpc_text(&rpc, list, sizeof(list), &found));
   TEST_ASSERT_TRUE(found);
 
   char second[SOURCE_JSON_CAPACITY];
@@ -185,18 +196,7 @@ static void sources_list_in_style_order_with_their_json(void) {
 
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
-}
-
-static mln_style_source_options source_options(
-  bool is_volatile, bool synchronous_tiling
-) {
-  return (mln_style_source_options){
-    .size = sizeof(mln_style_source_options),
-    .fields = MLN_STYLE_SOURCE_OPTION_VOLATILE |
-              MLN_STYLE_SOURCE_OPTION_SYNCHRONOUS_TILING,
-    .is_volatile = is_volatile,
-    .synchronous_tiling = synchronous_tiling,
-  };
+  mln_test_host_close(&server.host);
 }
 
 static bool source_json_contains(
@@ -219,17 +219,21 @@ static void source_options_change_together_or_not_at_all(void) {
     "{\"type\":\"vector\",\"tiles\":[\"fixture://tiles/{z}/{x}/{y}\"]}"
   );
 
-  mln_style_source_options options = source_options(true, true);
-  MLN_TEST_AWAIT_OK(mln_map_set_style_source_options(
-    map, points, &options, &completion.descriptor, NULL
+  mln_msg_source_options options = {
+    .source_id = points,
+    .is_volatile = {true, true},
+    .synchronous_tiling = {true, true}
+  };
+  MLN_TEST_RPC_OK(mln_rpc_set_style_source_options(
+    &rpc.client, map, options, rpc.mailbox, 1, NULL
   ));
   TEST_ASSERT_TRUE(source_json_contains(map, "points", "\"volatile\":true"));
   TEST_ASSERT_TRUE(
     source_json_contains(map, "points", "\"synchronousUpdate\":true")
   );
-  options = source_options(false, false);
-  MLN_TEST_AWAIT_OK(mln_map_set_style_source_options(
-    map, points, &options, &completion.descriptor, NULL
+  options.is_volatile.value = options.synchronous_tiling.value = false;
+  MLN_TEST_RPC_OK(mln_rpc_set_style_source_options(
+    &rpc.client, map, options, rpc.mailbox, 1, NULL
   ));
   TEST_ASSERT_FALSE(source_json_contains(map, "points", "\"volatile\""));
   TEST_ASSERT_TRUE(
@@ -238,27 +242,20 @@ static void source_options_change_together_or_not_at_all(void) {
 
   // Synchronous tiling belongs to GeoJSON sources, so the volatility that
   // comes with it doesn't change either.
-  options = source_options(true, true);
-  MLN_TEST_EXPECT_COMMAND_FAILED(
+  options.source_id = vector;
+  options.is_volatile.value = options.synchronous_tiling.value = true;
+  MLN_TEST_RPC_EXPECT(
     MLN_STATUS_INVALID_ARGUMENT, "not a GeoJSON source",
-    mln_map_set_style_source_options(
-      map, vector, &options, &completion.descriptor, NULL
+    mln_rpc_set_style_source_options(
+      &rpc.client, map, options, rpc.mailbox, 1, NULL
     )
   );
   TEST_ASSERT_FALSE(source_json_contains(map, "vector", "\"volatile\""));
-  options.fields = MLN_STYLE_SOURCE_OPTION_VOLATILE;
-  MLN_TEST_AWAIT_OK(mln_map_set_style_source_options(
-    map, vector, &options, &completion.descriptor, NULL
+  options.synchronous_tiling.present = false;
+  MLN_TEST_RPC_OK(mln_rpc_set_style_source_options(
+    &rpc.client, map, options, rpc.mailbox, 1, NULL
   ));
   TEST_ASSERT_TRUE(source_json_contains(map, "vector", "\"volatile\":true"));
-
-  options.fields = 1U << 31U;
-  MLN_TEST_EXPECT_COMMAND_REJECTED(
-    "unknown bits",
-    mln_map_set_style_source_options(
-      map, vector, &options, &completion.descriptor, MLN_TEST_DIAGNOSTIC
-    )
-  );
 
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
@@ -269,60 +266,49 @@ static void an_in_use_source_removal_fails_and_leaves_the_source(void) {
   mln_map map = mln_test_create_styled_map(runtime);
   const mln_buffer_view in_use = MLN_BUFFER_LITERAL("in-use");
   add_source_json(map, "in-use", MLN_TEST_EMPTY_GEOJSON_SOURCE);
-  MLN_TEST_AWAIT_OK(mln_map_add_style_layer_json(
-    map,
-    MLN_TEST_JSON_VALUE(MLN_BUFFER_LITERAL(
-      "{\"id\":\"user\",\"type\":\"circle\",\"source\":\"in-use\"}"
-    )),
-    MLN_BUFFER_LITERAL(""), &completion.descriptor, NULL
+  MLN_TEST_RPC_OK(mln_rpc_add_style_layer(
+    &rpc.client, map,
+    (mln_msg_add_layer){
+      .json = MLN_JSON_LITERAL(
+        "{\"id\":\"user\",\"type\":\"circle\",\"source\":\"in-use\"}"
+      )
+    },
+    rpc.mailbox, 1, NULL
   ));
 
-  MLN_TEST_EXPECT_COMMAND_FAILED(
+  MLN_TEST_RPC_EXPECT(
     MLN_STATUS_INVALID_STATE, "source \"in-use\" is used by layer \"user\"",
-    mln_map_remove_style_source(map, in_use, &completion.descriptor, NULL)
+    mln_rpc_remove_style_source(&rpc.client, map, in_use, rpc.mailbox, 1, NULL)
   );
   TEST_ASSERT_TRUE(mln_test_style_source_exists(map, "in-use"));
 
-  MLN_TEST_AWAIT_OK(mln_map_remove_style_layer(
-    map, MLN_BUFFER_LITERAL("user"), &completion.descriptor, NULL
+  MLN_TEST_RPC_OK(mln_rpc_remove_style_layer(
+    &rpc.client, map, MLN_BUFFER_LITERAL("user"), rpc.mailbox, 1, NULL
   ));
-  MLN_TEST_AWAIT_OK(
-    mln_map_remove_style_source(map, in_use, &completion.descriptor, NULL)
+  MLN_TEST_RPC_OK(
+    mln_rpc_remove_style_source(&rpc.client, map, in_use, rpc.mailbox, 1, NULL)
   );
   TEST_ASSERT_FALSE(mln_test_style_source_exists(map, "in-use"));
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
 }
 
-static const mln_lat_lng moved[4] = {{5, 6}, {5, 7}, {4, 7}, {4, 6}};
+static const mln_msg_image_corners moved = {{5, 6}, {5, 7}, {4, 7}, {4, 6}};
 static const uint8_t pixels[16] = {
   255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255,
 };
 
-static mln_premultiplied_rgba8_image two_by_two(void) {
-  return (mln_premultiplied_rgba8_image){
-    .size = sizeof(mln_premultiplied_rgba8_image),
-    .width = 2,
-    .height = 2,
-    .stride = 8,
-    .pixels = pixels,
-    .byte_length = sizeof(pixels),
-  };
-}
-
-// Image source options that the update must refuse, and a fragment of the
-// diagnostic.
 typedef struct image_source_case {
   const char* fragment;
-  mln_image_source_options options;
+  mln_msg_image_source_update options;
+  mln_buffer_view payload;
 } image_source_case;
 
-// An image source added without a URL takes its corners, its image and its URL
-// from updates, which report in its JSON.
 static void image_sources_take_corners_images_and_urls(void) {
   mln_runtime runtime = mln_test_create_runtime();
   mln_map map = mln_test_create_styled_map(runtime);
-  mln_test_style_serve(runtime, NULL, 0);
+  mln_test_style_server server;
+  mln_test_style_serve(&server, runtime, NULL, 0);
   const mln_buffer_view image_source = MLN_BUFFER_LITERAL("image");
   add_source_json(
     map, "image",
@@ -336,16 +322,14 @@ static void image_sources_take_corners_images_and_urls(void) {
     json
   );
 
-  mln_image_source_options options = {
-    .size = sizeof(mln_image_source_options),
-    .fields =
-      MLN_IMAGE_SOURCE_OPTION_COORDINATES | MLN_IMAGE_SOURCE_OPTION_IMAGE,
-    .coordinates = moved,
-    .coordinate_count = 4,
-    .image = two_by_two(),
+  mln_msg_image_source_update options = {
+    .source_id = image_source,
+    .coordinates = {true, moved},
+    .image = {true, {2, 2, 8}},
   };
-  MLN_TEST_AWAIT_OK(mln_map_update_image_source(
-    map, image_source, &options, &completion.descriptor, NULL
+  MLN_TEST_RPC_OK(mln_rpc_update_image_source(
+    &rpc.client, map, options, (mln_buffer_view){pixels, sizeof(pixels)},
+    rpc.mailbox, 1, NULL
   ));
   read_source(map, "image", json);
   TEST_ASSERT_EQUAL_STRING(
@@ -354,13 +338,12 @@ static void image_sources_take_corners_images_and_urls(void) {
     json
   );
   // A URL replaces the image, and the corners stay.
-  options = (mln_image_source_options){
-    .size = sizeof(mln_image_source_options),
-    .fields = MLN_IMAGE_SOURCE_OPTION_URL,
-    .url = MLN_BUFFER_LITERAL("fixture://image.png"),
+  options = (mln_msg_image_source_update){
+    .source_id = image_source,
+    .url = {true, MLN_BUFFER_LITERAL("fixture://image.png")},
   };
-  MLN_TEST_AWAIT_OK(mln_map_update_image_source(
-    map, image_source, &options, &completion.descriptor, NULL
+  MLN_TEST_RPC_OK(mln_rpc_update_image_source(
+    &rpc.client, map, options, (mln_buffer_view){0}, rpc.mailbox, 1, NULL
   ));
   read_source(map, "image", json);
   TEST_ASSERT_EQUAL_STRING(
@@ -369,67 +352,66 @@ static void image_sources_take_corners_images_and_urls(void) {
     json
   );
 
-  mln_premultiplied_rgba8_image short_image = two_by_two();
-  short_image.byte_length = 15;
   const image_source_case refused[] = {
     {"must not set both a url and an image",
-     {.size = sizeof(mln_image_source_options),
-      .fields = MLN_IMAGE_SOURCE_OPTION_URL | MLN_IMAGE_SOURCE_OPTION_IMAGE,
-      .url = MLN_BUFFER_LITERAL("fixture://image.png"),
-      .image = two_by_two()}},
-    {"coordinate_count must be 4",
-     {.size = sizeof(mln_image_source_options),
-      .fields = MLN_IMAGE_SOURCE_OPTION_COORDINATES,
-      .coordinates = moved,
-      .coordinate_count = 3}},
+     {.source_id = image_source,
+      .url = {true, MLN_BUFFER_LITERAL("fixture://image.png")},
+      .image = {true, {2, 2, 8}}},
+     {pixels, sizeof(pixels)}},
+    {"latitude must be finite",
+     {.source_id = image_source,
+      .coordinates = {true, {{91, 0}, {1, 1}, {0, 1}, {0, 0}}}},
+     {0}},
     {"byte_length is too small",
-     {.size = sizeof(mln_image_source_options),
-      .fields = MLN_IMAGE_SOURCE_OPTION_IMAGE,
-      .image = short_image}},
+     {.source_id = image_source, .image = {true, {2, 2, 8}}},
+     {pixels, 15}},
     {"url must not be empty",
-     {.size = sizeof(mln_image_source_options),
-      .fields = MLN_IMAGE_SOURCE_OPTION_URL}},
-    {"unknown bits",
-     {.size = sizeof(mln_image_source_options), .fields = 1U << 31U}},
+     {.source_id = image_source, .url = {true, {0}}},
+     {0}},
+    {"pixels require an image layout",
+     {.source_id = image_source},
+     {pixels, sizeof(pixels)}},
   };
+  mln_test_rpc client = mln_test_rpc_open();
   for (size_t index = 0; index < sizeof(refused) / sizeof(refused[0]);
-       index += 1) {
-    MLN_TEST_EXPECT_COMMAND_REJECTED(
-      refused[index].fragment, mln_map_update_image_source(
-                                 map, image_source, &refused[index].options,
-                                 &completion.descriptor, MLN_TEST_DIAGNOSTIC
-                               )
+       ++index) {
+    MLN_TEST_INVALID(mln_rpc_update_image_source(
+      &client.client, map, refused[index].options, refused[index].payload,
+      client.mailbox, 1, MLN_TEST_DIAGNOSTIC
+    ));
+    TEST_ASSERT_NOT_NULL_MESSAGE(
+      strstr(mln_test_last_error(), refused[index].fragment),
+      mln_test_last_error()
     );
   }
-
-  options = (mln_image_source_options){
-    .size = sizeof(mln_image_source_options),
-    .fields = MLN_IMAGE_SOURCE_OPTION_COORDINATES,
-    .coordinates = moved,
-    .coordinate_count = 4,
+  mln_test_rpc_close(&client);
+  options = (mln_msg_image_source_update){
+    .source_id = MLN_BUFFER_LITERAL("geojson"), .coordinates = {true, moved}
   };
   add_source_json(map, "geojson", MLN_TEST_EMPTY_GEOJSON_SOURCE);
-  MLN_TEST_EXPECT_COMMAND_FAILED(
+  MLN_TEST_RPC_EXPECT(
     MLN_STATUS_INVALID_ARGUMENT, "not an image source",
-    mln_map_update_image_source(
-      map, MLN_BUFFER_LITERAL("geojson"), &options, &completion.descriptor, NULL
+    mln_rpc_update_image_source(
+      &rpc.client, map, options, (mln_buffer_view){0}, rpc.mailbox, 1, NULL
     )
   );
-  MLN_TEST_EXPECT_COMMAND_FAILED(
+  options.source_id = MLN_BUFFER_LITERAL("missing");
+  MLN_TEST_RPC_EXPECT(
     MLN_STATUS_NOT_FOUND, "source \"missing\" does not exist",
-    mln_map_update_image_source(
-      map, MLN_BUFFER_LITERAL("missing"), &options, &completion.descriptor, NULL
+    mln_rpc_update_image_source(
+      &rpc.client, map, options, (mln_buffer_view){0}, rpc.mailbox, 1, NULL
     )
   );
-
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
+  mln_test_host_close(&server.host);
 }
 
 static void video_sources_play_pause_seek_and_move(void) {
   mln_runtime runtime = mln_test_create_runtime();
   mln_map map = mln_test_create_styled_map(runtime);
-  mln_test_style_serve(runtime, NULL, 0);
+  mln_test_style_server server;
+  mln_test_style_serve(&server, runtime, NULL, 0);
   const mln_buffer_view video = MLN_BUFFER_LITERAL("video");
   const mln_buffer_view geojson = MLN_BUFFER_LITERAL("geojson");
   add_source_json(
@@ -441,53 +423,47 @@ static void video_sources_play_pause_seek_and_move(void) {
   read_source(map, "video", json);
   TEST_ASSERT_NOT_NULL_MESSAGE(strstr(json, "fixture://video.mp4"), json);
 
-  mln_video_source_options pause_and_seek = {
-    .size = sizeof(pause_and_seek),
-    .fields = MLN_VIDEO_SOURCE_OPTION_PLAYBACK
-            | MLN_VIDEO_SOURCE_OPTION_POSITION_MS,
-    .playback = MLN_VIDEO_PLAYBACK_PAUSED,
-    .position_ms = 1500.0,
+  const mln_msg_video_source_update pause_and_seek = {
+    .source_id = geojson,
+    .playback = {true, MLN_VIDEO_PLAYBACK_PAUSED},
+    .position_ms = {true, 1500.0},
   };
-
-  const mln_lat_lng moved[4] = {{5, 6}, {5, 7}, {4, 7}, {4, 6}};
-  mln_video_source_options move_only = {
-    .size = sizeof(move_only),
-    .fields = MLN_VIDEO_SOURCE_OPTION_COORDINATES,
-    .coordinates = moved,
-    .coordinate_count = 4,
+  mln_msg_video_source_update move_only = {
+    .source_id = video, .coordinates = {true, moved}
   };
-  MLN_TEST_AWAIT_OK(mln_map_update_video_source(
-    map, video, &move_only, &completion.descriptor, NULL
+  MLN_TEST_RPC_OK(mln_rpc_update_video_source(
+    &rpc.client, map, move_only, rpc.mailbox, 1, NULL
   ));
   read_source(map, "video", json);
-  TEST_ASSERT_NOT_NULL_MESSAGE(strstr(json, "\"coordinates\":[[6.0,5.0]"), json);
+  TEST_ASSERT_NOT_NULL_MESSAGE(
+    strstr(json, "\"coordinates\":[[6.0,5.0]"), json
+  );
 
-  mln_completion discard = mln_test_discard_completion();
-  mln_video_source_options negative_seek = {
-    .size = sizeof(negative_seek),
-    .fields = MLN_VIDEO_SOURCE_OPTION_POSITION_MS,
-    .position_ms = -1.0,
+  mln_test_rpc client = mln_test_rpc_open();
+  const mln_msg_video_source_update negative_seek = {
+    .source_id = video, .position_ms = {true, -1.0}
   };
-  MLN_TEST_INVALID(mln_map_update_video_source(
-    map, video, &negative_seek, &discard, NULL
+  MLN_TEST_INVALID(mln_rpc_update_video_source(
+    &client.client, map, negative_seek, client.mailbox, 1, NULL
   ));
+  mln_test_rpc_close(&client);
   add_source_json(map, "geojson", MLN_TEST_EMPTY_GEOJSON_SOURCE);
-  MLN_TEST_EXPECT_COMMAND_FAILED(
+  MLN_TEST_RPC_EXPECT(
     MLN_STATUS_INVALID_ARGUMENT, "not a video source",
-    mln_map_update_video_source(
-      map, geojson, &pause_and_seek, &completion.descriptor, NULL
+    mln_rpc_update_video_source(
+      &rpc.client, map, pause_and_seek, rpc.mailbox, 1, NULL
     )
   );
-  MLN_TEST_EXPECT_COMMAND_FAILED(
+  move_only.source_id = MLN_BUFFER_LITERAL("missing");
+  MLN_TEST_RPC_EXPECT(
     MLN_STATUS_NOT_FOUND, "source \"missing\" does not exist",
-    mln_map_update_video_source(
-      map, MLN_BUFFER_LITERAL("missing"), &move_only, &completion.descriptor,
-      NULL
+    mln_rpc_update_video_source(
+      &rpc.client, map, move_only, rpc.mailbox, 1, NULL
     )
   );
-
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
+  mln_test_host_close(&server.host);
 }
 
 MLN_TEST_GROUP {

@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+#MISE description="Check the raw Wasm package in Node"
+#USAGE flag "--profile <profile>" default="dev-opt" help="The Cargo profile, as for `web:build`"
+#USAGE arg "[backend]" default="webgpu" help="webgpu, or gl (WebGL2)"
+set -euo pipefail
+target="${CARGO_TARGET_DIR:-target}"
+mise run wasm:build --profile "$usage_profile" "$usage_backend"
+node ffi/wasm/check/transport.mjs "$target/wasm/$usage_backend"

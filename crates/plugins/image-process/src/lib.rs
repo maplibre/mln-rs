@@ -1,7 +1,7 @@
 //! The `org.maplibre.mlnrs.plugin.image-process` layer plugin and its source and operations
 //! ([README](https://github.com/maplibre/mln-rs/tree/main/crates/plugins/image-process)).
 //! [`register`] adds them to a registry (either in-process
-//! `mln_engine::RegistryBuilder` or C ABI `mln_plugin_c::RegistryBuilder`).
+//! `mln_engine::RegistryBuilder` or C ABI `mln_plugin_guest::PluginRegistrar`).
 //!
 //! An image-process layer plans its operations into passes (`plan.rs`) and
 //! draws each pass but the last into a scratch target of its own

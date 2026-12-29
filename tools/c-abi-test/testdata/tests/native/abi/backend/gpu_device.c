@@ -62,8 +62,8 @@ static void create_rejects_malformed_options(void) {
   MLN_TEST_INVALID(mln_gpu_device_create(NULL, NULL, MLN_TEST_DIAGNOSTIC));
   device = UINT64_C(1);
   MLN_TEST_INVALID(mln_gpu_device_create(NULL, &device, MLN_TEST_DIAGNOSTIC));
-  mln_gpu_device_capabilities capabilities = {.size = sizeof(capabilities)};
-  MLN_TEST_INVALID(mln_gpu_device_get_capabilities(
+  mln_msg_gpu_device_capabilities capabilities = {0};
+  MLN_TEST_INVALID(mln_test_gpu_device_capabilities(
     MLN_HANDLE_NULL, &capabilities, MLN_TEST_DIAGNOSTIC
   ));
   mln_gpu_device_native_context context = {.size = sizeof(context)};
@@ -144,10 +144,10 @@ static mln_gpu_device create_device(const mln_gpu_device_options* options) {
   return device;
 }
 
-static mln_gpu_device_capabilities capabilities_of(mln_gpu_device device) {
-  mln_gpu_device_capabilities capabilities = {.size = sizeof(capabilities)};
+static mln_msg_gpu_device_capabilities capabilities_of(mln_gpu_device device) {
+  mln_msg_gpu_device_capabilities capabilities = {0};
   MLN_TEST_OK(
-    mln_gpu_device_get_capabilities(device, &capabilities, MLN_TEST_DIAGNOSTIC)
+    mln_test_gpu_device_capabilities(device, &capabilities, MLN_TEST_DIAGNOSTIC)
   );
   return capabilities;
 }
@@ -156,7 +156,7 @@ static mln_gpu_device_capabilities capabilities_of(mln_gpu_device device) {
 // backends: the one that the options name.
 static void a_device_reports_its_backend_and_renders_offscreen(void) {
   const mln_gpu_device native = create_device(NULL);
-  const mln_gpu_device_capabilities capabilities = capabilities_of(native);
+  const mln_msg_gpu_device_capabilities capabilities = capabilities_of(native);
   mln_handle_dispose(native, NULL);
   TEST_ASSERT_NOT_EQUAL_UINT32(
     0, mln_test_library_capabilities().render_backends &
@@ -184,7 +184,7 @@ static void a_device_reports_its_backend_and_renders_offscreen(void) {
       continue;
     }
     MLN_TEST_OK(created);
-    const mln_gpu_device_capabilities named = capabilities_of(device);
+    const mln_msg_gpu_device_capabilities named = capabilities_of(device);
     TEST_ASSERT_EQUAL_UINT32(all_backends[index], named.backend);
     TEST_ASSERT_NOT_EQUAL_UINT32(
       0, named.target_kinds & MLN_RENDER_TARGET_KIND_FLAG_OFFSCREEN
@@ -205,11 +205,16 @@ static void a_device_reports_its_backend_and_renders_offscreen(void) {
 
 static mln_gpu_texture_kind texture_kind_of(mln_render_backend backend) {
   switch (backend) {
-    case MLN_RENDER_BACKEND_METAL: return MLN_GPU_TEXTURE_KIND_METAL;
-    case MLN_RENDER_BACKEND_VULKAN: return MLN_GPU_TEXTURE_KIND_VULKAN;
-    case MLN_RENDER_BACKEND_OPEN_GL: return MLN_GPU_TEXTURE_KIND_OPEN_GL;
-    case MLN_RENDER_BACKEND_WEB_GPU: return MLN_GPU_TEXTURE_KIND_WEB_GPU;
-    case MLN_RENDER_BACKEND_D3D12: return MLN_GPU_TEXTURE_KIND_D3D12;
+    case MLN_RENDER_BACKEND_METAL:
+      return MLN_GPU_TEXTURE_KIND_METAL;
+    case MLN_RENDER_BACKEND_VULKAN:
+      return MLN_GPU_TEXTURE_KIND_VULKAN;
+    case MLN_RENDER_BACKEND_OPEN_GL:
+      return MLN_GPU_TEXTURE_KIND_OPEN_GL;
+    case MLN_RENDER_BACKEND_WEB_GPU:
+      return MLN_GPU_TEXTURE_KIND_WEB_GPU;
+    case MLN_RENDER_BACKEND_D3D12:
+      return MLN_GPU_TEXTURE_KIND_D3D12;
   }
   TEST_FAIL_MESSAGE("unknown render backend");
   return 0;
@@ -222,9 +227,17 @@ static void a_texture_view_outlasts_the_textures_dispose(void) {
   const mln_gpu_texture_kind kind =
     texture_kind_of(capabilities_of(device).backend);
   mln_gpu_texture texture = MLN_HANDLE_NULL;
-  MLN_TEST_OK(
-    mln_gpu_texture_create(device, 4, 2, NULL, &texture, MLN_TEST_DIAGNOSTIC)
-  );
+  mln_rpc_client client = {0};
+  mln_msg_create_gpu_texture options = {.width = 4};
+  MLN_TEST_INVALID(mln_rpc_create_gpu_texture(
+    &client, device, options, &texture, MLN_TEST_DIAGNOSTIC
+  ));
+  TEST_ASSERT_EQUAL_UINT64(MLN_HANDLE_NULL, texture);
+  options.height = 2;
+  MLN_TEST_OK(mln_rpc_create_gpu_texture(
+    &client, device, options, &texture, MLN_TEST_DIAGNOSTIC
+  ));
+  mln_rpc_close(&client);
 
   MLN_TEST_INVALID(
     mln_gpu_texture_view_begin(texture, NULL, MLN_TEST_DIAGNOSTIC)
@@ -416,19 +429,15 @@ static void render_one_frame(
   const mln_test_render_fixture* fixture, uint64_t token
 ) {
   mln_test_render_demand_forced(fixture, token);
-  const mln_render_frame_batch batch =
-    mln_test_render_wait_for_results(fixture);
-  const mln_render_frame_result result = mln_test_render_batch_result(batch, 0);
-  mln_handle_dispose(batch, NULL);
+  mln_test_frame_batch* batch = mln_test_render_wait_for_results(fixture);
+  const mln_msg_frame_result result = mln_test_render_batch_result(batch, 0);
+  mln_test_free_frames(batch);
   TEST_ASSERT_EQUAL_UINT64(token, result.token);
-  TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_RENDERED, result.disposition);
+  TEST_ASSERT_EQUAL_UINT32(MLN_FRAME_DISPOSITION_RENDERED, result.disposition);
 }
 
 static void detach(const mln_test_render_fixture* fixture) {
-  MLN_TEST_RENDER_AWAIT(
-    MLN_STATUS_OK, fixture,
-    mln_map_detach_target(fixture->map, &completion.descriptor, NULL)
-  );
+  MLN_TEST_OK(mln_test_map_detach_target(fixture->map));
 }
 
 static void a_session_renders_with_the_device_context(void) {
@@ -568,12 +577,7 @@ static void a_released_device_lasts_until_its_session_detaches(void) {
   mln_handle_dispose(device, NULL);
   render_one_frame(&fixture, 2);
   // The host's own objects on the device go before the session does.
-  MLN_TEST_RENDER_AWAIT(
-    MLN_STATUS_OK, &fixture,
-    mln_map_release_target(
-      fixture.map, &completion.descriptor, NULL
-    )
-  );
+  MLN_TEST_OK(mln_test_render_run(&fixture, mln_rpc_release_target));
   mln_test_render_fixture_destroy_textures(&fixture);
   mln_test_graphics_destroy(graphics);
   detach(&fixture);

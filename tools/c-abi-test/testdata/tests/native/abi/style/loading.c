@@ -13,76 +13,84 @@
   "},\"layers\":[]}"
 
 static mln_status set_style_url(
-  mln_map map, const char* url, mln_test_completion* completion
+  mln_map map, const char* url, mln_test_rpc* rpc
 ) {
-  return mln_map_set_style(
-    map, MLN_TEST_JSON_URL(mln_buffer_view_from_cstr(url)),
-    &completion->descriptor, NULL
+  return mln_rpc_set_style_url(
+    &rpc->client, map, mln_buffer_view_from_cstr(url), rpc->mailbox, 1, NULL
   );
 }
 
 static void add_source(mln_map map, const char* id) {
-  MLN_TEST_AWAIT_OK(mln_map_add_style_source_json(
-    map, mln_buffer_view_from_cstr(id),
-    MLN_TEST_JSON_VALUE(MLN_BUFFER_LITERAL(MLN_TEST_EMPTY_GEOJSON_SOURCE)), &completion.descriptor,
-    NULL
+  MLN_TEST_RPC_OK(mln_rpc_add_style_source(
+    &rpc.client, map,
+    (mln_msg_add_source){
+      mln_buffer_view_from_cstr(id),
+      MLN_JSON_LITERAL(MLN_TEST_EMPTY_GEOJSON_SOURCE)
+    },
+    rpc.mailbox, 1, NULL
   ));
 }
 
 // Expects a completion that the case already submitted to end as cancelled.
-static void expect_cancelled(mln_test_completion* completion) {
-  TEST_ASSERT_EQUAL_INT(
-    MLN_STATUS_CANCELLED, mln_test_completion_finish(completion)
-  );
-  mln_test_completion_destroy(completion);
+static void expect_cancelled(mln_test_rpc* rpc) {
+  mln_test_rpc_wait(rpc);
+  mln_test_rpc_expect(rpc, MLN_STATUS_CANCELLED, "");
+  mln_test_rpc_close(rpc);
 }
 
 // Expects each kind of style edit to fail while the style is not loaded.
 static void expect_style_edits_rejected(mln_map map) {
   const char* const not_loaded = "style is not loaded";
-  MLN_TEST_EXPECT_COMMAND_FAILED(
+  MLN_TEST_RPC_EXPECT(
     MLN_STATUS_INVALID_STATE, not_loaded,
-    mln_map_add_style_source_json(
-      map, MLN_BUFFER_LITERAL("rejected"),
-      MLN_TEST_JSON_VALUE(MLN_BUFFER_LITERAL(MLN_TEST_EMPTY_GEOJSON_SOURCE)), &completion.descriptor,
-      NULL
+    mln_rpc_add_style_source(
+      &rpc.client, map,
+      (mln_msg_add_source){
+        MLN_BUFFER_LITERAL("rejected"),
+        MLN_JSON_LITERAL(MLN_TEST_EMPTY_GEOJSON_SOURCE)
+      },
+      rpc.mailbox, 1, NULL
     )
   );
-  MLN_TEST_EXPECT_COMMAND_FAILED(
+  MLN_TEST_RPC_EXPECT(
     MLN_STATUS_INVALID_STATE, not_loaded,
-    mln_map_add_style_layer_json(
-      map, MLN_TEST_JSON_VALUE(MLN_BUFFER_LITERAL("{\"id\":\"paper\",\"type\":\"background\"}")),
-      MLN_BUFFER_LITERAL(""), &completion.descriptor, NULL
+    mln_rpc_add_style_layer(
+      &rpc.client, map,
+      (mln_msg_add_layer){
+        .json = MLN_JSON_LITERAL("{\"id\":\"paper\",\"type\":\"background\"}")
+      },
+      rpc.mailbox, 1, NULL
     )
   );
   const uint8_t pixel[4] = {0, 0, 0, 0};
-  const mln_premultiplied_rgba8_image image = {
-    .size = sizeof(mln_premultiplied_rgba8_image),
-    .width = 1,
-    .height = 1,
-    .stride = 4,
-    .pixels = pixel,
-    .byte_length = sizeof(pixel),
+  const mln_msg_set_style_image image = {
+    .frame = {MLN_BUFFER_LITERAL("rejected"), 1, 1, 4}
   };
-  MLN_TEST_EXPECT_COMMAND_FAILED(
+  MLN_TEST_RPC_EXPECT(
     MLN_STATUS_INVALID_STATE, not_loaded,
-    mln_map_set_style_image(
-      map, MLN_BUFFER_LITERAL("rejected"), &image, NULL, &completion.descriptor,
-      NULL
+    mln_rpc_set_style_image(
+      &rpc.client, map, image, (mln_buffer_view){pixel, sizeof(pixel)},
+      rpc.mailbox, 1, NULL
     )
   );
-  MLN_TEST_EXPECT_COMMAND_FAILED(
+  MLN_TEST_RPC_EXPECT(
     MLN_STATUS_INVALID_STATE, not_loaded,
-    mln_map_set_style_root_property(
-      map, MLN_BUFFER_LITERAL("light"), MLN_TEST_JSON_VALUE(MLN_BUFFER_LITERAL("{}")),
-      &completion.descriptor, NULL
+    mln_rpc_set_style_root_property(
+      &rpc.client, map,
+      (mln_msg_set_property){
+        MLN_BUFFER_LITERAL("light"), MLN_JSON_LITERAL("{}")
+      },
+      rpc.mailbox, 1, NULL
     )
   );
-  MLN_TEST_EXPECT_COMMAND_FAILED(
+  MLN_TEST_RPC_EXPECT(
     MLN_STATUS_INVALID_STATE, not_loaded,
-    mln_map_set_global_state_property(
-      map, MLN_BUFFER_LITERAL("theme"), MLN_TEST_JSON_VALUE(MLN_BUFFER_LITERAL("true")),
-      &completion.descriptor, NULL
+    mln_rpc_set_global_state_property(
+      &rpc.client, map,
+      (mln_msg_set_property){
+        MLN_BUFFER_LITERAL("theme"), MLN_JSON_LITERAL("true")
+      },
+      rpc.mailbox, 1, NULL
     )
   );
   TEST_ASSERT_FALSE(mln_test_style_source_exists(map, "rejected"));
@@ -111,22 +119,23 @@ static void a_style_url_load_completes_after_its_style_parses(void) {
   mln_map map = mln_test_create_styled_map(runtime);
   add_source(map, "before");
 
-  mln_test_completion load = mln_test_completion_default(0);
+  mln_test_rpc load = mln_test_rpc_open();
   MLN_TEST_OK(set_style_url(map, url, &load));
   TEST_ASSERT_TRUE(mln_test_provider_wait_for_requests(provider, url, 1));
   // These edits run after the load started, while the old style still shows,
   // and the parse would replace what they change.
   expect_style_edits_rejected(map);
   TEST_ASSERT_TRUE(mln_test_style_source_exists(map, "before"));
-  TEST_ASSERT_FALSE(mln_test_completion_poll(&load));
+  TEST_ASSERT_FALSE(mln_test_rpc_received(&load));
 
-  const mln_resource_response parsed =
+  const mln_test_response parsed =
     mln_test_text_response(SOURCE_STYLE("from-style"));
   mln_test_request_answer(
     mln_test_provider_request_at(provider, url, 0)->handle, &parsed
   );
-  MLN_TEST_OK(mln_test_completion_finish(&load));
-  mln_test_completion_destroy(&load);
+  mln_test_rpc_wait(&load);
+  MLN_TEST_OK(load.reply.status);
+  mln_test_rpc_close(&load);
   TEST_ASSERT_TRUE(mln_test_style_source_exists(map, "from-style"));
   TEST_ASSERT_FALSE(mln_test_style_source_exists(map, "before"));
   add_source(map, "after");
@@ -144,15 +153,17 @@ static void a_style_url_that_fails_to_load_fails_its_completion(void) {
     {.url = missing_url,
      .response =
        {
-         .status = MLN_RESOURCE_RESPONSE_STATUS_ERROR,
-         .error_reason = MLN_RESOURCE_ERROR_REASON_NOT_FOUND,
-         .error_message = MLN_BUFFER_LITERAL("no such style"),
+         .metadata.outcome.kind = MLN_RESOURCE_OUTCOME_FAIL,
+         .metadata.outcome.data.fail_value.reason =
+           MLN_RESOURCE_FAILURE_NOT_FOUND,
+         .metadata.outcome.data.fail_value.message =
+           MLN_BUFFER_LITERAL("no such style"),
        }},
     {.url = invalid_url,
      .response = {
-       .status = MLN_RESOURCE_RESPONSE_STATUS_OK,
-       .bytes = (const uint8_t*)"{\"version\":",
-       .byte_count = sizeof("{\"version\":") - 1,
+       .metadata.outcome.kind = MLN_RESOURCE_OUTCOME_DATA,
+       .body.data = (const uint8_t*)"{\"version\":",
+       .body.size = sizeof("{\"version\":") - 1,
      }},
   };
   mln_test_provider* provider = mln_test_provider_create(resources, 2);
@@ -160,15 +171,14 @@ static void a_style_url_that_fails_to_load_fails_its_completion(void) {
   mln_test_provider_install(runtime, provider);
   mln_map map = mln_test_create_styled_map(runtime);
 
-  MLN_TEST_EXPECT_COMMAND_FAILED(
+  MLN_TEST_RPC_EXPECT(
     MLN_STATUS_NATIVE_ERROR, "no such style",
-    set_style_url(map, missing_url, &completion)
+    set_style_url(map, missing_url, &rpc)
   );
   // A failed load leaves the map without a loaded style.
   expect_style_edits_rejected(map);
-  MLN_TEST_EXPECT_COMMAND_FAILED(
-    MLN_STATUS_NATIVE_ERROR, "parse",
-    set_style_url(map, invalid_url, &completion)
+  MLN_TEST_RPC_EXPECT(
+    MLN_STATUS_NATIVE_ERROR, "parse", set_style_url(map, invalid_url, &rpc)
   );
   expect_style_edits_rejected(map);
 
@@ -177,20 +187,6 @@ static void a_style_url_that_fails_to_load_fails_its_completion(void) {
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
   mln_test_provider_destroy(provider);
-}
-
-// Expects a completion that the case already submitted to have failed with
-// MLN_STATUS_NATIVE_ERROR and a diagnostic that contains `fragment`.
-static void expect_failed(
-  mln_test_completion* completion, const char* fragment
-) {
-  TEST_ASSERT_EQUAL_INT(
-    MLN_STATUS_NATIVE_ERROR, mln_test_completion_finish(completion)
-  );
-  TEST_ASSERT_NOT_NULL_MESSAGE(
-    strstr(mln_test_completion_diagnostic(completion), fragment),
-    mln_test_completion_diagnostic(completion)
-  );
 }
 
 // MapLibre ignores a style response with no content or not modified, as one
@@ -205,19 +201,18 @@ static void a_style_url_answered_without_a_style_fails_once(void) {
     {.url = not_modified_url, .held = true},
     {.url = replacement_url,
      .response = {
-       .status = MLN_RESOURCE_RESPONSE_STATUS_OK,
-       .bytes = (const uint8_t*)SOURCE_STYLE("replacement"),
-       .byte_count = sizeof(SOURCE_STYLE("replacement")) - 1,
+       .metadata.outcome.kind = MLN_RESOURCE_OUTCOME_DATA,
+       .body.data = (const uint8_t*)SOURCE_STYLE("replacement"),
+       .body.size = sizeof(SOURCE_STYLE("replacement")) - 1,
      }},
   };
   static const struct {
     const char* url;
-    mln_resource_response_status status;
+    uint32_t status;
     const char* fragment;
   } cases[] = {
-    {no_content_url, MLN_RESOURCE_RESPONSE_STATUS_NO_CONTENT, "no content"},
-    {not_modified_url, MLN_RESOURCE_RESPONSE_STATUS_NOT_MODIFIED,
-     "not modified"},
+    {no_content_url, MLN_RESOURCE_OUTCOME_NO_CONTENT, "no content"},
+    {not_modified_url, MLN_RESOURCE_OUTCOME_NOT_MODIFIED, "not modified"},
   };
   for (size_t index = 0; index < sizeof(cases) / sizeof(cases[0]); index += 1) {
     const char* url = cases[index].url;
@@ -226,24 +221,24 @@ static void a_style_url_answered_without_a_style_fails_once(void) {
     mln_test_provider_install(runtime, provider);
     mln_map map = mln_test_create_map(runtime);
 
-    mln_test_completion load = mln_test_completion_default(0);
+    mln_test_rpc load = mln_test_rpc_open();
     MLN_TEST_OK(set_style_url(map, url, &load));
     TEST_ASSERT_TRUE(mln_test_provider_wait_for_requests(provider, url, 1));
-    const mln_resource_response answer = {
-      .size = sizeof(mln_resource_response),
-      .status = cases[index].status,
+    const mln_test_response answer = {
+      .metadata.outcome.kind = cases[index].status,
     };
     mln_test_request_answer(
       mln_test_provider_request_at(provider, url, 0)->handle, &answer
     );
-    expect_failed(&load, cases[index].fragment);
+    mln_test_rpc_wait(&load);
+    mln_test_rpc_expect(&load, MLN_STATUS_NATIVE_ERROR, cases[index].fragment);
 
     // Neither a newer load nor the map's release completes it again.
-    MLN_TEST_AWAIT_OK(set_style_url(map, replacement_url, &completion));
+    MLN_TEST_RPC_OK(set_style_url(map, replacement_url, &rpc));
     TEST_ASSERT_TRUE(mln_test_style_source_exists(map, "replacement"));
     mln_test_destroy_map(map);
-    expect_failed(&load, cases[index].fragment);
-    mln_test_completion_destroy(&load);
+    TEST_ASSERT_FALSE(mln_test_rpc_received(&load));
+    mln_test_rpc_close(&load);
     mln_test_destroy_runtime(runtime);
     mln_test_provider_destroy(provider);
   }
@@ -258,9 +253,9 @@ static void a_newer_style_load_cancels_the_pending_one(void) {
     {.url = second_url, .held = true},
     {.url = third_url,
      .response = {
-       .status = MLN_RESOURCE_RESPONSE_STATUS_OK,
-       .bytes = (const uint8_t*)SOURCE_STYLE("third"),
-       .byte_count = sizeof(SOURCE_STYLE("third")) - 1,
+       .metadata.outcome.kind = MLN_RESOURCE_OUTCOME_DATA,
+       .body.data = (const uint8_t*)SOURCE_STYLE("third"),
+       .body.size = sizeof(SOURCE_STYLE("third")) - 1,
      }},
   };
   mln_test_provider* provider = mln_test_provider_create(resources, 3);
@@ -268,28 +263,27 @@ static void a_newer_style_load_cancels_the_pending_one(void) {
   mln_test_provider_install(runtime, provider);
   mln_map map = mln_test_create_map(runtime);
 
-  mln_test_completion first = mln_test_completion_default(0);
+  mln_test_rpc first = mln_test_rpc_open();
   MLN_TEST_OK(set_style_url(map, first_url, &first));
   TEST_ASSERT_TRUE(mln_test_provider_wait_for_requests(provider, first_url, 1));
-  MLN_TEST_AWAIT_OK(mln_map_set_style(
-    map, MLN_TEST_JSON_TEXT(MLN_BUFFER_LITERAL(SOURCE_STYLE("inline"))),
-    &completion.descriptor, NULL
+  MLN_TEST_RPC_OK(mln_rpc_set_style_json(
+    &rpc.client, map, MLN_BUFFER_LITERAL(SOURCE_STYLE("inline")), rpc.mailbox,
+    1, NULL
   ));
   expect_cancelled(&first);
   TEST_ASSERT_TRUE(mln_test_style_source_exists(map, "inline"));
 
-  mln_test_completion second = mln_test_completion_default(0);
+  mln_test_rpc second = mln_test_rpc_open();
   MLN_TEST_OK(set_style_url(map, second_url, &second));
   TEST_ASSERT_TRUE(
     mln_test_provider_wait_for_requests(provider, second_url, 1)
   );
-  MLN_TEST_AWAIT_OK(set_style_url(map, third_url, &completion));
+  MLN_TEST_RPC_OK(set_style_url(map, third_url, &rpc));
   expect_cancelled(&second);
   TEST_ASSERT_TRUE(mln_test_style_source_exists(map, "third"));
 
   // The replaced loads no longer wait for their responses.
-  const mln_resource_response late =
-    mln_test_text_response(SOURCE_STYLE("late"));
+  const mln_test_response late = mln_test_text_response(SOURCE_STYLE("late"));
   mln_test_request_answer(
     mln_test_provider_request_at(provider, first_url, 0)->handle, &late
   );
@@ -311,14 +305,13 @@ static void releasing_the_map_cancels_its_pending_style_load(void) {
   mln_test_provider_install(runtime, provider);
   mln_map map = mln_test_create_map(runtime);
 
-  mln_test_completion load = mln_test_completion_default(0);
+  mln_test_rpc load = mln_test_rpc_open();
   MLN_TEST_OK(set_style_url(map, url, &load));
   TEST_ASSERT_TRUE(mln_test_provider_wait_for_requests(provider, url, 1));
   MLN_TEST_OK(mln_test_map_release(map));
   expect_cancelled(&load);
 
-  const mln_resource_response late =
-    mln_test_text_response(SOURCE_STYLE("late"));
+  const mln_test_response late = mln_test_text_response(SOURCE_STYLE("late"));
   mln_test_request_answer(
     mln_test_provider_request_at(provider, url, 0)->handle, &late
   );

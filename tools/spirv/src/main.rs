@@ -153,7 +153,7 @@ fn plugins(root: &Path, generate: bool) -> mln_plugin::Result<()> {
         ],
         ..host("crates/plugins/gltf/src/shader.br")
     }))?;
-    let file = "ffi/plugin-c/examples/quad.br";
+    let file = "bindings/rust/examples/quad.br";
     let quad = ProgramDesc {
         name: "quad",
         buffers: &[],
@@ -173,7 +173,7 @@ fn plugins(root: &Path, generate: bool) -> mln_plugin::Result<()> {
         spirv: {
             #[cfg(not(mln_generate_spirv))]
             {
-                Some(include_bytes!("../../../ffi/plugin-c/examples/quad.br"))
+                Some(include_bytes!("../../../bindings/rust/examples/quad.br"))
             }
             #[cfg(mln_generate_spirv)]
             {
@@ -181,8 +181,8 @@ fn plugins(root: &Path, generate: bool) -> mln_plugin::Result<()> {
             }
         },
         glsl_es: Some(mln_plugin::GlslEsSource {
-            vertex: include_str!("../../../ffi/plugin-c/examples/quad.vert"),
-            fragment: include_str!("../../../ffi/plugin-c/examples/quad.frag"),
+            vertex: include_str!("../../../bindings/rust/examples/quad.vert"),
+            fragment: include_str!("../../../bindings/rust/examples/quad.frag"),
             member_precisions: &[],
             attribute_precisions: &[],
             highp_samplers: &[],

@@ -94,21 +94,21 @@ static void a_queued_frame_wake_runs_only_while_its_results_wait(void) {
     .queue = queue.handle,
   };
   options.driver_work_wake = mln_test_pulse_wake();
-  mln_test_completion attach = mln_test_completion_default(0);
+  mln_test_rpc attach = mln_test_rpc_open();
   mln_test_render_fixture fixture = {0};
-  MLN_TEST_OK(mln_test_render_fixture_start_attach(
-    map, &options, &attach.descriptor, &fixture
-  ));
-  MLN_TEST_OK(mln_test_render_fixture_finish_operation(&fixture, &attach));
-  mln_test_completion_destroy(&attach);
+  MLN_TEST_OK(
+    mln_test_render_fixture_start_attach(map, &options, &attach, &fixture)
+  );
+  MLN_TEST_OK(mln_test_render_rpc_wait(&fixture, &attach));
+  mln_test_rpc_close(&attach);
 
   // A drain that takes the results before the queue runs the call skips it.
   mln_test_render_demand_forced(&fixture, 1);
   wait_for_queue_wakes(&fixture, &queue, 1);
-  mln_render_frame_batch batch = MLN_HANDLE_NULL;
+  mln_test_frame_batch* batch = NULL;
   MLN_TEST_OK(mln_test_drain_frame_results(fixture.map, &batch, NULL));
-  TEST_ASSERT_NOT_EQUAL_UINT64(MLN_HANDLE_NULL, batch);
-  mln_handle_dispose(batch, NULL);
+  TEST_ASSERT_NOT_NULL(batch);
+  mln_test_free_frames(batch);
   MLN_TEST_OK(mln_delivery_queue_dispatch(queue.handle, NULL));
   TEST_ASSERT_EQUAL_INT(0, wake.calls);
 
@@ -117,7 +117,7 @@ static void a_queued_frame_wake_runs_only_while_its_results_wait(void) {
   wait_for_queue_wakes(&fixture, &queue, 2);
   MLN_TEST_OK(mln_delivery_queue_dispatch(queue.handle, NULL));
   TEST_ASSERT_EQUAL_INT(1, wake.calls);
-  mln_handle_dispose(mln_test_render_wait_for_results(&fixture), NULL);
+  mln_test_free_frames(mln_test_render_wait_for_results(&fixture));
 
   MLN_TEST_OK(mln_test_map_detach_target(fixture.map));
   release_wait wait = {
@@ -164,13 +164,13 @@ static void releasing_the_queue_reports_an_abandoned_wake(void) {
     .queue = queue.handle,
   };
   options.driver_work_wake = mln_test_pulse_wake();
-  mln_test_completion attach = mln_test_completion_default(0);
+  mln_test_rpc attach = mln_test_rpc_open();
   mln_test_render_fixture fixture = {0};
-  MLN_TEST_OK(mln_test_render_fixture_start_attach(
-    map, &options, &attach.descriptor, &fixture
-  ));
-  MLN_TEST_OK(mln_test_render_fixture_finish_operation(&fixture, &attach));
-  mln_test_completion_destroy(&attach);
+  MLN_TEST_OK(
+    mln_test_render_fixture_start_attach(map, &options, &attach, &fixture)
+  );
+  MLN_TEST_OK(mln_test_render_rpc_wait(&fixture, &attach));
+  mln_test_rpc_close(&attach);
 
   mln_test_delivery_queue_release(&queue);
 
@@ -195,22 +195,19 @@ static void attach_checks_a_wake_queue(void) {
     .size = sizeof(mln_render_attach_options)
   };
   options.frame_wake.queue = queue.handle;
-  mln_test_completion attach = mln_test_completion_default(0);
+  mln_test_rpc attach = mln_test_rpc_open();
   mln_test_render_fixture fixture = {0};
   MLN_TEST_STATUS(
-    MLN_STATUS_INVALID_ARGUMENT, mln_test_render_fixture_start_attach(
-                                   map, &options, &attach.descriptor, &fixture
-                                 )
+    MLN_STATUS_INVALID_ARGUMENT,
+    mln_test_render_fixture_start_attach(map, &options, &attach, &fixture)
   );
   mln_test_delivery_queue_release(&queue);
   options.frame_wake.callback = ignore_wake;
   MLN_TEST_STATUS(
-    MLN_STATUS_INVALID_STATE, mln_test_render_fixture_start_attach(
-                                map, &options, &attach.descriptor, &fixture
-                              )
+    MLN_STATUS_INVALID_STATE,
+    mln_test_render_fixture_start_attach(map, &options, &attach, &fixture)
   );
-  mln_test_completion_reject(&attach);
-  mln_test_completion_destroy(&attach);
+  mln_test_rpc_close(&attach);
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
 }

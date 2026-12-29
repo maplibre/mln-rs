@@ -3,7 +3,7 @@
 
 // Runtime and map fixtures, event draining, fixture files, and host threads.
 //
-// The runtime fixture installs an event handler's delivery queue with a wake
+// The runtime fixture installs an event mailbox with a wake
 // that pulses, so event waits block until the runtime publishes.
 
 #include <stdatomic.h>
@@ -12,6 +12,7 @@
 #include <stdint.h>
 
 #include "maplibre_native_c.h"
+#include "maplibre_rpc.h"
 #include "wait.h"
 
 #ifdef __cplusplus
@@ -40,12 +41,6 @@ static inline mln_buffer_view mln_test_buffer_view(
   return (mln_buffer_view){.data = data, .size = size};
 }
 
-// Whether `text`, which native lent, keeps the C API's promise for lent text:
-// its data is not null and a NUL follows its bytes, even when it is empty.
-static inline bool mln_test_lent_text_is_terminated(mln_buffer_view text) {
-  return text.data != NULL && ((const char*)text.data)[text.size] == '\0';
-}
-
 // Whether the `size` bytes at `bytes` are all zero. Only for a value without
 // padding, since the C API promises nothing about padding bytes.
 static inline bool mln_test_all_zero(const void* bytes, size_t size) {
@@ -56,52 +51,6 @@ static inline bool mln_test_all_zero(const void* bytes, size_t size) {
   return true;
 }
 
-// A JSON document of the JSON text, or at the URL, in the view that the
-// arguments make, for a call that takes an mln_json_document. The document
-// lives until the end of the enclosing block, and the view's bytes must outlive
-// the call.
-#define MLN_TEST_JSON_TEXT(...)          \
-  (&(const mln_json_document){           \
-    .size = sizeof(mln_json_document),   \
-    .kind = MLN_JSON_DOCUMENT_KIND_TEXT, \
-    .data = {.text = (__VA_ARGS__)},     \
-  })
-#define MLN_TEST_JSON_URL(...)          \
-  (&(const mln_json_document){          \
-    .size = sizeof(mln_json_document),  \
-    .kind = MLN_JSON_DOCUMENT_KIND_URL, \
-    .data = {.url = (__VA_ARGS__)},     \
-  })
-#define MLN_TEST_JSON_WIRE(...)          \
-  (&(const mln_json_document){           \
-    .size = sizeof(mln_json_document),   \
-    .kind = MLN_JSON_DOCUMENT_KIND_WIRE, \
-    .data = {.wire = (__VA_ARGS__)},     \
-  })
-#define MLN_TEST_JSON_VALUE(...)      \
-  (&(const mln_json_value){           \
-    .size = sizeof(mln_json_value),   \
-    .kind = MLN_JSON_VALUE_KIND_TEXT, \
-    .data = {.text = (__VA_ARGS__)},  \
-  })
-#define MLN_TEST_JSON_VALUE_LITERAL(literal) \
-  MLN_TEST_JSON_VALUE(MLN_BUFFER_LITERAL(literal))
-#define MLN_TEST_JSON_VALUE_WIRE(...) \
-  (&(const mln_json_value){           \
-    .size = sizeof(mln_json_value),   \
-    .kind = MLN_JSON_VALUE_KIND_WIRE, \
-    .data = {.wire = (__VA_ARGS__)},  \
-  })
-
-// Source options for mln_map_set_style_source_options() that set only
-// synchronous tiling, to `enabled`.
-#define MLN_TEST_SYNCHRONOUS_TILING(enabled)              \
-  (&(const mln_style_source_options){                     \
-    .size = sizeof(mln_style_source_options),             \
-    .fields = MLN_STYLE_SOURCE_OPTION_SYNCHRONOUS_TILING, \
-    .synchronous_tiling = (enabled),                      \
-  })
-
 // The calling thread's diagnostic, which these helpers pass to every C API
 // call. Tests pass MLN_TEST_DIAGNOSTIC to direct calls whose message they read.
 mln_diagnostic* mln_test_diagnostic(void);
@@ -109,48 +58,125 @@ mln_diagnostic* mln_test_diagnostic(void);
 const char* mln_test_last_error(void);
 
 // What this build of the library renders with, which the library must answer.
-mln_library_capabilities mln_test_library_capabilities(void);
+typedef mln_msg_capabilities mln_test_capabilities;
+
+mln_test_capabilities mln_test_library_capabilities(void);
+mln_status mln_test_set_network_mode(uint8_t mode, mln_diagnostic* diagnostic);
+
+// Open an untracked runtime, leaving lifetime management to the test.
+mln_status mln_test_open_runtime(
+  mln_msg_create_runtime options, mln_runtime* out, mln_diagnostic* diagnostic
+);
 
 // These helpers track what they create per calling thread so the suite can
 // reclaim handles a test left behind. The matching destroy helpers untrack.
 mln_runtime mln_test_create_runtime(void);
-// The same, from options the case fills in, with an event delivery queue.
-mln_runtime mln_test_create_runtime_with_options(mln_runtime_options options);
+// The same, from options the case fills in, with a mailbox.
+mln_runtime mln_test_create_runtime_with_options(
+  mln_msg_create_runtime options
+);
 // Queries the map's style URL after earlier commands and waits for the result.
 // A snapshot read after it observes earlier discarded commands. The query
 // publishes nothing and cannot fence work that the runtime worker starts on
 // its own, such as handling a frame that a render session finished.
 mln_status mln_test_map_fence(mln_map map);
-// Parks the map's runtime worker on `gate`, inside the completion of a command
-// that sets the map's debug flags to none, as mln_test_gate_park_worker() does.
-bool mln_test_park_map_worker(mln_map map, mln_test_gate* gate);
-// The same, inside the completion of a camera query, which publishes no render
+// Parks the runtime worker in a camera query wake without publishing a render
 // update.
-bool mln_test_park_map_worker_in_query(mln_map map, mln_test_gate* gate);
+bool mln_test_park_map_worker(mln_map map, mln_test_gate* gate);
 mln_status mln_test_runtime_release(mln_runtime runtime);
 // Map options with a 256 by 256 initial extent at one device pixel per UI
 // pixel, the extent the cases assume unless they set their own.
-mln_map_create_options mln_test_map_options(void);
+mln_msg_create_map mln_test_map_options(void);
 mln_map mln_test_create_map(mln_runtime runtime);
 // mln_test_create_map() with mln_test_empty_style_json loaded, for a case
 // that edits the style, which a map accepts only once a style has loaded.
 mln_map mln_test_create_styled_map(mln_runtime runtime);
 mln_map mln_test_create_map_with_options(
-  mln_runtime runtime, const mln_map_create_options* options
+  mln_runtime runtime, const mln_msg_create_map* options
 );
 mln_status mln_test_map_create_status(
-  mln_runtime runtime, const mln_map_create_options* options, mln_map* out_map
+  mln_runtime runtime, const mln_msg_create_map* options, mln_map* out_map
 );
+typedef struct {
+  mln_rpc_client client;
+  uint64_t mailbox;
+  mln_msg_envelope reply;
+  mln_buffer_view payload;
+} mln_test_rpc;
+
 // Releases the map and waits for its release completion, after which the map's
 // callbacks have released their user data.
 mln_status mln_test_map_release(mln_map map);
-// Releases the map with `teardown`'s descriptor, without waiting for it. On
-// MLN_STATUS_OK the case settles `teardown`; otherwise it is destroyed.
-mln_status mln_test_map_start_release(
-  mln_map map, mln_test_completion* teardown
+// On success the caller owns the mailbox for the teardown reply.
+mln_status mln_test_map_start_release(mln_map map, mln_test_rpc* teardown);
+mln_status mln_test_rpc_finish(mln_test_rpc* rpc);
+mln_status mln_test_gpu_device_capabilities(
+  mln_gpu_device device, mln_msg_gpu_device_capabilities* out,
+  mln_diagnostic* diagnostic
+);
+mln_status mln_test_render_capabilities(
+  mln_map map, mln_msg_render_capabilities* out, mln_diagnostic* diagnostic
+);
+mln_status mln_test_demand_frame(
+  mln_map map, mln_msg_frame_demand demand, mln_diagnostic* diagnostic
+);
+mln_status mln_test_service_driver(mln_map map, mln_diagnostic* diagnostic);
+// Reads the scalar fields only. Use mln_test_render_failure for the message.
+mln_status mln_test_render_snapshot(
+  mln_map map, mln_msg_render_snapshot* snapshot, mln_diagnostic* diagnostic
 );
 mln_status mln_test_map_get_event_mask(mln_map map, uint64_t* out_mask);
-mln_status mln_test_map_get_camera(mln_map map, mln_camera* out_camera);
+// Projection names and notch sequences borrow this test thread's client
+// until its next snapshot or teardown.
+mln_status mln_test_snapshot(
+  mln_map map, mln_view_map_snapshot* out, mln_diagnostic* diagnostic
+);
+mln_status mln_test_submit_settings(
+  mln_map map, mln_msg_map_settings settings, mln_diagnostic* diagnostic
+);
+static inline mln_msg_option_string mln_test_optional_string(
+  mln_buffer_view value
+) {
+  const mln_msg_option_string result = {value.size != 0, value};
+  return result;
+}
+
+mln_registry_builder mln_test_create_registry_builder(bool builtins);
+mln_registry mln_test_build_registry(mln_registry_builder builder);
+mln_test_rpc mln_test_rpc_open(void);
+bool mln_test_rpc_received(void* context);
+void mln_test_rpc_wait(mln_test_rpc* rpc);
+void mln_test_rpc_close(mln_test_rpc* rpc);
+void mln_test_rpc_expect(
+  mln_test_rpc* rpc, mln_status status, const char* fragment
+);
+mln_status mln_test_rpc_text(
+  mln_test_rpc* rpc, char* out, size_t capacity, bool* found
+);
+
+#define MLN_TEST_RPC_DISCARD(expression) \
+  do {                                   \
+    mln_rpc_client client = {0};         \
+    MLN_TEST_OK(expression);             \
+    mln_rpc_close(&client);              \
+  } while (false)
+
+#define MLN_TEST_RPC_EXPECT(status, fragment, expression) \
+  do {                                                    \
+    mln_test_rpc rpc = mln_test_rpc_open();               \
+    MLN_TEST_OK(expression);                              \
+    mln_test_rpc_wait(&rpc);                              \
+    mln_test_rpc_expect(&rpc, status, fragment);          \
+    mln_test_rpc_close(&rpc);                             \
+  } while (false)
+#define MLN_TEST_RPC_OK(expression) \
+  MLN_TEST_RPC_EXPECT(MLN_STATUS_OK, "", expression)
+
+void mln_test_begin_group(mln_map map);
+uint64_t mln_test_end_group(mln_map map);
+mln_status mln_test_resize(
+  mln_map map, mln_msg_logical_extent extent, mln_test_rpc* rpc
+);
 mln_status mln_test_map_request_repaint(mln_map map);
 mln_status mln_test_map_set_event_mask(mln_map map, uint64_t mask);
 mln_status mln_test_map_set_style_json(mln_map map, mln_buffer_view json);
@@ -194,18 +220,22 @@ void mln_test_thread_join(mln_test_thread* thread);
 
 // Installs a queue before event producers start; the test teardown owns it.
 void mln_test_configure_events(mln_runtime runtime, mln_wake wake);
-mln_delivery_queue mln_test_event_queue(mln_runtime runtime);
+uint64_t mln_test_event_mailbox(mln_runtime runtime);
 
 // Receives one queued runtime event in mln_test_dispatch_events(). The event
 // and what it points to are borrowed for the call.
 typedef void (*mln_test_event_visit)(
-  const mln_runtime_event* event, void* context
+  const mln_view_runtime_event* event, void* context
 );
 
-// Dispatches the runtime's event queue on this thread and passes each queued
-// event to `visit`, which may be null. Returns the dispatch status, or
-// MLN_STATUS_NATIVE_ERROR, with a diagnostic, when an event's message lacks
-// its NUL terminator.
+// Visit replies and notices in publication order. All views expire on return.
+typedef void (*mln_test_reply_visit)(
+  const mln_msg_envelope* reply, void* context
+);
+mln_status mln_test_dispatch_with_replies(
+  mln_runtime runtime, mln_test_event_visit visit, mln_test_reply_visit reply,
+  void* context
+);
 mln_status mln_test_dispatch_events(
   mln_runtime runtime, mln_test_event_visit visit, void* context
 );
@@ -217,7 +247,7 @@ size_t mln_test_drain_counting(mln_runtime runtime, uint32_t type);
 
 // Returns true to end an event wait. Message bytes belong to the event.
 typedef bool (*mln_test_event_match)(
-  const mln_runtime_event* event, void* context
+  const mln_view_runtime_event* event, void* context
 );
 
 // Dispatches until `match` accepts an event, blocking on the event handler's
@@ -240,7 +270,7 @@ size_t mln_test_drain_counting_matching(
 // message is written null-terminated and truncated to message_capacity.
 bool mln_test_await_event(
   mln_runtime runtime, uint32_t type, mln_map source,
-  mln_runtime_event* out_event, char* out_message, size_t message_capacity
+  mln_view_runtime_event* out_event, char* out_message, size_t message_capacity
 );
 
 // Waits until `flag` is set, draining runtime events meanwhile. Returns whether

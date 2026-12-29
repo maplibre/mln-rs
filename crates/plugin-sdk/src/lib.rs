@@ -3,7 +3,7 @@
 //! This crate has zero dependencies on `mln_engine`, `mln_style`, `mln_gfx`,
 //! or `mln_c`. A plugin crate written against `mln_plugin` registers directly
 //! into `mln_engine::RegistryBuilder` (native and Wasm) or over the C Plugin
-//! ABI via `mln_plugin_c`.
+//! ABI via `mln_plugin_guest`.
 
 #![forbid(unsafe_code)]
 #![warn(clippy::unwrap_used, clippy::expect_used, clippy::panic)]

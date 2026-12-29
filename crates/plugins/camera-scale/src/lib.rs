@@ -7,7 +7,7 @@
 //!
 //! Registers identically on an in-process `mln_engine::RegistryBuilder`
 //! (`add_expression_plugin`) and on a C Plugin ABI host
-//! (`mln_plugin_c::RegistryBuilder::register_expression`).
+//! (`mln_plugin_guest::PluginRegistrar::register_expression`).
 
 #![forbid(unsafe_code)]
 #![warn(clippy::unwrap_used, clippy::expect_used, clippy::panic)]

@@ -6,9 +6,9 @@
 #include "support/test_support.h"
 
 static mln_map create_map_in_mode(mln_runtime runtime, uint32_t map_mode) {
-  mln_map_create_options options = mln_test_map_options();
+  mln_msg_create_map options = mln_test_map_options();
   options.initial_extent =
-    (mln_logical_extent){.width = 64, .height = 64, .scale_factor = 1.0};
+    (mln_msg_logical_extent){.width = 64, .height = 64, .scale_factor = 1.0};
   options.map_mode = map_mode;
   return mln_test_create_map_with_options(runtime, &options);
 }
@@ -19,38 +19,33 @@ static void read_center_pixel(
   const mln_test_render_fixture* fixture, uint32_t width, uint32_t height,
   uint8_t out_rgba[4]
 ) {
-  mln_test_completion readback = mln_test_completion_readback();
-  MLN_TEST_OK(mln_map_read_texture(
-    fixture->map, &readback.descriptor, NULL
-  ));
-  MLN_TEST_OK(mln_test_render_fixture_finish_operation(fixture, &readback));
-  mln_texture_readback_result image = {0};
-  TEST_ASSERT_TRUE(
-    mln_test_completion_copy_value(&readback, &image, sizeof(image))
-  );
-  TEST_ASSERT_EQUAL_UINT32(width, image.info.width);
-  TEST_ASSERT_EQUAL_UINT32(height, image.info.height);
-  TEST_ASSERT_EQUAL_size_t((size_t)width * height * 4, image.data.size);
-  const uint8_t* pixels = image.data.data;
+  mln_test_rpc readback = mln_test_rpc_open();
+  const mln_msg_pixel_layout layout = mln_test_read_texture(fixture, &readback);
+  TEST_ASSERT_EQUAL_UINT32(width, layout.width);
+  TEST_ASSERT_EQUAL_UINT32(height, layout.height);
+  TEST_ASSERT_EQUAL_size_t((size_t)width * height * 4, readback.payload.size);
+  const uint8_t* pixels = readback.payload.data;
   memcpy(out_rgba, pixels + (((size_t)height / 2 * width) + width / 2) * 4, 4);
-  mln_test_completion_destroy(&readback);
+  mln_test_rpc_close(&readback);
 }
 
 static void a_static_map_renders_still_images(void) {
   mln_runtime runtime = mln_test_create_runtime();
-  mln_map map = create_map_in_mode(runtime, MLN_MAP_MODE_STATIC);
+  mln_map map = create_map_in_mode(runtime, MLN_WIRE_MAP_MODE_STATIC);
   mln_test_load_style_and_wait(map, mln_test_red_background_style_json);
   mln_test_render_fixture fixture = {0};
   TEST_ASSERT_TRUE(mln_test_render_fixture_create_offscreen(map, &fixture));
 
-  mln_test_completion still = mln_test_completion_default(0);
-  MLN_TEST_OK(mln_map_request_still_image(map, &still.descriptor, NULL));
-  MLN_TEST_OK(mln_test_render_fixture_finish_operation(&fixture, &still));
-  mln_test_completion_destroy(&still);
-  mln_render_frame_result result = {0};
+  mln_test_rpc still = mln_test_rpc_open();
+  MLN_TEST_OK(
+    mln_rpc_request_still_image(&still.client, map, still.mailbox, 1, NULL)
+  );
+  MLN_TEST_OK(mln_test_render_rpc_wait(&fixture, &still));
+  mln_test_rpc_close(&still);
+  mln_msg_frame_result result = {0};
   mln_test_render_wait_for_result_list(&fixture, 1, &result);
   TEST_ASSERT_EQUAL_UINT64(MLN_FRAME_DEMAND_TOKEN_STILL_IMAGE, result.token);
-  TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_RENDERED, result.disposition);
+  TEST_ASSERT_EQUAL_UINT32(MLN_FRAME_DISPOSITION_RENDERED, result.disposition);
   uint8_t rgba[4] = {0};
   read_center_pixel(&fixture, 64, 64, rgba);
   TEST_ASSERT_EQUAL_UINT8(255, rgba[0]);
@@ -80,32 +75,24 @@ static void a_static_map_renders_still_images(void) {
 // session resize applies without waiting for one.
 static void a_tile_map_session_resizes_between_still_images(void) {
   mln_runtime runtime = mln_test_create_runtime();
-  mln_map map = create_map_in_mode(runtime, MLN_MAP_MODE_TILE);
+  mln_map map = create_map_in_mode(runtime, MLN_WIRE_MAP_MODE_TILE);
   mln_test_load_style_and_wait(map, mln_test_red_background_style_json);
   mln_test_render_fixture fixture = {0};
   TEST_ASSERT_TRUE(mln_test_render_fixture_create_offscreen(map, &fixture));
   MLN_TEST_OK(mln_test_render_still_image(&fixture, map));
 
-  MLN_TEST_RENDER_AWAIT(
-    MLN_STATUS_OK, &fixture,
-    mln_map_resize(
-      fixture.map,
-      mln_test_render_extent(
-        fixture.map, (mln_logical_size){.width = 96, .height = 48}
-      ),
-      &completion.descriptor, NULL
-    )
-  );
+  MLN_TEST_OK(mln_test_render_resize(
+    &fixture, mln_test_render_extent(
+                fixture.map, (mln_logical_size){.width = 96, .height = 48}
+              )
+  ));
   MLN_TEST_OK(mln_test_render_still_image(&fixture, map));
   uint8_t rgba[4] = {0};
   read_center_pixel(&fixture, 96, 48, rgba);
   TEST_ASSERT_EQUAL_UINT8(255, rgba[0]);
   TEST_ASSERT_EQUAL_UINT8(0, rgba[1]);
 
-  MLN_TEST_RENDER_AWAIT(
-    MLN_STATUS_OK, &fixture,
-    mln_map_detach_target(fixture.map, &completion.descriptor, NULL)
-  );
+  MLN_TEST_OK(mln_test_map_detach_target(fixture.map));
   mln_test_render_fixture_destroy(&fixture);
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
@@ -126,7 +113,7 @@ static const mln_test_provided_resource held_tile[] = {
   {.url = tile_url,
    .held = true,
    .has_later_response = true,
-   .later_response = {.status = MLN_RESOURCE_RESPONSE_STATUS_OK}},
+   .later_response = {.metadata.outcome.kind = MLN_RESOURCE_OUTCOME_DATA}},
 };
 
 typedef struct held_tile_map {
@@ -139,7 +126,7 @@ static held_tile_map create_held_tile_map(void) {
   held_tile_map out = {.provider = mln_test_provider_create(held_tile, 1)};
   out.runtime = mln_test_create_runtime();
   mln_test_provider_install(out.runtime, out.provider);
-  out.map = create_map_in_mode(out.runtime, MLN_MAP_MODE_STATIC);
+  out.map = create_map_in_mode(out.runtime, MLN_WIRE_MAP_MODE_STATIC);
   mln_test_load_style_and_wait(out.map, MLN_BUFFER_LITERAL(tiled_style_json));
   return out;
 }
@@ -150,9 +137,8 @@ static void answer_held_tile(const held_tile_map* held) {
   const mln_test_provider_request* request =
     mln_test_provider_request_at(held->provider, tile_url, 0);
   TEST_ASSERT_NOT_NULL(request);
-  const mln_resource_response empty = {
-    .size = sizeof(mln_resource_response),
-    .status = MLN_RESOURCE_RESPONSE_STATUS_OK,
+  const mln_test_response empty = {
+    .metadata.outcome.kind = MLN_RESOURCE_OUTCOME_DATA,
   };
   mln_test_request_answer(request->handle, &empty);
 }
@@ -179,34 +165,32 @@ static void render_until_tile_requested(
 }
 
 // Copies the one frame result queued on `map`, which needs no service.
-static mln_render_frame_result drain_one_result(mln_map map) {
-  mln_render_frame_batch batch = MLN_HANDLE_NULL;
+static mln_msg_frame_result drain_one_result(mln_map map) {
+  mln_test_frame_batch* batch = NULL;
   MLN_TEST_OK(mln_test_drain_frame_results(map, &batch, NULL));
-  const mln_render_frame_batch_view view = mln_test_render_batch_view(batch);
-  TEST_ASSERT_EQUAL_size_t(1, view.result_count);
-  const mln_render_frame_result result = *mln_test_render_view_result(&view, 0);
-  mln_handle_dispose(batch, NULL);
+  TEST_ASSERT_EQUAL_size_t(1, batch->count);
+  const mln_msg_frame_result result = batch->results[0];
+  mln_test_free_frames(batch);
   return result;
 }
 
 static void a_still_image_waits_for_the_next_session(void) {
   held_tile_map held = create_held_tile_map();
-  mln_test_completion still = mln_test_completion_default(0);
-  MLN_TEST_OK(mln_map_request_still_image(held.map, &still.descriptor, NULL));
+  mln_test_rpc still = mln_test_rpc_open();
+  MLN_TEST_OK(
+    mln_rpc_request_still_image(&still.client, held.map, still.mailbox, 1, NULL)
+  );
 
   mln_test_render_fixture first = {0};
   TEST_ASSERT_TRUE(mln_test_render_fixture_create_offscreen(held.map, &first));
   render_until_tile_requested(&first, &held);
-  MLN_TEST_RENDER_AWAIT(
-    MLN_STATUS_OK, &first,
-    mln_map_detach_target(first.map, &completion.descriptor, NULL)
-  );
-  const mln_render_frame_result ended = drain_one_result(first.map);
+  MLN_TEST_OK(mln_test_map_detach_target(first.map));
+  const mln_msg_frame_result ended = drain_one_result(first.map);
   TEST_ASSERT_EQUAL_UINT64(MLN_FRAME_DEMAND_TOKEN_STILL_IMAGE, ended.token);
   TEST_ASSERT_EQUAL_UINT32(
-    MLN_RENDER_RESULT_TARGET_NOT_READY, ended.disposition
+    MLN_FRAME_DISPOSITION_TARGET_NOT_READY, ended.disposition
   );
-  TEST_ASSERT_FALSE(mln_test_completion_poll(&still));
+  TEST_ASSERT_FALSE(mln_test_rpc_received(&still));
   mln_test_render_fixture_destroy(&first);
 
   // Detach cancelled the held request, so the next session's renderer asks
@@ -214,7 +198,7 @@ static void a_still_image_waits_for_the_next_session(void) {
   mln_test_render_fixture second = {0};
   TEST_ASSERT_TRUE(mln_test_render_fixture_create_offscreen(held.map, &second));
   MLN_TEST_OK(mln_test_render_pending_still_image(&second, &still));
-  mln_test_completion_destroy(&still);
+  mln_test_rpc_close(&still);
   answer_held_tile(&held);
   mln_test_render_fixture_destroy(&second);
   destroy_held_tile_map(&held);
@@ -224,45 +208,34 @@ static void a_still_image_waits_for_the_next_session(void) {
 // the host releases one.
 static void a_barrier_ends_a_still_image_demand_until_the_next(void) {
   mln_runtime runtime = mln_test_create_runtime();
-  mln_map map = create_map_in_mode(runtime, MLN_MAP_MODE_STATIC);
+  mln_map map = create_map_in_mode(runtime, MLN_WIRE_MAP_MODE_STATIC);
   mln_test_load_style_and_wait(map, mln_test_red_background_style_json);
   mln_test_render_fixture fixture = {0};
   TEST_ASSERT_TRUE(mln_test_render_fixture_create_borrowed(map, &fixture));
   MLN_TEST_OK(mln_test_render_still_image(&fixture, map));
-  mln_render_capabilities capabilities = {
-    .size = sizeof(mln_render_capabilities)
-  };
-  MLN_TEST_OK(
-    mln_map_get_render_capabilities(fixture.map, &capabilities, NULL)
-  );
+  mln_msg_render_capabilities capabilities = {0};
+  MLN_TEST_OK(mln_test_render_capabilities(fixture.map, &capabilities, NULL));
   TEST_ASSERT_EQUAL_UINT32(2, capabilities.texture_ring_depth);
   mln_acquired_frame first = mln_test_render_and_acquire(&fixture, 1);
   mln_acquired_frame second = mln_test_render_and_acquire(&fixture, 2);
 
-  mln_test_completion still = mln_test_completion_default(0);
-  MLN_TEST_OK(mln_map_request_still_image(map, &still.descriptor, NULL));
+  mln_test_rpc still = mln_test_rpc_open();
+  MLN_TEST_OK(
+    mln_rpc_request_still_image(&still.client, map, still.mailbox, 1, NULL)
+  );
   // A read behind the request completes once the request has run and
   // submitted its demand.
-  mln_test_completion fence =
-    mln_test_completion_default(sizeof(mln_camera_query_result));
-  MLN_TEST_OK(mln_map_get_camera(map, &fence.descriptor, NULL));
-  mln_camera_query_result camera = {0};
-  MLN_TEST_OK(
-    mln_test_completion_finish_value(&fence, &camera, sizeof(camera))
-  );
-  MLN_TEST_RENDER_AWAIT(
-    MLN_STATUS_OK, &fixture,
-    mln_map_render_barrier(fixture.map, &completion.descriptor, NULL)
-  );
-  mln_render_frame_result ended = {0};
+  MLN_TEST_OK(mln_test_map_fence(map));
+  MLN_TEST_OK(mln_test_render_run(&fixture, mln_rpc_render_barrier));
+  mln_msg_frame_result ended = {0};
   mln_test_render_wait_for_result_list(&fixture, 1, &ended);
   TEST_ASSERT_EQUAL_UINT64(MLN_FRAME_DEMAND_TOKEN_STILL_IMAGE, ended.token);
-  TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_NO_UPDATE, ended.disposition);
-  TEST_ASSERT_FALSE(mln_test_completion_poll(&still));
+  TEST_ASSERT_EQUAL_UINT32(MLN_FRAME_DISPOSITION_NO_UPDATE, ended.disposition);
+  TEST_ASSERT_FALSE(mln_test_rpc_received(&still));
 
   mln_test_render_release_frame(&first);
   MLN_TEST_OK(mln_test_render_pending_still_image(&fixture, &still));
-  mln_test_completion_destroy(&still);
+  mln_test_rpc_close(&still);
   mln_test_render_release_frame(&second);
   mln_test_render_fixture_destroy(&fixture);
   mln_test_destroy_map(map);
@@ -277,38 +250,36 @@ static void host_demands_and_a_still_image_demand_never_replace_each_other(
   TEST_ASSERT_TRUE(
     mln_test_render_fixture_create_offscreen(held.map, &fixture)
   );
-  mln_test_completion still = mln_test_completion_default(0);
-  MLN_TEST_OK(mln_map_request_still_image(held.map, &still.descriptor, NULL));
+  mln_test_rpc still = mln_test_rpc_open();
+  MLN_TEST_OK(
+    mln_rpc_request_still_image(&still.client, held.map, still.mailbox, 1, NULL)
+  );
   render_until_tile_requested(&fixture, &held);
 
-  mln_frame_demand demand = {.size = sizeof(mln_frame_demand)};
-  demand.flags = MLN_FRAME_DEMAND_WAIT_FOR_UPDATE;
+  mln_msg_frame_demand demand = {0};
+  demand.mode = MLN_DEMAND_MODE_WAIT_FOR_UPDATE;
   demand.token = MLN_FRAME_DEMAND_TOKEN_STILL_IMAGE;
   MLN_TEST_STATUS(
-    MLN_STATUS_INVALID_ARGUMENT, mln_map_demand_frame(
-                                   fixture.map, &demand, MLN_TEST_DIAGNOSTIC
-                                 )
+    MLN_STATUS_INVALID_ARGUMENT,
+    mln_test_demand_frame(fixture.map, demand, MLN_TEST_DIAGNOSTIC)
   );
   TEST_ASSERT_NOT_NULL(strstr(mln_test_last_error(), "reserved"));
   demand.token = 7;
-  MLN_TEST_OK(mln_map_demand_frame(fixture.map, &demand, NULL));
+  MLN_TEST_OK(mln_test_demand_frame(fixture.map, demand, NULL));
 
   answer_held_tile(&held);
-  MLN_TEST_OK(mln_test_render_fixture_finish_operation(&fixture, &still));
-  mln_test_completion_destroy(&still);
+  MLN_TEST_OK(mln_test_render_rpc_wait(&fixture, &still));
+  mln_test_rpc_close(&still);
   // The host's demand waits for an update after the image's, which a static
   // map publishes only for its next still image, so a barrier ends its wait.
-  MLN_TEST_RENDER_AWAIT(
-    MLN_STATUS_OK, &fixture,
-    mln_map_render_barrier(fixture.map, &completion.descriptor, NULL)
-  );
-  mln_render_frame_result results[2] = {0};
+  MLN_TEST_OK(mln_test_render_run(&fixture, mln_rpc_render_barrier));
+  mln_msg_frame_result results[2] = {0};
   mln_test_render_wait_for_result_list(&fixture, 2, results);
   bool saw_still_image = false;
   bool saw_host = false;
   for (size_t index = 0; index < 2; ++index) {
     TEST_ASSERT_NOT_EQUAL_UINT32(
-      MLN_RENDER_RESULT_SUPERSEDED, results[index].disposition
+      MLN_FRAME_DISPOSITION_SUPERSEDED, results[index].disposition
     );
     saw_still_image |=
       results[index].token == MLN_FRAME_DEMAND_TOKEN_STILL_IMAGE;
@@ -322,39 +293,40 @@ static void host_demands_and_a_still_image_demand_never_replace_each_other(
 
 static void a_continuous_map_refuses_a_still_image(void) {
   mln_runtime runtime = mln_test_create_runtime();
-  mln_map map = create_map_in_mode(runtime, MLN_MAP_MODE_CONTINUOUS);
-  mln_test_completion refused = mln_test_completion_default(0);
+  mln_map map = create_map_in_mode(runtime, MLN_WIRE_MAP_MODE_CONTINUOUS);
+  mln_test_rpc refused = mln_test_rpc_open();
   MLN_TEST_STATUS(
     MLN_STATUS_INVALID_STATE,
-    mln_map_request_still_image(map, &refused.descriptor, MLN_TEST_DIAGNOSTIC)
+    mln_rpc_request_still_image(
+      &refused.client, map, refused.mailbox, 1, MLN_TEST_DIAGNOSTIC
+    )
   );
   TEST_ASSERT_NOT_NULL(
     strstr(mln_test_last_error(), "map is not in static or tile mode")
   );
-  refused.descriptor.release_user_data(refused.descriptor.user_data);
-  mln_test_completion_destroy(&refused);
+  mln_test_rpc_close(&refused);
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
 }
 
 static void map_release_cancels_the_pending_still_image(void) {
   mln_runtime runtime = mln_test_create_runtime();
-  mln_map map = create_map_in_mode(runtime, MLN_MAP_MODE_STATIC);
+  mln_map map = create_map_in_mode(runtime, MLN_WIRE_MAP_MODE_STATIC);
   mln_test_load_style_and_wait(map, mln_test_red_background_style_json);
 
   // Without a render session the first request waits for one.
-  mln_test_completion pending = mln_test_completion_default(0);
-  MLN_TEST_OK(mln_map_request_still_image(map, &pending.descriptor, NULL));
-  mln_test_completion duplicate = mln_test_completion_default(0);
-  MLN_TEST_OK(mln_map_request_still_image(map, &duplicate.descriptor, NULL));
-  MLN_TEST_STATUS(
-    MLN_STATUS_INVALID_STATE, mln_test_completion_finish(&duplicate)
+  mln_test_rpc pending = mln_test_rpc_open();
+  MLN_TEST_OK(
+    mln_rpc_request_still_image(&pending.client, map, pending.mailbox, 1, NULL)
   );
-  mln_test_completion_destroy(&duplicate);
+  mln_test_rpc duplicate = mln_test_rpc_open();
+  MLN_TEST_OK(mln_rpc_request_still_image(
+    &duplicate.client, map, duplicate.mailbox, 1, NULL
+  ));
+  MLN_TEST_STATUS(MLN_STATUS_INVALID_STATE, mln_test_rpc_finish(&duplicate));
 
   mln_test_destroy_map(map);
-  MLN_TEST_STATUS(MLN_STATUS_CANCELLED, mln_test_completion_finish(&pending));
-  mln_test_completion_destroy(&pending);
+  MLN_TEST_STATUS(MLN_STATUS_CANCELLED, mln_test_rpc_finish(&pending));
   mln_test_destroy_runtime(runtime);
 }
 
