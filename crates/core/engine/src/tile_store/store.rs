@@ -207,19 +207,20 @@ impl StoreContext {
         }
         let glyphs = self.glyphs.resolve(&needs.glyphs, &mut wait.glyphs, self.file_source.as_ref(), &self.inbox);
         let cx = LoadCx { file_source: self.file_source.as_ref(), inbox: &self.inbox };
-        let images = if self.images.request_sprites(&needs.images, &mut wait.images, &self.pool, &cx) {
-            None
-        } else {
-            self.images.resolve(&needs.images, &mut wait.images)
-        };
+        let images = self
+            .images
+            .request_sprites(&needs.images, &mut wait.images, &self.pool, &cx, &mut self.glyphs, &mut wait.glyphs)
+            .and_then(|failed| self.images.resolve(&needs.images, &mut wait.images).map(|images| (images, failed)));
         let layer_resources =
             self.layer_resources.resolve(&needs.layer_resources, &mut wait.layer_resources, &self.registry, &cx);
         self.collect_resource_events();
-        let (Some(glyphs), Some(images), Some(layer_resources)) = (glyphs, images, layer_resources) else {
+        let (Some(mut glyphs), Some((images, failed)), Some(layer_resources)) = (glyphs, images, layer_resources)
+        else {
             wait.revisions = Some((self.glyphs.revision(), self.images.revision(), self.layer_resources.revision()));
             return None;
         };
 
+        glyphs.failed.extend(failed);
         let (glyph_page, mut image_page) =
             self.atlas.pack_tile(&glyphs.glyphs, &glyphs.color_glyphs, &images.icons, &images.patterns);
         let failed_sprite = self.images.record_scales(&needs.images, &mut image_page);

@@ -56,6 +56,7 @@ gl = ["dep:mln_gl", "mln_gl?/macos"]
 # ffi/web-shaper, which its map loads only for styles with font faces.
 font-face-shaper = [
   "dep:ab_glyph_rasterizer",
+  "mln_sdf/outline",
   "dep:harfrust",
   "dep:png",
   "dep:skrifa",
@@ -131,6 +132,7 @@ i_overlay.workspace = true
 tracing.workspace = true
 mln_gfx.workspace = true
 mln_plugin.workspace = true
+mln_sdf.workspace = true
 mln_style.workspace = true
 mln_wire = { workspace = true, features = [
   "geo-types",

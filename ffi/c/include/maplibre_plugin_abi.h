@@ -461,7 +461,9 @@ typedef enum mln_plugin_guest_op : uint32_t {
   MLN_PLUGIN_GUEST_OP_FEATURE_TRANSFORM_RUN = 0x0405u,
 
   /** Parses one JSON sprite entry. Returns a JSON catalog with `assets`,
-   * an array of [name, asset] pairs, and an optional `template` asset.
+   * an array of [name, asset] pairs, an optional `template` asset, and
+   * optional `glyphs`, an array of [name, {"font": ..., "text": ...}]
+   * pairs naming a style font and text shaping to one glyph.
    * An asset has a string `url` and a string `parameters`. An empty URL
    * supplies an empty file. A template URL contains the token `{name}`. */
   MLN_PLUGIN_GUEST_OP_SPRITE_PARSE = 0x0501u,

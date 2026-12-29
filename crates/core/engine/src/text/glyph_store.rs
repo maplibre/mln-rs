@@ -1746,9 +1746,10 @@ impl GlyphStore {
     /// resolved with other faces goes ([`forget_resolved`](Self::forget_resolved)),
     /// with the faces it loaded but the device's; equal faces, as a style
     /// that loads again has, change nothing.
-    pub(crate) fn set_font_faces(&mut self, faces: Option<Arc<FontFaces>>) {
+    pub(crate) fn set_font_faces(&mut self, faces: Option<Arc<FontFaces>>) -> bool {
         let has_faces = faces.as_ref().is_some_and(|faces| !faces.is_empty());
-        if !same_font_faces(self.font_faces.as_ref(), faces.as_ref()) {
+        let changed = !same_font_faces(self.font_faces.as_ref(), faces.as_ref());
+        if changed {
             // A style's face types can be other faces' in the next style.
             let device_faces = &self.device_faces;
             let is_device = |font: GlyphFont| device_faces.iter().any(|face| face.font == font);
@@ -1761,6 +1762,17 @@ impl GlyphStore {
         if has_faces {
             self.prepare_engine();
         }
+        changed
+    }
+
+    pub(crate) fn named_face(&self, name: &str, first: char) -> Option<GlyphFont> {
+        self.font_faces
+            .as_ref()?
+            .iter()
+            .find(|face| {
+                face.name == name && !name.is_empty() && mln_style::font_face::ranges_cover(&face.ranges, first)
+            })
+            .map(|face| face.font)
     }
 
     /// Asks the engine to get ready, once.

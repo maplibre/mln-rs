@@ -688,7 +688,15 @@ pub struct SpriteAssetJson {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+pub struct SpriteGlyphJson {
+    pub font: String,
+    pub text: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
 pub struct SpriteCatalogJson {
+    #[serde(default)]
+    pub glyphs: Vec<(String, SpriteGlyphJson)>,
     #[serde(default)]
     pub assets: Vec<(String, SpriteAssetJson)>,
     pub template: Option<SpriteAssetJson>,

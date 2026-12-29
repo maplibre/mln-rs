@@ -295,6 +295,19 @@ impl GlyphMetrics {
     }
 }
 
+pub(crate) fn srgb_to_linear(c: f32) -> f32 {
+    if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+}
+
+pub(crate) fn linear_to_srgb(c: f32) -> f32 {
+    let c = c.clamp(0.0, 1.0);
+    if c <= 0.003_130_8 { c * 12.92 } else { 1.055 * c.powf(1.0 / 2.4) - 0.055 }
+}
+
+pub(crate) fn to_u8(v: f32) -> u8 {
+    (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8
+}
+
 /// A glyph's pixel data: a single-channel coverage or SDF bitmap, or a
 /// premultiplied RGBA color bitmap.
 #[derive(Clone, PartialEq, Debug, mln_wire::Wire)]
@@ -978,7 +991,7 @@ impl GlyphDependencies {
         );
     }
 
-    fn record_glyphs(
+    pub(crate) fn record_glyphs(
         &mut self,
         key: FontStackHash,
         font_stack: &[String],

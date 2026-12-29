@@ -11,12 +11,21 @@ pub struct SpriteAsset {
     pub parameters: String,
 }
 
+/// One named style font and the text that shapes to its icon.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SpriteGlyph {
+    pub font: String,
+    pub text: String,
+}
+
 /// Named images take precedence over the optional fallback. The fallback
 /// URL must contain `{name}`, replaced by one encoded path component.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SpriteCatalog {
     pub assets: Vec<(String, SpriteAsset)>,
     pub template: Option<SpriteAsset>,
+    /// Host-shaped glyphs share the style's font loader and glyph cache.
+    pub glyphs: Vec<(String, SpriteGlyph)>,
 }
 
 /// An atlas-ready image in row-major, premultiplied RGBA8. An SDF stores
@@ -42,5 +51,7 @@ pub trait SpritePlugin: Send + Sync + 'static {
 
     /// Rasterizes a requested image at 1, 2, 4 or 8 physical pixels per
     /// logical pixel. A fixed-resolution SDF can ignore `scale`.
-    fn rasterize(&self, parameters: &str, data: &[u8], scale: u8) -> Result<SpriteBitmap>;
+    fn rasterize(&self, _parameters: &str, _data: &[u8], _scale: u8) -> Result<SpriteBitmap> {
+        Err(crate::Error::unsupported("sprite type has no raster assets"))
+    }
 }

@@ -199,16 +199,25 @@ impl ImageStore {
         self.sprites.is_some()
     }
 
+    /// Once every sprite has settled, report missing font ranges alongside
+    /// those of ordinary labels so a recovered face re-lays out both.
     pub(crate) fn request_sprites(
         &mut self,
         wants: &ImageDependencies,
         wait: &mut ImageWait,
         pool: &crate::exec::pool::TaskGroup,
         cx: &crate::tile_store::layer_resources::LoadCx<'_>,
-    ) -> bool {
-        self.sprites
-            .as_mut()
-            .is_some_and(|sprites| sprites.request(wants, &self.images, &mut wait.sprite_failures, pool, cx))
+        glyphs: &mut crate::text::glyph_store::GlyphStore,
+        glyph_wait: &mut crate::text::glyph_store::GlyphWait,
+    ) -> Option<crate::text::glyph_store::GlyphRanges> {
+        let Some(sprites) = self.sprites.as_mut() else { return Some(Default::default()) };
+        let mut batch = super::glyph::Batch::default();
+        let waiting =
+            sprites.request(wants, &self.images, &mut wait.sprite_failures, pool, cx, |id, mapping, scale| {
+                batch.add(id, mapping, scale, glyphs);
+            });
+        let failed = batch.resolve(glyphs, glyph_wait, cx, sprites)?;
+        (!waiting).then_some(failed)
     }
 
     /// Tell the worker which scales its atlas answer satisfies. A failed

@@ -317,7 +317,7 @@ impl RenderOrchestrator {
         let style = &update_parameters.style;
 
         self.tile_store.glyphs().set_url(style.glyph_url());
-        self.tile_store.glyphs().set_font_faces(update_parameters.font_faces.clone());
+        let faces_changed = self.tile_store.glyphs().set_font_faces(update_parameters.font_faces.clone());
         self.tile_store.set_file_source(update_parameters.file_source.clone());
 
         // What arrived for the tiles before the sources update, so that a
@@ -350,7 +350,7 @@ impl RenderOrchestrator {
         let previous_sources_by_id =
             sources_changed.then(|| std::mem::replace(&mut self.sources_by_id, sources_by_id(style.sources())));
         let style_changed = self.style.as_ref().is_none_or(|previous| !Arc::ptr_eq(previous, style));
-        if style_changed && self.style.as_ref().is_none_or(|old| old.sprites() != style.sprites()) {
+        if faces_changed || (style_changed && self.style.as_ref().is_none_or(|old| old.sprites() != style.sprites())) {
             let changed = self.tile_store.images_mut().set_sprites(style.sprites(), &self.registry);
             if !changed.is_empty() {
                 self.tile_store.images_changed(&changed);

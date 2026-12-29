@@ -1,0 +1,7 @@
+{
+  "suites": ["."],
+  "assets": [
+    "../../../../tools/render-test/testdata/mln-rs/assets",
+    "../../../../tools/render-test/testdata/style-spec/assets"
+  ]
+}

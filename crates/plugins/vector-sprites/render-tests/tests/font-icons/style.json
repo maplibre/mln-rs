@@ -1,0 +1,123 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 320,
+      "height": 112,
+      "description": "A tinted diamond and fi ligature with halos, a palette override and a mixed foreground gradient."
+    }
+  },
+  "font-faces": {
+    "Signs": "local://glyphs/variable.ttf",
+    "Paints": [
+      {
+        "url": "local://glyphs/color.ttf",
+        "org.maplibre.mlnrs:override-colors": {
+          "0": "#ff8800"
+        }
+      }
+    ],
+    "Serif": "local://font/NotoSerifCJKjp-Regular.woff2"
+  },
+  "sprite": [
+    {
+      "id": "signs",
+      "org.maplibre.mlnrs:type": "font",
+      "org.maplibre.mlnrs:font": "Signs",
+      "org.maplibre.mlnrs:assets": {
+        "diamond": "◆"
+      }
+    },
+    {
+      "id": "letters",
+      "org.maplibre.mlnrs:type": "font",
+      "org.maplibre.mlnrs:font": "Serif",
+      "org.maplibre.mlnrs:assets": {
+        "ligature": "fi"
+      }
+    },
+    {
+      "id": "paints",
+      "org.maplibre.mlnrs:type": "font",
+      "org.maplibre.mlnrs:font": "Paints",
+      "org.maplibre.mlnrs:assets": {
+        "gradient": "Z",
+        "square": "V"
+      }
+    }
+  ],
+  "sources": {
+    "points": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "geometry": {
+              "type": "Point",
+              "coordinates": [-84, 0]
+            },
+            "properties": {
+              "icon": "signs:diamond"
+            }
+          },
+          {
+            "type": "Feature",
+            "geometry": {
+              "type": "Point",
+              "coordinates": [-28, 0]
+            },
+            "properties": {
+              "icon": "letters:ligature"
+            }
+          },
+          {
+            "type": "Feature",
+            "geometry": {
+              "type": "Point",
+              "coordinates": [28, 0]
+            },
+            "properties": {
+              "icon": "paints:square"
+            }
+          },
+          {
+            "type": "Feature",
+            "geometry": {
+              "type": "Point",
+              "coordinates": [84, 0]
+            },
+            "properties": {
+              "icon": "paints:gradient"
+            }
+          }
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "paper",
+      "type": "background",
+      "paint": {
+        "background-color": "#f1f5f9"
+      }
+    },
+    {
+      "id": "icons",
+      "type": "symbol",
+      "source": "points",
+      "layout": {
+        "icon-image": ["get", "icon"],
+        "icon-size": 2.5,
+        "icon-allow-overlap": true
+      },
+      "paint": {
+        "icon-color": "#047857",
+        "icon-halo-color": "#f59e0b",
+        "icon-halo-width": 3
+      }
+    }
+  ]
+}

@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use mln_plugin::{SpriteAsset, SpriteBitmap, SpritePlugin};
+use mln_plugin::{SpriteAsset, SpriteBitmap, SpriteGlyph, SpritePlugin};
 use mln_style::bitmap::PremultipliedImage;
 use mln_style::error::Error;
 use mln_style::hash::{HashMap, HashSet};
@@ -16,13 +16,14 @@ use crate::exec::pool::TaskGroup;
 use crate::image::image_store::{ImageDependencies, ImageMap};
 use crate::storage::resource::encode_component;
 use crate::storage::{Data, FileSourceExt as _, Request, Resource, ResponseBody};
-use crate::tile_store::inbox::TileEvent;
+use crate::tile_store::inbox::{InboxSender, TileEvent};
 use crate::tile_store::layer_resources::LoadCx;
 use crate::{Registry, log_target};
 
 struct Collection {
     plugin: Arc<dyn SpritePlugin>,
     assets: HashMap<String, SpriteAsset>,
+    glyphs: HashMap<String, SpriteGlyph>,
     template: Option<SpriteAsset>,
 }
 
@@ -100,8 +101,12 @@ impl Sprites {
                 tracing::warn!(target: log_target::STYLE, id = %sprite.id, "Sprite URL template lacks a name token");
                 continue;
             }
-            let collection =
-                Collection { plugin, assets: catalog.assets.into_iter().collect(), template: catalog.template };
+            let collection = Collection {
+                plugin,
+                assets: catalog.assets.into_iter().collect(),
+                template: catalog.template,
+                glyphs: catalog.glyphs.into_iter().collect(),
+            };
             store.collections.insert(sprite.id.clone(), collection);
         }
         store
@@ -128,6 +133,7 @@ impl Sprites {
         since: &mut Option<u64>,
         pool: &TaskGroup,
         cx: &LoadCx<'_>,
+        mut glyph: impl FnMut(&str, &SpriteGlyph, u8),
     ) -> bool {
         let since = *since.get_or_insert(self.failures);
         let mut waiting = false;
@@ -146,16 +152,15 @@ impl Sprites {
             }
             let (prefix, name) = id.split_once(':').unwrap_or(("default", id));
             let Some(collection) = self.collections.get(prefix) else { continue };
+            if let Some(mapping) = collection.glyphs.get(name) {
+                glyph(id, mapping, want.scale);
+                continue;
+            }
             let Some(asset) = collection.asset(name) else { continue };
-            let entry = self.entries.entry(id.clone()).or_insert_with(|| {
-                // Count failures too. A stream of unknown names must eventually
-                // let the store evict unused entries even if none has pixels.
-                self.bytes += id.len() + size_of::<Entry>();
-                Entry::default()
-            });
+            let plugin = Arc::clone(&collection.plugin);
+            let entry = self.entry(id);
             let token = Arc::new(());
             let pending_token = Arc::clone(&token);
-            let plugin = Arc::clone(&collection.plugin);
             let inbox = cx.inbox.clone();
             let id = id.clone();
             let scale = want.scale;
@@ -199,6 +204,26 @@ impl Sprites {
             waiting = true;
         }
         waiting
+    }
+
+    fn entry(&mut self, id: &str) -> &mut Entry {
+        self.entries.entry(id.to_owned()).or_insert_with(|| {
+            // Count failures too. A stream of unknown names must eventually
+            // let the store evict unused entries even if none has pixels.
+            self.bytes += id.len() + size_of::<Entry>();
+            Entry::default()
+        })
+    }
+
+    pub(super) fn supply_glyph(&mut self, id: String, scale: u8, bitmap: Option<SpriteBitmap>, inbox: &InboxSender) {
+        let entry = self.entry(&id);
+        let token = Arc::new(());
+        entry.pending = Some(Pending { scale, token: Arc::clone(&token), _request: None });
+        let result = bitmap
+            .ok_or_else(|| Error::failed(format!("font sprite {id} did not shape to one drawable glyph")))
+            .and_then(|bitmap| validate(id.clone(), bitmap))
+            .map(|image| (image, Arc::default()));
+        inbox.send(TileEvent::Sprite(Reply { id, token, result }));
     }
 
     /// A dropped request or a replaced style cannot publish a late result.
@@ -279,6 +304,7 @@ mod tests {
 
         fn parse(&self, _: &str) -> mln_plugin::Result<SpriteCatalog> {
             Ok(SpriteCatalog {
+                glyphs: Vec::new(),
                 assets: vec![("red".into(), SpriteAsset { url: "asset://red".into(), parameters: String::new() })],
                 template: Some(SpriteAsset {
                     url: "https://example.org/dots/{name}".into(),
@@ -330,6 +356,7 @@ mod tests {
                 &mut None,
                 &pool,
                 &LoadCx { file_source: Some(&files), inbox: inbox.sender() },
+                |_, _, _| unreachable!(),
             )
         };
         assert!(request(&mut sprites, 1));
@@ -361,7 +388,8 @@ mod tests {
                 &ImageMap::new(),
                 &mut None,
                 &pool,
-                &LoadCx { file_source: Some(&files), inbox: inbox.sender() }
+                &LoadCx { file_source: Some(&files), inbox: inbox.sender() },
+                |_, _, _| unreachable!(),
             ));
             store
         };
@@ -401,7 +429,7 @@ mod tests {
         let cx = LoadCx { file_source: Some(&files), inbox: inbox.sender() };
         let request = |sprites: &mut Sprites, scale, since: &mut Option<u64>| {
             let wants = [("icons:red".into(), ImageRequest { kind: ImageType::Icon, scale })].into_iter().collect();
-            sprites.request(&wants, &ImageMap::new(), since, &pool, &cx)
+            sprites.request(&wants, &ImageMap::new(), since, &pool, &cx, |_, _, _| unreachable!())
         };
         let mut wait = None;
         assert!(request(&mut sprites, 8, &mut wait));

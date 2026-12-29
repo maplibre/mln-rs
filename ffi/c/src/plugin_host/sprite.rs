@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use mln_plugin::{SpriteAsset, SpriteBitmap, SpriteCatalog, SpritePlugin};
+use mln_plugin::{SpriteAsset, SpriteBitmap, SpriteCatalog, SpriteGlyph, SpritePlugin};
 use mln_plugin_abi::json::{SpriteAssetJson, SpriteBitmapJson, SpriteCatalogJson};
 use mln_plugin_abi::{GuestOp, decode_json, pod};
 use mln_style::error::ErrorKind;
@@ -34,6 +34,11 @@ impl SpritePlugin for Plugin {
                 Ok(SpriteCatalog {
                     assets: catalog.assets.into_iter().map(|(name, value)| (name, asset(value))).collect(),
                     template: catalog.template.map(asset),
+                    glyphs: catalog
+                        .glyphs
+                        .into_iter()
+                        .map(|(name, g)| (name, SpriteGlyph { font: g.font, text: g.text }))
+                        .collect(),
                 })
             })
             .map_err(|error| mln_plugin::Error::native(error.message()))

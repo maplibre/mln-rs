@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use mln_plugin::{Error, Result, SpriteAsset, SpritePlugin};
-use mln_plugin_abi::json::{SpriteAssetJson, SpriteBitmapJson, SpriteCatalogJson};
+use mln_plugin_abi::json::{SpriteAssetJson, SpriteBitmapJson, SpriteCatalogJson, SpriteGlyphJson};
 use mln_plugin_abi::{GuestOp, HostOp, encode_json};
 
 use crate::convert::abi_err;
@@ -24,6 +24,11 @@ impl<P: SpritePlugin> GuestRegistration for Registration<P> {
                 let reply = SpriteCatalogJson {
                     assets: catalog.assets.into_iter().map(|(name, value)| (name, asset(value))).collect(),
                     template: catalog.template.map(asset),
+                    glyphs: catalog
+                        .glyphs
+                        .into_iter()
+                        .map(|(name, g)| (name, SpriteGlyphJson { font: g.font, text: g.text }))
+                        .collect(),
                 };
                 Ok(GuestReply::reply(encode_json(&reply).map_err(abi_err)?))
             }

@@ -223,3 +223,12 @@ should draw into it.
 Those layers draw offscreen even if no plugin reads the target. See the
 [image processing example](../crates/plugins/image-process/README.md) for a
 style that blurs the roads and draws the result back onto the map.
+
+## Sprite types
+
+A sprite array entry can select a registered provider with
+`org.maplibre.mlnrs:type`. The entry's `id` prefixes the image name in
+`icon-image` as usual. Ordinary sprite sheets can appear alongside these
+entries. The [vector sprite plugin](../crates/plugins/vector-sprites/README.md)
+provides `svg` and `font` collections with named assets, SVG URL templates and
+font ligatures. These extensions require separate plugin registration.

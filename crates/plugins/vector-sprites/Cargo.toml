@@ -1,0 +1,30 @@
+[package]
+name = "mln-rs-vector-sprites"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Opt-in SVG and font sprites for mln-rs"
+license.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+include.workspace = true
+publish = false
+
+[lib]
+name = "mln_vector_sprites"
+
+[dependencies]
+ab_glyph_rasterizer.workspace = true
+data-url.workspace = true
+mln_plugin.workspace = true
+mln_sdf = { workspace = true, features = ["outline"] }
+resvg.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+render_test.workspace = true
+
+[lints]
+workspace = true

@@ -51,3 +51,7 @@ premultiplied RGBA8 pixels. A distance field keeps its original scale.
 An image added by the app takes precedence. A failed or absent asset follows the
 usual missing-image path. The host drops pending requests when a collection is
 replaced and discards late replies. A plugin must tolerate concurrent calls.
+
+A catalog can also map names to `SpriteGlyph` values. The host shapes each
+mapping's text with its named style font and uses the resulting single glyph as
+an image. The provider needs no font access or rasterizer for these entries.

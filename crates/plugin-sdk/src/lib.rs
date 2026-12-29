@@ -24,7 +24,7 @@ pub mod transform;
 pub mod types;
 
 pub use error::{Error, Result, Status};
-pub use sprite::{SpriteAsset, SpriteBitmap, SpriteCatalog, SpritePlugin};
+pub use sprite::{SpriteAsset, SpriteBitmap, SpriteCatalog, SpriteGlyph, SpritePlugin};
 
 /// Embeds a generated Vulkan SPIR-V pack for in-tree plugins, or `None` while
 /// `tools/spirv` is generating the packs before they exist on disk.

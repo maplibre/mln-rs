@@ -20,7 +20,9 @@ use vello_common::strip_generator::{StripGenerator, StripStorage};
 use vello_common::tile::Tile;
 
 use crate::text::face::{Face, SDF_FONT_SIZE};
-use crate::text::glyph::{Glyph, GlyphBitmap, GlyphID, GlyphMetrics, GlyphPaint, PaletteIndices};
+use crate::text::glyph::{
+    Glyph, GlyphBitmap, GlyphID, GlyphMetrics, GlyphPaint, PaletteIndices, linear_to_srgb, srgb_to_linear, to_u8,
+};
 
 /// OpenType `CPAL` sentinel index meaning the application foreground color.
 const FOREGROUND_PALETTE_INDEX: u16 = 0xFFFF;
@@ -981,19 +983,6 @@ impl PaintSink for SoftwarePainter<'_> {
             }
         }
     }
-}
-
-fn srgb_to_linear(c: f32) -> f32 {
-    if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
-}
-
-fn linear_to_srgb(c: f32) -> f32 {
-    let c = c.clamp(0.0, 1.0);
-    if c <= 0.003_130_8 { c * 12.92 } else { 1.055 * c.powf(1.0 / 2.4) - 0.055 }
-}
-
-fn to_u8(v: f32) -> u8 {
-    (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8
 }
 
 fn scale_rgba(c: Rgba, s: f32) -> Rgba {

@@ -1,0 +1,24 @@
+[package]
+name = "mln-rs-sdf"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description.workspace = true
+license.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+include.workspace = true
+
+[lib]
+name = "mln_sdf"
+
+[features]
+outline = ["dep:ab_glyph_rasterizer", "dep:glam"]
+
+[dependencies]
+ab_glyph_rasterizer = { workspace = true, optional = true }
+glam = { workspace = true, optional = true }
+
+[lints]
+workspace = true
