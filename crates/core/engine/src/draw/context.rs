@@ -39,6 +39,43 @@ use crate::draw::vertex_attribute::Uniforms;
 use crate::draw::vertices::{VertexBuffer, VertexStore, Vertices};
 use crate::log_target;
 
+/// Monotonic epochs tracking external mutations to shared GPU resources in
+/// [`Context`] so meshes can skip redundant per-frame upload and bind-group
+/// validation work.
+pub(crate) struct ResourceEpochs {
+    /// Bumped when any dynamic vertex or index buffer becomes dirty, after a
+    /// failed submission (`write_dynamic_vertices_again`), or whenever
+    /// `static_upload` bumps.
+    dynamic_upload: u64,
+    /// Bumped when a non-dynamic vertex buffer is updated or an existing
+    /// texture receives a pending image/texels upload.
+    static_upload: u64,
+    /// Bumped whenever an existing texture's GPU handle, sampler state, or
+    /// pending image changes so cached mesh bind groups revalidate textures.
+    texture_binding: u64,
+}
+
+impl Default for ResourceEpochs {
+    fn default() -> Self {
+        Self { dynamic_upload: 1, static_upload: 1, texture_binding: 1 }
+    }
+}
+
+impl ResourceEpochs {
+    pub(crate) fn bump_dynamic_upload(&mut self) {
+        self.dynamic_upload = self.dynamic_upload.wrapping_add(1);
+    }
+
+    pub(crate) fn bump_static_upload(&mut self) {
+        self.static_upload = self.static_upload.wrapping_add(1);
+        self.dynamic_upload = self.dynamic_upload.wrapping_add(1);
+    }
+
+    pub(crate) fn bump_texture_binding(&mut self) {
+        self.texture_binding = self.texture_binding.wrapping_add(1);
+    }
+}
+
 /// What the renderer draws with: its device, and the stores of the
 /// textures, vertices, indexes, meshes and targets that draws share, which
 /// the GPU objects of each are made from and released with.
@@ -46,6 +83,7 @@ pub struct Context {
     style_textures: HashMap<String, style_textures::Sample>,
     device: Device,
     caps: Caps,
+    epochs: ResourceEpochs,
     global_uniform_buffers: UniformBufferArray,
     /// The sampler of each state a texture is sampled with.
     samplers: HashMap<SamplerState, SamplerId>,
@@ -104,6 +142,7 @@ impl Context {
         Context {
             device: Device::default(),
             caps,
+            epochs: ResourceEpochs::default(),
             global_uniform_buffers: UniformBufferArray::default(),
             samplers: HashMap::default(),
             shaders: HashMap::default(),
@@ -138,10 +177,39 @@ impl Context {
         &mut self.device
     }
 
+    /// Whether a GPU operation of the current frame failed.
+    #[must_use]
+    pub(crate) fn device_failed(&self) -> bool {
+        self.device.failed()
+    }
+
     /// What the backend's device allows, and how the renderer draws on it.
     #[must_use]
     pub(crate) fn caps(&self) -> &Caps {
         &self.caps
+    }
+
+    /// Epoch bumped when any dynamic buffer or shared uploadable resource changes.
+    #[inline]
+    #[must_use]
+    pub(crate) fn dynamic_upload_epoch(&self) -> u64 {
+        self.epochs.dynamic_upload
+    }
+
+    /// Epoch bumped only when a static vertex buffer or existing texture's
+    /// pending image changes.
+    #[inline]
+    #[must_use]
+    pub(crate) fn static_upload_epoch(&self) -> u64 {
+        self.epochs.static_upload
+    }
+
+    /// Epoch bumped whenever an existing texture's GPU handle, sampler, or
+    /// pending image changes.
+    #[inline]
+    #[must_use]
+    pub(crate) fn texture_binding_epoch(&self) -> u64 {
+        self.epochs.texture_binding
     }
 
     /// The channel type of a render target's color texture, which draws
@@ -323,7 +391,14 @@ impl Context {
 
     /// Replaces dynamic indexes of `handle` in place when `data` fits.
     pub(crate) fn update_indexes(&mut self, handle: &IndexBuffer, data: &[u16]) -> bool {
-        self.indexes.get_mut(handle).is_some_and(|indexes| indexes.update(data))
+        let Context { indexes, epochs, .. } = self;
+        indexes.get_mut(handle).is_some_and(|indexes| {
+            let ok = indexes.update(data);
+            if ok && indexes.needs_upload() {
+                epochs.bump_dynamic_upload();
+            }
+            ok
+        })
     }
 
     /// Writes the indexes of `handle` to a buffer, unless they have one.
@@ -372,7 +447,15 @@ impl Context {
     /// which the next upload writes over their buffer's. Returns false,
     /// leaving them be, for another number of vertices.
     pub(crate) fn update_vertices<V: bytemuck::Pod>(&mut self, buffer: &VertexBuffer, data: &[V]) -> bool {
-        self.vertices.update(buffer, data)
+        let (ok, became_dirty, was_dynamic) = self.vertices.update(buffer, data);
+        if became_dirty {
+            if was_dynamic {
+                self.epochs.bump_dynamic_upload();
+            } else {
+                self.epochs.bump_static_upload();
+            }
+        }
+        ok
     }
 
     /// Makes the next uploads of dynamic vertices write all of them, after
@@ -384,6 +467,7 @@ impl Context {
         self.vertices.write_dynamic_again();
         self.indexes.values_mut().for_each(Indexes::write_all_again);
         self.device.invalidate_uniform_writes();
+        self.epochs.bump_dynamic_upload();
     }
 
     /// The buffer of the vertices of `shared`, made of them by their first
@@ -402,7 +486,7 @@ impl Context {
     /// the returned handle lasts.
     pub(crate) fn add_texture_with(&mut self, setup: impl FnOnce(&mut TextureMut<'_>)) -> Texture {
         let mut texture = Texture2D::new();
-        setup(&mut TextureMut::new(&mut texture));
+        setup(&mut TextureMut::new(&mut texture, None));
         self.textures.add(texture, &self.device.queue)
     }
 
@@ -414,21 +498,31 @@ impl Context {
 
     /// The texture of `handle`, to set up.
     pub(crate) fn texture_mut(&mut self, handle: &Texture) -> Option<TextureMut<'_>> {
-        Some(TextureMut::new(self.textures.get_mut(handle)?))
+        let Context { textures, epochs, .. } = self;
+        Some(TextureMut::new(textures.get_mut(handle)?, Some(epochs)))
     }
 
-    /// The texture of `handle` and what changes it, or the error of a handle
-    /// without one.
-    fn texture_entry(&mut self, handle: &Texture) -> Result<(&mut Texture2D, &mut Device), GpuError> {
-        let Context { device, textures, .. } = self;
-        Ok((textures.get_mut(handle).ok_or(GpuError::UnknownId("texture"))?, device))
+    /// Runs `f` on the texture of `handle`, bumping the texture binding epoch
+    /// if its underlying GPU texture handle changed.
+    fn with_texture_entry<R>(
+        &mut self,
+        handle: &Texture,
+        f: impl FnOnce(&mut Texture2D, &mut Device) -> Result<R, GpuError>,
+    ) -> Result<R, GpuError> {
+        let Context { device, textures, epochs, .. } = self;
+        let texture = textures.get_mut(handle).ok_or(GpuError::UnknownId("texture"))?;
+        let before = texture.gpu_texture().map(|t| t.id());
+        let result = f(texture, device);
+        if texture.gpu_texture().map(|t| t.id()) != before {
+            epochs.bump_texture_binding();
+        }
+        result
     }
 
     /// Makes the backend's texture of `handle`'s size and format, unless it
     /// is made. Fails for an empty size.
     pub(crate) fn create_texture(&mut self, gpu: &mut dyn Gpu, handle: &Texture) -> Result<TextureId, GpuError> {
-        let (texture, device) = self.texture_entry(handle)?;
-        texture.create(gpu, device)
+        self.with_texture_entry(handle, |texture, device| texture.create(gpu, device))
     }
 
     /// Writes `data`, the texels of a texture of `size` in rows from the top,
@@ -442,8 +536,7 @@ impl Context {
         data: &[u8],
         size: Size,
     ) -> Result<(), GpuError> {
-        let (texture, device) = self.texture_entry(handle)?;
-        texture.upload_data(gpu, device, data, size)
+        self.with_texture_entry(handle, |texture, device| texture.upload_data(gpu, device, data, size))
     }
 
     /// Writes `data`, the texels of a region of `size` in rows from the top,
@@ -457,8 +550,7 @@ impl Context {
         x: u32,
         y: u32,
     ) -> Result<(), GpuError> {
-        let (texture, device) = self.texture_entry(handle)?;
-        texture.upload_sub_region(gpu, device, data, size, x, y)
+        self.with_texture_entry(handle, |texture, device| texture.upload_sub_region(gpu, device, data, size, x, y))
     }
 
     /// Fills the mip levels below the first of the texture of `handle`,
@@ -471,11 +563,12 @@ impl Context {
 
     /// Writes the image the texture of `handle` was given, if any.
     pub(crate) fn upload_texture(&mut self, gpu: &mut dyn Gpu, handle: &Texture) -> Result<(), GpuError> {
-        let (texture, device) = self.texture_entry(handle)?;
-        if !texture.has_image() {
-            return Ok(());
-        }
-        texture.upload(gpu, device)
+        self.with_texture_entry(handle, |texture, device| {
+            if !texture.has_image() {
+                return Ok(());
+            }
+            texture.upload(gpu, device)
+        })
     }
 
     /// What a draw binds of the texture of `handle`, through `gpu`: the
@@ -487,8 +580,13 @@ impl Context {
         handle: &Texture,
         state: Option<SamplerState>,
     ) -> Result<(TextureId, SamplerId), GpuError> {
-        let Context { device, textures, samplers, .. } = self;
-        bind(textures, samplers, device, gpu, handle, state)
+        let Context { device, textures, samplers, epochs, .. } = self;
+        let before = textures.get(handle).and_then(|t| t.gpu_texture().map(|g| g.id()));
+        let bound = bind(textures, samplers, device, gpu, handle, state)?;
+        if before != Some(bound.0) {
+            epochs.bump_texture_binding();
+        }
+        Ok(bound)
     }
 
     /// The backend's texture of the texture of `handle`, once made, which

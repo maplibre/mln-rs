@@ -19,7 +19,7 @@ use mln_gfx::color_mode::ColorMode;
 use mln_gfx::cull_face_mode::CullFaceMode;
 use mln_gfx::depth_mode::DepthMode;
 use mln_gfx::draw_mode::DrawMode;
-use mln_gfx::gfx_types::{AttributeDataType, DrawModeType, PrimitiveType};
+use mln_gfx::gfx_types::{AttributeDataType, PrimitiveType};
 use mln_gfx::gpu::{
     BindGroupEntry, BindingsDesc, BindingsId, BufferId, BufferSlice, CompileJob, DepthState, Draw, DynamicState,
     FixedState, GeometryDesc, GeometryId, Gpu, GpuError, PipelineId, PipelineKey, SamplerId, ShaderId, ShaderKey,
@@ -45,9 +45,9 @@ use crate::draw::uniform_buffer::UniformBufferArray;
 use crate::draw::upload::{self, AttributeBindingArray, AttributeSlots};
 use crate::draw::vertex::{VertexBinding, attributes_of, replace_attributes};
 use crate::draw::vertex_attribute::VertexAttributeArray;
-use crate::draw::vertices::VertexBuffer;
+use crate::draw::vertices::{VertexBuffer, Vertices};
 use crate::log_target;
-use crate::render::paint_parameters::{DrawTarget, PaintParameters};
+use crate::render::paint_parameters::DrawTarget;
 
 /// The textures a draw binds, by the slots of its program's textures.
 pub type Textures = PerTexture<Option<Texture>>;
@@ -187,22 +187,25 @@ struct VertexSlot {
     layout: VertexBufferLayout,
 }
 
-/// What a mesh's bindings were made of besides its frame's buffers: the
-/// epoch of the global uniform buffers, how often the buffers of the
-/// vertices the mesh reads as storage buffers changed, and the texture and
-/// sampler it bound at each texture slot.
-#[derive(Clone, Copy, PartialEq)]
-struct BindingsStamp {
-    global: u64,
-    storage: u64,
-    textures: PerTexture<Option<(TextureId, SamplerId)>>,
-}
+/// Maximum number of cached mesh bindings scanned linearly on cursor miss
+/// before maintaining a secondary hash index.
+const LINEAR_BINDINGS_LIMIT: usize = 16;
+
+/// Resolved `(TextureId, SamplerId)` bindings for each texture slot.
+type BoundTextures = PerTexture<Option<(TextureId, SamplerId)>>;
 
 /// The bindings a frame made of a mesh, while the mesh lasts.
 struct MeshBindings {
-    mesh: WeakShared<MeshKey>,
+    mesh_id: SimpleIdentity,
     bindings: Owned<BindingsId>,
-    stamp: BindingsStamp,
+    global_epoch: u64,
+    mesh_epoch: u64,
+    texture_epoch: u64,
+    mesh: WeakShared<MeshKey>,
+    /// Resolved texture bindings, boxed lazily only for meshes that sample
+    /// textures, and checked only when `texture_epoch` changes so unrelated
+    /// texture resizes don't rebuild unchanged GPU bind groups.
+    textures: Option<Box<BoundTextures>>,
 }
 
 /// The uniform and storage buffers that a frame's draws bind, by id, and
@@ -214,7 +217,11 @@ struct MeshBindings {
 #[derive(Default)]
 pub(crate) struct DrawBuffers {
     buffers: UniformBufferArray,
-    bindings: HashMap<SimpleIdentity, MeshBindings>,
+    /// Cached mesh bindings in draw order so steady-state frames hit on the
+    /// cursor index without hashing.
+    entries: Vec<MeshBindings>,
+    /// Secondary lookup index populated only when `entries.len() > LINEAR_BINDINGS_LIMIT`.
+    index: HashMap<SimpleIdentity, usize>,
 }
 
 impl DrawBuffers {
@@ -252,41 +259,128 @@ impl DrawBuffers {
     /// made or replaced a buffer, which they don't bind.
     fn made(&mut self, epoch: u64) {
         if self.buffers.epoch() != epoch {
-            self.bindings.clear();
+            self.entries.clear();
+            self.index.clear();
         }
     }
 
     /// Drops the bindings of the meshes that dropped.
     pub(crate) fn sweep(&mut self) {
-        self.bindings.retain(|_, made| made.mesh.is_held());
+        if self.entries.iter().all(|made| made.mesh.is_held()) {
+            return;
+        }
+        self.entries.retain(|made| made.mesh.is_held());
+        if !self.index.is_empty() {
+            self.index.clear();
+            if self.entries.len() > LINEAR_BINDINGS_LIMIT {
+                self.index.extend(self.entries.iter().enumerate().map(|(i, entry)| (entry.mesh_id, i)));
+            }
+        }
+    }
+
+    fn find(&self, id: SimpleIdentity, hint: usize) -> Option<usize> {
+        if let Some(entry) = self.entries.get(hint)
+            && entry.mesh_id == id
+        {
+            return Some(hint);
+        }
+        if self.index.is_empty() {
+            self.entries.iter().position(|entry| entry.mesh_id == id)
+        } else {
+            self.index.get(&id).copied()
+        }
+    }
+
+    fn remove_entry(&mut self, idx: usize) {
+        let removed = self.entries.swap_remove(idx);
+        if !self.index.is_empty() {
+            self.index.remove(&removed.mesh_id);
+            if let Some(moved) = self.entries.get(idx) {
+                self.index.insert(moved.mesh_id, idx);
+            }
+        }
     }
 
     /// The bindings of what `mesh`'s shader, `shader_id` on `gpu`, reads of
     /// the context's global buffers, the frame's buffers, and the mesh's
     /// textures and vertices read as storage buffers, made again where one
     /// of them changed since the frame last drew the mesh.
+    #[inline]
     fn bindings(
         &mut self,
         gpu: &mut dyn Gpu,
         context: &mut Context,
         mesh: &DrawObjects,
         shader_id: ShaderId,
+        cursor: &mut usize,
     ) -> Result<BindingsId, GpuError> {
-        let program = mesh.shader.program();
-        let mut textures = PerTexture::default();
-        for slot in sampled_slots(program) {
-            if let Some(texture) = mesh.textures[slot].as_ref() {
-                textures[slot] = Some(context.texture_binding(gpu, texture, mesh.samplers[slot])?);
-            }
-        }
-        let global = context.global_uniform_buffers();
-        let stamp = BindingsStamp { global: global.epoch(), storage: mesh.storage_epoch, textures };
-        if let Some(made) = self.bindings.get(&mesh.id)
-            && made.stamp == stamp
+        let global_epoch = context.global_uniform_buffers().epoch();
+        let texture_epoch = if mesh.has_textures { context.texture_binding_epoch() } else { 0 };
+        if let Some(made) = self.entries.get(*cursor)
+            && made.mesh_id == mesh.id
+            && made.global_epoch == global_epoch
+            && made.mesh_epoch == mesh.bindings_epoch
+            && made.texture_epoch == texture_epoch
         {
+            *cursor += 1;
             return Ok(made.bindings.id());
         }
-        self.bindings.remove(&mesh.id);
+        self.bindings_slow(gpu, context, mesh, shader_id, global_epoch, texture_epoch, cursor)
+    }
+
+    #[cold]
+    #[expect(clippy::too_many_arguments, reason = "cold slow path split from DrawBuffers::bindings")]
+    fn bindings_slow(
+        &mut self,
+        gpu: &mut dyn Gpu,
+        context: &mut Context,
+        mesh: &DrawObjects,
+        shader_id: ShaderId,
+        global_epoch: u64,
+        texture_epoch: u64,
+        cursor: &mut usize,
+    ) -> Result<BindingsId, GpuError> {
+        let entry_idx = self.find(mesh.id, *cursor);
+        if let Some(idx) = entry_idx {
+            let made = &self.entries[idx];
+            if made.global_epoch == global_epoch
+                && made.mesh_epoch == mesh.bindings_epoch
+                && made.texture_epoch == texture_epoch
+            {
+                *cursor = idx + 1;
+                return Ok(made.bindings.id());
+            }
+        }
+
+        let program = mesh.shader.program();
+        let mut textures = PerTexture::default();
+        let mut any_texture = false;
+        if mesh.has_textures {
+            for slot in sampled_slots(program) {
+                if let Some(texture) = mesh.textures[slot].as_ref() {
+                    textures[slot] = Some(context.texture_binding(gpu, texture, mesh.samplers[slot])?);
+                    any_texture = true;
+                }
+            }
+        }
+        // Re-read after `texture_binding`, which may have created a GPU texture
+        // and bumped the epoch on first use.
+        let texture_epoch = if mesh.has_textures { context.texture_binding_epoch() } else { 0 };
+
+        if let Some(idx) = entry_idx {
+            let made = &mut self.entries[idx];
+            let same_textures = match &made.textures {
+                Some(prev) => any_texture && **prev == textures,
+                None => !any_texture,
+            };
+            if made.global_epoch == global_epoch && made.mesh_epoch == mesh.bindings_epoch && same_textures {
+                made.texture_epoch = texture_epoch;
+                *cursor = idx + 1;
+                return Ok(made.bindings.id());
+            }
+        }
+
+        let global = context.global_uniform_buffers();
         let mut entries = Entries::new();
         for id in BlockBinding::all() {
             // The frame's buffer wins over the global one.
@@ -308,19 +402,52 @@ impl DrawBuffers {
                 held.push(vertices.held());
             }
         }
-        for (slot, binding) in textures.iter() {
-            if let &Some((texture, sampler)) = binding {
-                entries.push(BindGroupEntry::Texture { slot, texture, sampler });
+        if any_texture {
+            for (slot, binding) in textures.iter() {
+                if let &Some((texture, sampler)) = binding {
+                    entries.push(BindGroupEntry::Texture { slot, texture, sampler });
+                }
             }
+            held.extend(
+                sampled_slots(program)
+                    .filter_map(|slot| context.gpu_texture(mesh.textures[slot].as_ref()?).cloned().map(Held::Texture)),
+            );
         }
-        held.extend(
-            sampled_slots(program)
-                .filter_map(|slot| context.gpu_texture(mesh.textures[slot].as_ref()?).cloned().map(Held::Texture)),
-        );
-        let bindings =
-            gpu.create_bindings(&BindingsDesc { label: program.name, shader: shader_id, entries: entries.as_slice() })?;
-        let made = MeshBindings { mesh: mesh.handle.clone(), bindings: context.own(bindings, held), stamp };
-        self.bindings.insert(mesh.id, made);
+        let bindings = match gpu.create_bindings(&BindingsDesc {
+            label: program.name,
+            shader: shader_id,
+            entries: entries.as_slice(),
+        }) {
+            Ok(bindings) => bindings,
+            Err(error) => {
+                if let Some(idx) = entry_idx {
+                    self.remove_entry(idx);
+                }
+                return Err(error);
+            }
+        };
+        let made = MeshBindings {
+            mesh_id: mesh.id,
+            bindings: context.own(bindings, held),
+            global_epoch,
+            mesh_epoch: mesh.bindings_epoch,
+            texture_epoch,
+            mesh: mesh.handle.clone(),
+            textures: any_texture.then(|| Box::new(textures)),
+        };
+        if let Some(idx) = entry_idx {
+            self.entries[idx] = made;
+            *cursor = idx + 1;
+        } else {
+            let idx = self.entries.len();
+            self.entries.push(made);
+            if !self.index.is_empty() {
+                self.index.insert(mesh.id, idx);
+            } else if self.entries.len() > LINEAR_BINDINGS_LIMIT {
+                self.index.extend(self.entries.iter().enumerate().map(|(i, entry)| (entry.mesh_id, i)));
+            }
+            *cursor = idx + 1;
+        }
         Ok(bindings)
     }
 
@@ -333,8 +460,10 @@ impl DrawBuffers {
         mesh: &Mesh,
     ) -> Result<BindingsId, GpuError> {
         let objects = context.take_mesh(mesh).ok_or(GpuError::UnknownId("mesh"))?;
-        let bound =
-            context.shader(gpu, &objects.shader).and_then(|shader| self.bindings(gpu, context, &objects, shader));
+        let mut cursor = 0;
+        let bound = context
+            .shader(gpu, &objects.shader)
+            .and_then(|shader| self.bindings(gpu, context, &objects, shader, &mut cursor));
         context.put_mesh(mesh, objects);
         bound
     }
@@ -342,14 +471,13 @@ impl DrawBuffers {
     /// How many meshes the frame keeps bindings of.
     #[cfg(test)]
     pub(crate) fn bound_meshes(&self) -> usize {
-        self.bindings.len()
+        self.entries.len()
     }
 }
 
 /// What, besides the draw's own state, a draw's pipeline depends on.
 #[derive(Clone, Copy, PartialEq)]
 struct PipelineVariant {
-    primitive: DrawModeType,
     depth: DepthState,
     stencil: StencilState,
     targets: TargetFormats,
@@ -358,9 +486,10 @@ struct PipelineVariant {
 /// One draw of a mesh among its group's: its index there, at which shaders
 /// read its entries in the group's storage buffers, and the mesh's ranges
 /// it draws, `None` for all of them.
-pub(crate) struct DrawAt {
+#[derive(Clone, Copy)]
+pub(crate) struct DrawAt<'a> {
     pub(crate) global_index: u32,
-    pub(crate) ranges: Option<Range<usize>>,
+    pub(crate) ranges: Option<&'a Range<usize>>,
 }
 
 /// Geometry drawn with one program, and the GPU objects that draw it: its
@@ -392,14 +521,31 @@ pub(crate) struct DrawObjects {
     instance_slots_of: AttributeSlots,
     /// The textures it binds, by slot.
     textures: Textures,
+    /// Whether any slot in `textures` holds a texture.
+    has_textures: bool,
     /// The states it samples them with, by slot, in place of the textures'
     /// own.
     samplers: PerTexture<Option<SamplerState>>,
     /// The vertices the shader reads as storage buffers, each with the
     /// buffer id it binds at and its buffer as of the last upload.
     storage_vertices: Vec<(VerticesBinding, VertexBuffer, Option<BufferId>)>,
-    /// How often a buffer of `storage_vertices` changed.
-    storage_epoch: u64,
+    /// Incremented whenever the mesh's own bind-group inputs (storage buffers,
+    /// shader defines, texture handles, or sampler overrides) change.
+    bindings_epoch: u64,
+    /// Whether the mesh itself changed or has not yet completed a clean upload.
+    upload_dirty: bool,
+    /// Whether any vertex, instance, storage, or index buffer read by this
+    /// mesh is dynamic.
+    has_dynamic_buffers: bool,
+    /// Whether `indexes` is a dynamic index buffer.
+    has_dynamic_indexes: bool,
+    /// The context upload epoch (`dynamic_upload_epoch` when
+    /// `has_dynamic_buffers`, else `static_upload_epoch`) at the last clean
+    /// upload.
+    uploaded_epoch: u64,
+    /// Cached GPU buffer ID of `indexes` once uploaded; cleared on
+    /// `replace_indexes`.
+    uploaded_index_buffer: Option<BufferId>,
     color_mode: ColorMode,
     cull_face_mode: CullFaceMode,
 
@@ -415,8 +561,8 @@ pub(crate) struct DrawObjects {
     /// The context's shader of the draw's, once it drew.
     shader_id: Option<ShaderId>,
     /// The pipelines it drew with, for its shader, `pipeline_layouts`, color
-    /// and cull modes as they are.
-    pipelines: Vec<(PipelineVariant, PipelineId)>,
+    /// and cull modes as they are. Inline for the common 1-2 variants.
+    pipelines: SmallVec<[(PipelineVariant, PipelineId); 2]>,
     /// The vertex buffer layouts of the vertex slots the pipelines were made
     /// for.
     pipeline_layouts: Vec<VertexBufferLayout>,
@@ -447,6 +593,7 @@ impl DrawObjects {
         textures: Textures,
     ) -> Self {
         let DrawGeometry { vertices, vertex_count, mode, indexes, ranges, instances } = geometry;
+        let has_textures = textures.iter().any(|(_, texture)| texture.is_some());
         DrawObjects {
             id: SimpleIdentity::new(),
             handle: WeakShared::default(),
@@ -458,9 +605,15 @@ impl DrawObjects {
             vertex_slots_of: AttributeSlots::default(),
             instance_slots_of: AttributeSlots::default(),
             textures,
+            has_textures,
             samplers: PerTexture::default(),
             storage_vertices: Vec::new(),
-            storage_epoch: 0,
+            bindings_epoch: 0,
+            upload_dirty: true,
+            has_dynamic_buffers: false,
+            has_dynamic_indexes: false,
+            uploaded_epoch: 0,
+            uploaded_index_buffer: None,
             color_mode,
             cull_face_mode,
             mode,
@@ -471,27 +624,46 @@ impl DrawObjects {
             instance_bindings: Vec::new(),
             vertex_slots: None,
             shader_id: None,
-            pipelines: Vec::new(),
+            pipelines: SmallVec::new(),
             pipeline_layouts: Vec::new(),
             geometry: None,
         }
     }
 
+    /// Whether this mesh's buffers and textures are already uploaded for the
+    /// given context upload epochs and need no work in [`upload`](Self::upload).
+    #[inline]
+    #[must_use]
+    pub(crate) fn is_upload_clean(&self, dynamic_epoch: u64, static_epoch: u64) -> bool {
+        if self.upload_dirty {
+            return false;
+        }
+        let target_epoch = if self.has_dynamic_buffers { dynamic_epoch } else { static_epoch };
+        self.uploaded_epoch == target_epoch
+    }
+
     /// Uploads the indexes, vertex attributes, vertices read as storage
     /// buffers and textures, where they changed since the last upload.
     pub(crate) fn upload(&mut self, gpu: &mut dyn Gpu, context: &mut Context) {
+        if self.is_upload_clean(context.dynamic_upload_epoch(), context.static_upload_epoch()) {
+            return;
+        }
         if let Err(error) = self.upload_in(gpu, context) {
             context.fail(format!("Uploading {} failed: {error}", self.shader.program().name));
         }
     }
 
     fn upload_in(&mut self, gpu: &mut dyn Gpu, context: &mut Context) -> Result<(), GpuError> {
+        let was_dirty = self.upload_dirty;
         let program = self.shader.program();
-        if self.indexes.buffer(context).is_none() && self.indexes.len(context) == 0 {
-            debug_assert!(false, "a draw of {} has no index data", program.name);
-            return Ok(());
+        if self.uploaded_index_buffer.is_none() || self.has_dynamic_indexes || was_dirty {
+            if self.indexes.buffer(context).is_none() && self.indexes.len(context) == 0 {
+                debug_assert!(false, "a draw of {} has no index data", program.name);
+                return Ok(());
+            }
+            self.indexes.upload(gpu, context)?;
+            self.uploaded_index_buffer = self.indexes.buffer(context);
         }
-        self.indexes.upload(gpu, context)?;
 
         // An attribute binds again where its array changed, or where the
         // upload writes what it reads, which may be new. A failed upload
@@ -551,14 +723,38 @@ impl DrawObjects {
             let buffer = context.upload_vertices(gpu, vertices)?;
             if *bound != buffer {
                 *bound = buffer;
-                self.storage_epoch += 1;
+                self.bindings_epoch += 1;
             }
         }
 
-        for texture in self.textures.iter().filter_map(|(_, texture)| texture.as_ref()) {
-            if let Err(error) = context.upload_texture(gpu, texture) {
-                context.fail(format!("Uploading a texture failed: {error}"));
+        let mut all_uploaded = self.uploaded_index_buffer.is_some();
+        if self.has_textures {
+            for texture in self.textures.iter().filter_map(|(_, texture)| texture.as_ref()) {
+                if let Err(error) = context.upload_texture(gpu, texture) {
+                    all_uploaded = false;
+                    context.fail(format!("Uploading a texture failed: {error}"));
+                }
             }
+        }
+
+        if was_dirty {
+            self.has_dynamic_indexes = self.indexes.is_dynamic(context);
+            self.has_dynamic_buffers = self.has_dynamic_indexes
+                || upload::has_dynamic_vertices(context, &self.vertex_attributes, &self.vertex_slots_of)
+                || self
+                    .instance_attributes
+                    .as_ref()
+                    .is_some_and(|attrs| upload::has_dynamic_vertices(context, attrs, &self.instance_slots_of))
+                || self
+                    .storage_vertices
+                    .iter()
+                    .any(|(_, vertices, _)| context.vertices(vertices).is_some_and(Vertices::is_dynamic));
+        }
+
+        if all_uploaded {
+            self.upload_dirty = false;
+            self.uploaded_epoch =
+                if self.has_dynamic_buffers { context.dynamic_upload_epoch() } else { context.static_upload_epoch() };
         }
 
         Ok(())
@@ -570,40 +766,47 @@ impl DrawObjects {
         self.shader.program()
     }
 
-    /// Draws the ranges `at` selects into `parameters`' open pass on `gpu`,
+    /// Draws the ranges `at` selects into `target`'s open pass on `gpu`,
     /// the context's, with `depth_mode` and `stencil_mode`, binding the
     /// buffers of the draws in `frame`. Returns whether it didn't fail; a
     /// draw that fails fails the frame
     /// ([`Context::fail`](crate::draw::context::Context::fail)).
+    #[expect(clippy::too_many_arguments, reason = "hot draw dispatch passes per-group state by value/ref")]
     pub(crate) fn draw(
         &mut self,
         gpu: &mut dyn Gpu,
-        parameters: &mut PaintParameters<'_>,
+        context: &mut Context,
+        target: DrawTarget,
         frame: &mut DrawBuffers,
+        bindings_cursor: &mut usize,
         depth_mode: DepthMode,
         stencil_mode: StencilMode,
-        at: DrawAt,
+        at: DrawAt<'_>,
     ) -> bool {
-        let drawn = self.draw_in(gpu, parameters, frame, depth_mode, stencil_mode, at);
+        let drawn = self.draw_in(gpu, context, target, frame, bindings_cursor, depth_mode, stencil_mode, at);
         if let Err(error) = &drawn {
-            parameters.context.fail(format!("Drawing {} failed: {error}", self.shader.program().name));
+            context.fail(format!("Drawing {} failed: {error}", self.shader.program().name));
         }
         drawn.is_ok()
     }
 
     /// The shader the objects draw with, made through `gpu` on first use.
+    #[inline]
     fn shader_id(&mut self, gpu: &mut dyn Gpu, context: &mut Context) -> Result<ShaderId, GpuError> {
         match self.shader_id {
             Some(id) => Ok(id),
-            None => Ok(*self.shader_id.insert(context.shader(gpu, &self.shader)?)),
+            None => self.resolve_shader_id(gpu, context),
         }
     }
 
-    /// The pipeline the objects drew with in `variant`, or the key of the
-    /// one they draw with there, of the shader `shader_id`. Makes the vertex
-    /// slots of their bindings on first use; new buffers in the layouts of
-    /// the old ones keep the pipelines.
-    fn pipeline_key(&mut self, shader_id: ShaderId, variant: PipelineVariant) -> Result<PipelineId, PipelineKey> {
+    #[cold]
+    fn resolve_shader_id(&mut self, gpu: &mut dyn Gpu, context: &mut Context) -> Result<ShaderId, GpuError> {
+        Ok(*self.shader_id.insert(context.shader(gpu, &self.shader)?))
+    }
+
+    /// Populates `vertex_slots` from current attribute bindings when invalidated;
+    /// new buffers in the layouts of the old ones keep cached pipelines.
+    fn ensure_vertex_slots(&mut self) {
         if self.vertex_slots.is_none() {
             let slots = vertex_slots(self.shader.program(), &self.attribute_bindings, &self.instance_bindings);
             let layouts = slots.iter().map(|slot| &slot.layout);
@@ -613,24 +816,54 @@ impl DrawObjects {
             }
             self.vertex_slots = Some(slots);
         }
-        if let Some(&(_, id)) = self.pipelines.iter().find(|(cached, _)| *cached == variant) {
-            return Ok(id);
-        }
-        Err(PipelineKey {
+    }
+
+    fn make_pipeline_key(&self, shader_id: ShaderId, variant: PipelineVariant) -> PipelineKey {
+        PipelineKey {
             shader: shader_id,
             vertex_buffers: self.pipeline_layouts.clone(),
-            state: fixed_state(variant, &self.color_mode, self.cull_face_mode),
+            state: fixed_state(self.mode.kind, variant, &self.color_mode, self.cull_face_mode),
             targets: variant.targets,
-        })
+        }
+    }
+
+    #[cold]
+    fn resolve_pipeline(
+        &mut self,
+        gpu: &mut dyn Gpu,
+        context: &mut Context,
+        shader_id: ShaderId,
+        variant: PipelineVariant,
+    ) -> Result<PipelineId, GpuError> {
+        self.ensure_vertex_slots();
+        if let Some(pos) = self.pipelines.iter().position(|(cached, _)| *cached == variant) {
+            let id = self.pipelines[pos].1;
+            if pos > 0 {
+                self.pipelines.swap(0, pos);
+            }
+            return Ok(id);
+        }
+        let key = self.make_pipeline_key(shader_id, variant);
+        let id = context.pipeline(gpu, &key)?;
+        self.pipelines.push((variant, id));
+        let last = self.pipelines.len() - 1;
+        if last > 0 {
+            self.pipelines.swap(0, last);
+        }
+        Ok(id)
     }
 
     /// Only triangles have faces. Some backends can cull just one side,
     /// so discard fully culled triangles before making a pipeline.
-    fn draws_nothing(&self, ranges: Option<&Range<usize>>) -> bool {
-        (self.cull_face_mode.enabled
+    #[inline]
+    fn fully_culled(&self) -> bool {
+        self.cull_face_mode.enabled
             && self.cull_face_mode.side == CullFaceSideType::FrontAndBack
-            && self.mode.primitive_type() == PrimitiveType::Triangle)
-            || selected(&self.ranges, ranges).iter().all(|range| range.index_count == 0)
+            && self.mode.primitive_type() == PrimitiveType::Triangle
+    }
+
+    fn draws_nothing(&self, ranges: Option<&Range<usize>>) -> bool {
+        self.fully_culled() || selected(&self.ranges, ranges).iter().all(|range| range.index_count == 0)
     }
 
     /// Starts compiling, through `gpu`, the pipeline the objects would draw
@@ -649,68 +882,72 @@ impl DrawObjects {
             return Ok(());
         }
         let shader_id = self.shader_id(gpu, context)?;
-        let variant = PipelineVariant {
-            primitive: self.mode.kind,
-            depth: pass.depth,
-            stencil: pass.stencil,
-            targets: pass.targets,
-        };
-        if let Err(key) = self.pipeline_key(shader_id, variant)
-            && let Some(id) = context.prepare_pipeline(gpu, key, spawn)
-        {
-            self.pipelines.push((variant, id));
+        let variant = PipelineVariant { depth: pass.depth, stencil: pass.stencil, targets: pass.targets };
+        self.ensure_vertex_slots();
+        if !self.pipelines.iter().any(|(cached, _)| *cached == variant) {
+            let key = self.make_pipeline_key(shader_id, variant);
+            if let Some(id) = context.prepare_pipeline(gpu, key, spawn) {
+                self.pipelines.push((variant, id));
+            }
         }
         Ok(())
     }
 
+    #[cold]
+    fn resolve_index_buffer(&mut self, context: &Context) -> Result<BufferId, GpuError> {
+        if let Some(id) = self.indexes.buffer(context) {
+            self.uploaded_index_buffer = Some(id);
+            return Ok(id);
+        }
+        // Only a failed upload, which failed the frame, leaves a draw
+        // without its indexes.
+        debug_assert!(
+            context.device_failed(),
+            "a draw of {} draws indexes it didn't upload",
+            self.shader.program().name
+        );
+        Err(GpuError::Invalid("its indexes aren't uploaded".to_owned()))
+    }
+
+    #[expect(clippy::too_many_arguments, reason = "hot draw dispatch passes per-group state by value/ref")]
     fn draw_in(
         &mut self,
         gpu: &mut dyn Gpu,
-        parameters: &mut PaintParameters<'_>,
+        context: &mut Context,
+        target: DrawTarget,
         frame: &mut DrawBuffers,
+        bindings_cursor: &mut usize,
         depth_mode: DepthMode,
         stencil_mode: StencilMode,
-        at: DrawAt,
+        at: DrawAt<'_>,
     ) -> Result<(), GpuError> {
         let DrawAt { global_index, ranges: at_ranges } = at;
-        let Some(DrawTarget { targets, scissor }) = parameters.draw_target() else {
-            return Ok(());
-        };
-        let context = &mut *parameters.context;
-        let Some(index_buffer) = self.indexes.buffer(context) else {
-            // Only a failed upload, which failed the frame, leaves a draw
-            // without its indexes.
-            debug_assert!(
-                context.device().failed(),
-                "a draw of {} draws indexes it didn't upload",
-                self.shader.program().name
-            );
-            return Err(GpuError::Invalid("its indexes aren't uploaded".to_owned()));
+        let index_buffer = match self.uploaded_index_buffer {
+            Some(id) => id,
+            None => self.resolve_index_buffer(context)?,
         };
 
-        if self.draws_nothing(at_ranges.as_ref()) {
+        if self.fully_culled() || selected(&self.ranges, at_ranges).iter().all(|range| range.index_count == 0) {
             return Ok(());
         }
         let shader_id = self.shader_id(gpu, context)?;
         let mode = self.mode;
         let variant = PipelineVariant {
-            primitive: mode.kind,
             depth: DepthState::from(&depth_mode),
             stencil: StencilState::from(&stencil_mode),
-            targets,
+            targets: target.targets,
         };
-        let pipeline = match self.pipeline_key(shader_id, variant) {
-            Ok(id) => id,
-            Err(key) => {
-                let id = context.pipeline(gpu, &key)?;
-                self.pipelines.push((variant, id));
-                id
-            }
+        let pipeline = if self.vertex_slots.is_some()
+            && let Some(&(_, id)) = self.pipelines.first().filter(|(cached, _)| *cached == variant)
+        {
+            id
+        } else {
+            self.resolve_pipeline(gpu, context, shader_id, variant)?
         };
-        let ranges = selected(&self.ranges, at_ranges.as_ref());
         // After the pipeline, as bindings can cost less after one
         // (`Gpu::create_bindings`).
-        let bindings = frame.bindings(gpu, context, self, shader_id)?;
+        let bindings = frame.bindings(gpu, context, self, shader_id, bindings_cursor)?;
+        let ranges = selected(&self.ranges, at_ranges);
         let Some(slots) = &self.vertex_slots else {
             return Err(GpuError::Invalid("its vertex slots aren't made".to_owned()));
         };
@@ -718,32 +955,30 @@ impl DrawObjects {
             Some((indices, geometries)) if *indices == index_buffer => geometries,
             geometry => &mut geometry.insert((index_buffer, SmallVec::new())).1,
         };
+        let line_width = if mode.primitive_type() == PrimitiveType::Line { mode.size } else { 1.0 };
         let dynamic = DynamicState {
             depth_range: depth_mode.range,
-            scissor,
+            scissor: target.scissor,
             stencil_reference: stencil_mode.ref_,
             blend_constant: self.color_mode.blend_color,
-            line_width: 1.0,
+            line_width,
         };
         let mut draws = 0u32;
         for range in ranges {
             if range.index_count == 0 {
                 continue;
             }
-            let line_width = if mode.primitive_type() == PrimitiveType::Line { mode.size } else { 1.0 };
             let (start, base_vertex) = segment_start(range.base_vertex)?;
-            let geometry = if let Some((_, geometry)) = geometries.iter().find(|(at, _)| *at == start) {
+            let geometry = if let Some((_, geometry)) = geometries.first().filter(|(at, _)| *at == start) {
                 geometry.id()
             } else {
-                let geometry = segment_geometry(
+                resolve_segment_geometry(
+                    geometries,
                     gpu,
                     context,
                     GeometryParts { shader: shader_id, slots, index_buffer, index_held: self.indexes.held() },
                     start,
-                )?;
-                let id = geometry.id();
-                geometries.push((start, geometry));
-                id
+                )?
             };
             gpu.draw(&Draw {
                 pipeline,
@@ -755,7 +990,7 @@ impl DrawObjects {
                 first_instance: range.first_instance,
                 instance_count: range.instance_count,
                 global_index,
-                dynamic: DynamicState { line_width, ..dynamic },
+                dynamic,
             })?;
             draws += 1;
         }
@@ -768,6 +1003,7 @@ impl DrawObjects {
     /// whose buffers a change may drop.
     pub(crate) fn vertex_attributes_mut(&mut self) -> &mut VertexAttributeArray {
         self.vertex_attributes_changed = true;
+        self.upload_dirty = true;
         if self.vertex_attributes.has_own() {
             self.geometry = None;
         }
@@ -783,6 +1019,7 @@ impl DrawObjects {
             None => (&mut self.vertex_attributes, &mut self.vertex_attributes_changed),
         };
         *changed = true;
+        self.upload_dirty = true;
         if attributes.has_own() {
             self.geometry = None;
         }
@@ -798,7 +1035,8 @@ impl DrawObjects {
         if let Some(vertices) = vertices {
             self.storage_vertices.push((id, vertices, None));
         }
-        self.storage_epoch += 1;
+        self.upload_dirty = true;
+        self.bindings_epoch += 1;
     }
 
     /// The buffer the draws bind as the storage buffer `id`, of the
@@ -826,13 +1064,19 @@ impl DrawObjects {
         let bound = &mut self.textures[slot];
         if bound.as_ref() != texture {
             *bound = texture.cloned();
+            self.has_textures = self.textures.iter().any(|(_, t)| t.is_some());
+            self.upload_dirty = true;
+            self.bindings_epoch += 1;
         }
     }
 
     /// Samples the texture at its program's texture slot `slot` with
     /// `state`, or with the texture's own state with `None`.
     pub(crate) fn set_sampler(&mut self, slot: TextureSlot, state: Option<SamplerState>) {
-        self.samplers[slot] = state;
+        if self.samplers[slot] != state {
+            self.samplers[slot] = state;
+            self.bindings_epoch += 1;
+        }
     }
 
     /// Replaces the indexes and the ranges drawn of them.
@@ -842,6 +1086,8 @@ impl DrawObjects {
         }
         self.indexes = indexes;
         self.ranges = ranges;
+        self.uploaded_index_buffer = None;
+        self.upload_dirty = true;
     }
 
     /// Culls faces as `cull_face_mode` says from the next draw on.
@@ -879,7 +1125,8 @@ impl DrawObjects {
         self.shader_id = None;
         self.pipelines.clear();
         self.geometry = None;
-        self.storage_epoch += 1;
+        self.upload_dirty = true;
+        self.bindings_epoch += 1;
     }
 }
 
@@ -1001,6 +1248,11 @@ impl Mesh {
 
     /// See `DrawObjects::upload`.
     pub(crate) fn upload(&self, gpu: &mut dyn Gpu, context: &mut Context) {
+        if context.mesh(self).is_some_and(|objects| {
+            objects.is_upload_clean(context.dynamic_upload_epoch(), context.static_upload_epoch())
+        }) {
+            return;
+        }
         self.update(context, |objects, context| objects.upload(gpu, context));
     }
 
@@ -1119,9 +1371,31 @@ fn selected<'a>(ranges: &'a [DrawRange], selection: Option<&Range<usize>>) -> &'
     }
 }
 
-fn fixed_state(variant: PipelineVariant, color_mode: &ColorMode, cull: CullFaceMode) -> FixedState {
+#[cold]
+fn resolve_segment_geometry(
+    geometries: &mut SmallVec<[SegmentGeometry; 1]>,
+    gpu: &mut dyn Gpu,
+    context: &Context,
+    parts: GeometryParts<'_>,
+    start: usize,
+) -> Result<GeometryId, GpuError> {
+    if let Some((_, geometry)) = geometries.iter().find(|(at, _)| *at == start) {
+        return Ok(geometry.id());
+    }
+    let geometry = segment_geometry(gpu, context, parts, start)?;
+    let id = geometry.id();
+    geometries.push((start, geometry));
+    Ok(id)
+}
+
+fn fixed_state(
+    primitive: mln_gfx::gfx_types::DrawModeType,
+    variant: PipelineVariant,
+    color_mode: &ColorMode,
+    cull: CullFaceMode,
+) -> FixedState {
     FixedState {
-        primitive: variant.primitive,
+        primitive,
         cull,
         blend: color_mode.blend_function,
         color_mask: color_mode.mask,

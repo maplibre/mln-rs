@@ -1,8 +1,20 @@
 use mln_gfx::gpu::{BufferUsage, Gpu};
-use mln_gfx::shaders::bindings::{BlockBinding, PerBlock};
+use mln_gfx::shaders::bindings::{BUFFER_IDS, BlockBinding, PerBlock};
 
 use crate::draw::buffer::Buffer;
 use crate::draw::resources::Device;
+
+/// Compares two byte slices 16 bytes at a time so Wasm avoids a byte-at-a-time
+/// `memcmp` call on uniform blocks and dynamic index buffers.
+pub(crate) fn bytes_equal(a: &[u8], b: &[u8]) -> bool {
+    const WORD: usize = size_of::<u128>();
+    if a.len() != b.len() {
+        return false;
+    }
+    let (a_chunks, a_tail) = a.as_chunks::<WORD>();
+    let (b_chunks, b_tail) = b.as_chunks::<WORD>();
+    a_chunks.iter().zip(b_chunks).all(|(&x, &y)| u128::from_ne_bytes(x) == u128::from_ne_bytes(y)) && a_tail == b_tail
+}
 
 /// Uniform and storage buffers by id, which their array owns: the owner of
 /// the array drops the bindings made of a buffer that it replaces.
@@ -11,8 +23,10 @@ pub(crate) struct UniformBufferArray {
     buffers: PerBlock<Option<Buffer>>,
     /// Last bytes written to each uniform (non-storage) slot, so unchanged
     /// per-layer uniform blocks skip redundant GPU writes on moving frames.
-    uniform_bytes: Vec<(BlockBinding, Vec<u8>)>,
-    /// Failure epoch that `uniform_bytes` is valid for.
+    uniform_bytes: PerBlock<Vec<u8>>,
+    /// Bit `id.index()` is set while `uniform_bytes[id]` matches `buffers[id]`.
+    uniform_valid: u32,
+    /// Failure epoch that `uniform_valid` is valid for.
     write_failure_epoch: u64,
     epoch: u64,
 }
@@ -77,14 +91,19 @@ impl UniformBufferArray {
     }
 
     fn write(&mut self, gpu: &mut dyn Gpu, id: BlockBinding, data: &[u8], storage: bool, device: &mut Device) -> bool {
+        const { assert!(BUFFER_IDS <= u32::BITS as usize) };
+        let bit = 1u32 << id.index();
         if !storage {
             let failure_epoch = device.write_failure_epoch();
             if self.write_failure_epoch != failure_epoch {
-                self.uniform_bytes.clear();
+                self.uniform_valid = 0;
                 self.write_failure_epoch = failure_epoch;
             }
-            if self.buffers[id].as_ref().is_some_and(|b| b.usage() == BufferUsage::Uniform && b.size() >= data.len())
-                && self.uniform_bytes.iter().any(|(slot, bytes)| *slot == id && bytes.as_slice() == data)
+            if (self.uniform_valid & bit) != 0
+                && self.buffers[id]
+                    .as_ref()
+                    .is_some_and(|b| b.usage() == BufferUsage::Uniform && b.size() >= data.len())
+                && bytes_equal(&self.uniform_bytes[id], data)
             {
                 return false;
             }
@@ -95,17 +114,13 @@ impl UniformBufferArray {
         if slot.as_ref().map(Buffer::id) != before {
             self.epoch = device.next_uniform_epoch();
         }
-        if storage {
-            self.uniform_bytes.retain(|(k, _)| *k != id);
-        } else if !device.failed() && slot.is_some() {
-            if let Some((_, bytes)) = self.uniform_bytes.iter_mut().find(|(k, _)| *k == id) {
-                bytes.clear();
-                bytes.extend_from_slice(data);
-            } else {
-                self.uniform_bytes.push((id, data.to_vec()));
-            }
+        if storage || device.failed() || slot.is_none() {
+            self.uniform_valid &= !bit;
         } else {
-            self.uniform_bytes.retain(|(k, _)| *k != id);
+            let cached = &mut self.uniform_bytes[id];
+            cached.clear();
+            cached.extend_from_slice(data);
+            self.uniform_valid |= bit;
         }
         replaced
     }

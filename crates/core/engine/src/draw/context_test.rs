@@ -342,3 +342,215 @@ fn a_draw_binds_the_vertices_it_reads_as_a_storage_buffer() {
         assert!(mesh.storage_buffer(context, ID).is_none());
     });
 }
+
+// Static meshes stay clean across unrelated dynamic vertex/index updates, and
+// re-upload when their own texture image, dynamic indexes, or failed
+// submissions invalidate them.
+#[test]
+fn mesh_upload_clean_tracking_skips_static_and_catches_all_mutations() {
+    use std::rc::Rc;
+
+    use mln_gfx::shaders::bindings::TextureSlot;
+    use mln_gfx::texture2d::SamplerState;
+    use mln_gfx::{AttributeDataType, ColorMode, CullFaceMode, DrawMode};
+    use mln_style::bitmap::PremultipliedImage;
+    use mln_style::size::Size as StyleSize;
+
+    use crate::draw::objects::{DrawGeometry, Mesh, Textures};
+    use crate::draw::resources::Resources;
+    use crate::draw::vertex_attribute::{SharedAttribute, Uniforms, VertexAttributeArray};
+
+    with_context(|gpu, context| {
+        let variant = mln_gfx::projection_variant::ProjectionVariant::Mercator;
+        let shader = context.shader_key(&crate::shaders::programs::CLIPPING_MASK, Uniforms::default(), variant);
+        let vertex = |x: i16| RasterLayoutVertex { a1: [x, x], a2: [0, 0] };
+        let stride = size_of::<RasterLayoutVertex>() as u32;
+
+        // Static mesh with a texture.
+        let static_verts = context.add_vertices(vec![vertex(0), vertex(1), vertex(2)]);
+        let static_idx = context.add_indexes(crate::draw::indexes::Indexes::new(vec![0, 1, 2]));
+        let image = Rc::new(PremultipliedImage::new(StyleSize::new(2, 2)));
+        let texture = {
+            let mut res = Resources::new(gpu, context);
+            res.image_texture(Rc::clone(&image), SamplerState::default())
+        };
+        let mut static_attrs = VertexAttributeArray::new();
+        static_attrs.set_shared("pos", SharedAttribute::new(static_verts, AttributeDataType::Short2, 0, stride));
+        let mut textures = Textures::default();
+        textures[TextureSlot::default()] = Some(texture.clone());
+        let static_mesh = Mesh::new(
+            context,
+            shader.clone(),
+            ColorMode::alpha_blended(),
+            CullFaceMode::disabled(),
+            DrawGeometry {
+                vertices: static_attrs,
+                vertex_count: 3,
+                mode: DrawMode::Triangles(),
+                indexes: DrawIndexes::Shared(static_idx),
+                ranges: vec![DrawRange::indexes(0)],
+                instances: None,
+            },
+            textures,
+        );
+
+        // Dynamic mesh with dynamic indexes.
+        let dyn_verts = context.add_dynamic_vertices(&[vertex(0), vertex(1), vertex(2)]);
+        let dyn_idx = context.add_indexes(crate::draw::indexes::Indexes::dynamic(&[0, 1, 2], 6));
+        let mut dyn_attrs = VertexAttributeArray::new();
+        dyn_attrs.set_shared("pos", SharedAttribute::new(dyn_verts.clone(), AttributeDataType::Short2, 0, stride));
+        let dyn_mesh = Mesh::new(
+            context,
+            shader,
+            ColorMode::alpha_blended(),
+            CullFaceMode::disabled(),
+            DrawGeometry {
+                vertices: dyn_attrs,
+                vertex_count: 3,
+                mode: DrawMode::Triangles(),
+                indexes: DrawIndexes::Shared(dyn_idx.clone()),
+                ranges: vec![DrawRange::indexes(0)],
+                instances: None,
+            },
+            Textures::default(),
+        );
+
+        static_mesh.upload(gpu, context);
+        dyn_mesh.upload(gpu, context);
+        let dyn_epoch = context.dynamic_upload_epoch();
+        let static_epoch = context.static_upload_epoch();
+        assert!(context.mesh(&static_mesh).is_some_and(|m| m.is_upload_clean(dyn_epoch, static_epoch)));
+        assert!(context.mesh(&dyn_mesh).is_some_and(|m| m.is_upload_clean(dyn_epoch, static_epoch)));
+
+        // Updating dynamic indexes invalidates the dynamic mesh but leaves the static mesh clean.
+        assert!(context.update_indexes(&dyn_idx, &[0, 2, 1]));
+        let dyn_epoch = context.dynamic_upload_epoch();
+        let static_epoch = context.static_upload_epoch();
+        assert!(context.mesh(&static_mesh).is_some_and(|m| m.is_upload_clean(dyn_epoch, static_epoch)));
+        assert!(!context.mesh(&dyn_mesh).is_some_and(|m| m.is_upload_clean(dyn_epoch, static_epoch)));
+
+        let updates_before = context.rendering_stats().buffer_updates;
+        dyn_mesh.upload(gpu, context);
+        assert_eq!(context.rendering_stats().buffer_updates, updates_before + 1);
+
+        // Failed submission forces re-upload of dynamic mesh but leaves static mesh clean.
+        context.write_dynamic_vertices_again();
+        let dyn_epoch = context.dynamic_upload_epoch();
+        let static_epoch = context.static_upload_epoch();
+        assert!(context.mesh(&static_mesh).is_some_and(|m| m.is_upload_clean(dyn_epoch, static_epoch)));
+        assert!(!context.mesh(&dyn_mesh).is_some_and(|m| m.is_upload_clean(dyn_epoch, static_epoch)));
+        let updates_before = context.rendering_stats().buffer_updates;
+        dyn_mesh.upload(gpu, context);
+        assert!(context.rendering_stats().buffer_updates > updates_before);
+
+        // Updating a texture image invalidates the static mesh and uploads the new image.
+        let image2 = Rc::new(PremultipliedImage::new(StyleSize::new(2, 2)));
+        Resources::new(gpu, context).set_image(&texture, image2);
+        let dyn_epoch = context.dynamic_upload_epoch();
+        let static_epoch = context.static_upload_epoch();
+        assert!(!context.mesh(&static_mesh).is_some_and(|m| m.is_upload_clean(dyn_epoch, static_epoch)));
+        let tex_updates_before = context.rendering_stats().num_texture_updates;
+        static_mesh.upload(gpu, context);
+        assert_eq!(context.rendering_stats().num_texture_updates, tex_updates_before + 1);
+        let dyn_epoch = context.dynamic_upload_epoch();
+        let static_epoch = context.static_upload_epoch();
+        assert!(context.mesh(&static_mesh).is_some_and(|m| m.is_upload_clean(dyn_epoch, static_epoch)));
+
+        // Suppress unused binding warning while keeping `dyn_verts` alive.
+        assert_eq!(dyn_verts.count(), 3);
+    });
+}
+
+// DrawBuffers caches bind groups past the linear lookup limit, sweeps dropped
+// meshes cleanly, and rebuilds bindings when a bound texture resizes or
+// changes its sampler.
+#[test]
+fn draw_buffers_caches_many_meshes_and_invalidates_on_texture_or_sampler_change() {
+    use mln_gfx::gpu::TextureFormat;
+    use mln_gfx::shaders::bindings::TextureSlot;
+    use mln_gfx::shaders::program::{Program, ProgramTexture, Projection, Stages};
+    use mln_gfx::shaders::source::Sources;
+    use mln_gfx::texture2d::SamplerState;
+    use mln_gfx::types::TextureFilterType;
+    use mln_gfx::{AttributeDataType, ColorMode, CullFaceMode, DrawMode, Size};
+
+    use crate::draw::POS;
+    use crate::draw::objects::{DrawBuffers, DrawGeometry, Mesh, Textures};
+    use crate::draw::resources::Resources;
+    use crate::draw::vertex_attribute::{SharedAttribute, Uniforms, VertexAttributeArray};
+
+    static TEXTURED: Program = Program {
+        name: "TexturedBindTestProgram",
+        buffers: &[],
+        paint_params: None,
+        projection: Projection::None,
+        clip_layer_depth: false,
+        attributes: &[POS],
+        instance_attributes: &[],
+        textures: &[ProgramTexture::new("image", Stages::Fragment)],
+        properties: &[],
+        defines: &[],
+        sources: Sources::NONE,
+    };
+
+    with_context(|gpu, context| {
+        let variant = mln_gfx::projection_variant::ProjectionVariant::Mercator;
+        let shader = context.shader_key(&TEXTURED, Uniforms::default(), variant);
+        let verts = context.add_vertices(vec![[0i16, 0], [1, 0], [0, 1]]);
+        let texture = {
+            let mut res = Resources::new(gpu, context);
+            let tex = res.texture(TextureFormat::Rgba8Unorm, SamplerState::default());
+            res.write_texture(&tex, &[0u8; 16], Size::new(2, 2)).expect("initial write");
+            tex
+        };
+
+        let make_mesh = |context: &mut crate::draw::context::Context, tex: &crate::draw::store::Texture| {
+            let mut attrs = VertexAttributeArray::new();
+            attrs.set_shared("pos", SharedAttribute::new(verts.clone(), AttributeDataType::Short2, 0, 4));
+            let mut textures = Textures::default();
+            textures[TextureSlot::default()] = Some(tex.clone());
+            Mesh::new(
+                context,
+                shader.clone(),
+                ColorMode::alpha_blended(),
+                CullFaceMode::disabled(),
+                DrawGeometry {
+                    vertices: attrs,
+                    vertex_count: 3,
+                    mode: DrawMode::Triangles(),
+                    indexes: DrawIndexes::new(vec![0, 1, 2]),
+                    ranges: vec![DrawRange::indexes(0)],
+                    instances: None,
+                },
+                textures,
+            )
+        };
+
+        let mut buffers = DrawBuffers::default();
+        let mut meshes: Vec<Mesh> = (0..24).map(|_| make_mesh(context, &texture)).collect();
+        let first_id = buffers.bind(gpu, context, &meshes[0]).expect("bind first");
+        for mesh in &meshes[1..] {
+            buffers.bind(gpu, context, mesh).expect("bind");
+        }
+        assert_eq!(buffers.bound_meshes(), 24);
+        // Re-binding an unchanged mesh reuses its cached BindingsId.
+        assert_eq!(buffers.bind(gpu, context, &meshes[0]).expect("rebind"), first_id);
+
+        // Changing the texture's sampler invalidates and rebuilds the bind group.
+        let linear = SamplerState { filter: TextureFilterType::Linear, ..SamplerState::default() };
+        Resources::new(gpu, context).set_sampler(&texture, linear);
+        let after_sampler = buffers.bind(gpu, context, &meshes[0]).expect("rebind after sampler");
+        assert_ne!(after_sampler, first_id);
+
+        // Resizing the texture replaces its GPU handle and rebuilds the bind group.
+        Resources::new(gpu, context).write_texture(&texture, &[0u8; 64], Size::new(4, 4)).expect("resize write");
+        let after_resize = buffers.bind(gpu, context, &meshes[0]).expect("rebind after resize");
+        assert_ne!(after_resize, after_sampler);
+
+        // Dropping half the meshes and sweeping removes only dropped entries.
+        meshes.truncate(12);
+        buffers.sweep();
+        assert_eq!(buffers.bound_meshes(), 12);
+        assert_eq!(buffers.bind(gpu, context, &meshes[0]).expect("still cached"), after_resize);
+    });
+}

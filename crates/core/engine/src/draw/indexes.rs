@@ -13,6 +13,7 @@ use crate::draw::context::Context;
 use crate::draw::owned::Held;
 use crate::draw::resources::Device;
 pub(crate) use crate::draw::store::IndexBuffer;
+use crate::draw::uniform_buffer::bytes_equal;
 
 /// The indexes before their upload.
 enum IndexData {
@@ -64,7 +65,7 @@ impl Indexes {
         if indexes.len() > *capacity {
             return false;
         }
-        if data.as_slice() != indexes {
+        if !bytes_equal(bytemuck::cast_slice(data.as_slice()), bytemuck::cast_slice(indexes)) {
             data.clear();
             data.extend_from_slice(indexes);
             *dirty = !data.is_empty();
@@ -73,6 +74,22 @@ impl Indexes {
             *dirty = true;
         }
         true
+    }
+
+    /// Whether these indexes can be updated in place.
+    #[must_use]
+    pub(crate) fn is_dynamic(&self) -> bool {
+        matches!(self.place, Place::Dynamic { .. })
+    }
+
+    /// Whether the next upload needs to create or write these indexes' buffer.
+    #[must_use]
+    pub(crate) fn needs_upload(&self) -> bool {
+        match &self.place {
+            Place::Buffer(_) => false,
+            Place::Data(_) => true,
+            Place::Dynamic { buffer, dirty, capacity, .. } => *dirty || (buffer.is_none() && *capacity > 0),
+        }
     }
 
     /// Marks uploaded dynamic indexes dirty after a failed GPU submission.
@@ -213,6 +230,12 @@ impl DrawIndexes {
     #[must_use]
     pub(crate) fn buffer(&self, context: &Context) -> Option<BufferId> {
         self.indexes(context).and_then(Indexes::buffer)
+    }
+
+    /// Whether these indexes can be updated in place.
+    #[must_use]
+    pub(crate) fn is_dynamic(&self, context: &Context) -> bool {
+        self.indexes(context).is_some_and(Indexes::is_dynamic)
     }
 
     /// What geometry made of the indexes holds: the store's indexes, which
