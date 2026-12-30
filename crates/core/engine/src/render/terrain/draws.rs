@@ -213,7 +213,7 @@ impl TerrainDraws {
                 (self.ground.is_some() || self.shadow.is_some()).then(|| mesh(&mut self.meshes, context, false, poles));
             let meshes = &self.meshes;
             for (set, draws) in sets(&mut self.stacks, &mut self.depth, &mut self.ground, &mut self.shadow) {
-                let Some(entry) = draws.tiles.entry(&tile.id) else {
+                let Some(mut entry) = draws.tiles.entry(&tile.id) else {
                     continue;
                 };
                 // Where a stack draws nothing in the tile, it has no drape
@@ -233,7 +233,7 @@ impl TerrainDraws {
                         (ColorMode::unblended(), cull_face_mode)
                     };
                     let mesh = || mesh_objects(context, &depth_shader, color, mesh, cull);
-                    entry.value.get_or_insert_with(mesh)
+                    entry.get_or_insert_with(mesh)
                 } else {
                     let (drape, shader, color_mode) = match set {
                         Set::Stack(stack) => (
@@ -248,14 +248,14 @@ impl TerrainDraws {
                         }
                     };
                     let Some((drape, coords)) = drape else {
-                        *entry.value = None;
+                        entry.set(None);
                         continue;
                     };
                     let drape = drape.clone();
                     drape_coords = coords;
                     let mesh = &meshes[surface_mesh];
                     let mesh = || mesh_objects(context, shader, color_mode, mesh, cull_face_mode);
-                    let draw = entry.value.get_or_insert_with(mesh);
+                    let draw = entry.get_or_insert_with(mesh);
                     if let Some(objects) = context.mesh_mut(draw) {
                         objects.set_shader_define(TERRAIN_SHADOWS, stack_shadow);
                         objects.set_shader_define(TERRAIN_LIGHTING, stack_lighting);

@@ -1263,7 +1263,7 @@ impl<L: Layer> Hosted<L> {
         let mut cx = TileCx { base, values, res: Resources::new(gpu, context), frame };
         if !has_tiles::<L>() {
             for (_, mut entry) in map.entries() {
-                if entry.value.as_ref().is_some_and(|value| !layer.keeps(&cx, value)) {
+                if entry.get().is_some_and(|value| !layer.keeps(&cx, value)) {
                     entry.retire();
                     changed = true;
                 }
@@ -1282,20 +1282,22 @@ impl<L: Layer> Hosted<L> {
             if entry.has_changes() {
                 changed = true;
             }
-            if entry.value.as_ref().is_some_and(|value| !layer.keeps(&cx, value)) {
+            if entry.get().is_some_and(|value| !layer.keeps(&cx, value)) {
                 entry.retire();
                 changed = true;
             }
-            if entry.value.is_none()
+            if entry.get().is_none()
                 && (!can_skip_empty || !entry.tile_built())
                 && let Some(data) = tile.data()
             {
                 // A new value copies its bucket as it is.
                 entry.take_changes();
                 let previous = entry.take_previous();
-                *entry.value = layer.tile(&mut cx, tile, data, previous);
+                let built = layer.tile(&mut cx, tile, data, previous);
+                let built_some = built.is_some();
+                entry.set(built);
                 entry.mark_tile_built();
-                if entry.value.is_some() {
+                if built_some {
                     changed = true;
                 }
             }
@@ -1859,7 +1861,7 @@ impl<L: Layer> RenderLayer for Hosted<L> {
                     *draws_dirty = true;
                 }
                 if !map.is_empty() {
-                    map.clear_tiles();
+                    map.set_tiles(std::iter::empty());
                     *draws_dirty = true;
                 }
                 return;
@@ -1889,7 +1891,7 @@ impl<L: Layer> RenderLayer for Hosted<L> {
             }
             if !map.is_empty() {
                 layer.update(UpdateCx { values, parameters, picked, draws_dirty }, &[]);
-                map.clear_tiles();
+                map.set_tiles(std::iter::empty());
                 *draws_dirty = true;
             }
             return;
@@ -1947,7 +1949,7 @@ impl<L: Layer> RenderLayer for Hosted<L> {
                 self.draws_dirty = true;
             }
             if L::PICKS_TILES && self.tiles.is_empty() {
-                self.remove_all_draws();
+                self.remove_frame_draws();
             } else {
                 self.draw(gpu, parameters, &[], &[], DrawsFor::Map(targets), stores);
             }
@@ -1956,7 +1958,7 @@ impl<L: Layer> RenderLayer for Hosted<L> {
         let Some((source, found)) =
             source.map(|source| (source, source.found(self.base.found.clone()))).filter(|(_, found)| !found.is_empty())
         else {
-            self.remove_all_draws();
+            self.remove_frame_draws();
             return;
         };
         let stands = self.terrain().stands() && parameters.ground.is_some();
@@ -2096,9 +2098,7 @@ impl<L: Layer> RenderLayer for Hosted<L> {
     }
 
     fn remove_all_draws(&mut self) {
-        if !self.tiles.is_empty() {
-            self.tiles.clear();
-        }
+        self.tiles.clear();
         if self.draws.is_started() {
             self.draws.clear();
         }
