@@ -577,6 +577,11 @@ jobs:
             cargo run --release -q -p mln-rs-binary-size -- \
               "$wasm" --emit-json "$RUNNER_TEMP/size-wasm/${name}.json" >/dev/null
           done
+          if [[ -d examples/web/dist ]]; then
+            mkdir -p examples/web/dist/size
+            cp "$RUNNER_TEMP/size-wasm"/*.json examples/web/dist/size/
+            node examples/web/size-manifest.mjs examples/web/dist/size
+          fi
 
       - name: Upload WASM binary size snapshots
         if: >-

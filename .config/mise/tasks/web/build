@@ -8,15 +8,28 @@
 # for browsers without WebGPU, which alone download it. Vite then builds the
 # page around them.
 #
-# A release build is also made small (tools/web-build.sh).
+# A release build is also made small (tools/web-build.sh) and writes JSON
+# binary-size snapshots into examples/web/web/public/size for size.html.
 set -euo pipefail
 source tools/web-build.sh
 profile="$usage_profile"
 target="${CARGO_TARGET_DIR:-target}"
 pkg=examples/web/web/pkg
+size_dir=examples/web/web/public/size
 extra=()
 if [[ "${usage_gpu_check:-}" == true ]]; then
     extra=(--features mln-rs-web/gpu-check)
+fi
+temp_named=""
+cleanup() {
+    if [[ -n "$temp_named" && -d "$temp_named" ]]; then
+        rm -rf "$temp_named"
+    fi
+}
+trap cleanup EXIT
+if [[ "$profile" == release && "${usage_gpu_check:-}" != true && -z "${MLN_WASM_KEEP_NAMES_DIR:-}" ]]; then
+    temp_named=$(mktemp -d)
+    export MLN_WASM_KEEP_NAMES_DIR="$temp_named"
 fi
 web_build . "$target" "$profile" demo ${extra[@]+"${extra[@]}"}
 web_bind "$target" "$profile" mln_web "$pkg" --strip-debug
@@ -26,5 +39,16 @@ web_build . "$target" "$profile" demo-webgl ${extra[@]+"${extra[@]}"}
 web_bind "$target" "$profile" mln_web "$pkg/webgl" --strip-debug
 web_build . "$target" "$profile" demo-shaper
 web_bind "$target" "$profile" mln_web_shaper "$pkg" --strip-debug
+rm -rf "$size_dir"
+if [[ "$profile" == release && "${usage_gpu_check:-}" != true && -n "${MLN_WASM_KEEP_NAMES_DIR:-}" ]]; then
+    mkdir -p "$size_dir"
+    for wasm in "$MLN_WASM_KEEP_NAMES_DIR"/*.wasm; do
+        [[ -f "$wasm" ]] || continue
+        stem=$(basename "$wasm" .wasm)
+        cargo run --release -q -p mln-rs-binary-size -- \
+            "$wasm" --emit-json "$size_dir/${stem}.json" > /dev/null
+    done
+    node examples/web/size-manifest.mjs "$size_dir"
+fi
 pnpm -C examples/web install --frozen-lockfile
 pnpm -C examples/web build
