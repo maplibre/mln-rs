@@ -549,7 +549,7 @@ pub(crate) const SYMBOL_TEXT_AND_ICON: MslSource = MslSource {
             texsize: "is_icon ? drawable.texsize_icon : drawable.texsize",
             tail: symbol_sdf_vertex_tail!(),
             result: symbol_sdf_result!(r"        .planes = color_planes,
-        .plane_step = float(vertx.pixeloffset.z) / texsize.y,
+        .plane_step = is_icon ? offset.z / texsize.y : 0.0,
 #ifndef HAS_UNIFORM_u_palette
         .palette_1 = (is_icon && (drawable.palette_layout & 65536u) != 0u)
             ? linear_paint(row_color(ROW_DATA, vertx.feature, drawable.palette_layout, 4u, drawable.palette_1_t)) : props.palette_1,
