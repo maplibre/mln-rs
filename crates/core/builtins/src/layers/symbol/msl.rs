@@ -388,7 +388,6 @@ struct FragmentStage {
     float2 tex_origin [[flat]];
     // The fade opacity, times the opacity when it's per vertex.
     half fade_opacity;
-    bool is_text [[flat]];
 };
 "
     };
@@ -472,12 +471,12 @@ pub(crate) const SYMBOL_ICON: MslSource = MslSource {
             pos_offset: "    float2 posOffset = a_offset * max(float2(vertx.pixeloffset.zw) / 256.0, fontScale) / 32.0 + float2(vertx.pixeloffset.xy) / 16.0;\n",
             texsize: "drawable.texsize",
             tail: "",
-            result: "        .is_text      = drawable.is_text_prop != 0,\n",
+            result: "",
         },
         r"
 half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS) {
 #if defined(HAS_UNIFORM_u_opacity)
-    const float opacity = (in.is_text ? props.text_opacity : props.icon_opacity) * in.fade_opacity;
+    const float opacity = props.icon_opacity * in.fade_opacity;
 #else
     const float opacity = in.fade_opacity; // fade_opacity is baked in for this case
 #endif

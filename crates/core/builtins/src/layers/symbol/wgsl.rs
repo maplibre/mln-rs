@@ -25,7 +25,6 @@ macro_rules! symbol_varyings {
     @location(0) tex: vec2<f32>,
     @location(1) fade_opacity: f32,
     @location(2) @interpolate(flat) tex_origin: vec2<f32>,
-    @location(3) @interpolate(flat) is_text: u32,
 "
     };
     (sdf $(, $extra:expr)?) => {
@@ -378,7 +377,7 @@ pub(crate) const SYMBOL_ICON: WgslSource = WgslSource {
         early_cull: "",
         pos_offset: "    var posOffset = a_offset * max(vec2<f32>(f32(in.pixeloffset.z), f32(in.pixeloffset.w)) / 256.0, vec2<f32>(fontScale)) / 32.0 + vec2<f32>(f32(in.pixeloffset.x), f32(in.pixeloffset.y)) / 16.0;\n",
         texsize: "drawable.texsize",
-        tail: "    out.is_text = select(0u, 1u, drawable.is_text_prop != 0);\n",
+        tail: "",
     }),
     fragment: Some(concat!(
         r"
@@ -390,7 +389,7 @@ struct FragmentInput {
 @fragment
 fn main(in: FragmentInput) -> @location(0) vec4<f32> {
 #ifdef HAS_UNIFORM_u_opacity
-    let opacity = select(props.icon_opacity, props.text_opacity, in.is_text != 0u) * in.fade_opacity;
+    let opacity = props.icon_opacity * in.fade_opacity;
 #else
     // The vertex stage multiplies the fade opacity in.
     let opacity = in.fade_opacity;

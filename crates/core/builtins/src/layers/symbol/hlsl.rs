@@ -355,7 +355,6 @@ struct Varyings {
     float2 tex : TEXCOORD0;
     float fade_opacity : TEXCOORD1;
     nointerpolation float2 tex_origin : TEXCOORD2;
-    nointerpolation uint is_text : TEXCOORD3;
 };
 ",
     vertex: &[
@@ -367,7 +366,7 @@ struct Varyings {
             early_cull: "",
             pos_offset: "    float2 posOffset = a_offset * max(float4(input.a_pixeloffset).zw / 256.0, fontScale) / 32.0 + float4(input.a_pixeloffset).xy / 16.0;\n",
             texsize: "drawableVector[ubo_index].texsize",
-            tail: "    output.is_text = is_text_prop != 0 ? 1u : 0u;\n",
+            tail: "",
         },
     ],
     fragment: &[r"
@@ -376,7 +375,7 @@ struct Varyings {
 
 float4 main(Varyings input) : SV_Target {
 #if defined(HAS_UNIFORM_u_opacity)
-    float opacity = (input.is_text != 0u ? props.text_opacity : props.icon_opacity) * input.fade_opacity;
+    float opacity = props.icon_opacity * input.fade_opacity;
 #else
     float opacity = input.fade_opacity; // fade_opacity is baked in for this case
 #endif

@@ -388,7 +388,6 @@ MLN_LOC(1) out float v_fade_opacity;
 // The texture coordinate is relative to the quad's atlas origin, which
 // atlas_pos adds back.
 MLN_LOC(2) flat out highp vec2 v_tex_origin;
-MLN_LOC(3) flat out lowp uint v_is_text;
 "
     };
 }
@@ -461,7 +460,7 @@ pub(crate) const SYMBOL_ICON: GlslSource = GlslSource {
         early_cull: "",
         pos_offset: "    vec2 posOffset = a_offset * max(vec4(a_pixeloffset).zw / 256.0, fontScale) / 32.0 + vec4(a_pixeloffset).xy / 16.0;\n",
         texsize: "MLN_drawableVector_texsize",
-        tail: "    v_is_text = is_text_prop != 0 ? 1u : 0u;\n",
+        tail: "",
     },
     fragment: r"
 
@@ -472,12 +471,11 @@ MLN_LOC(1) in float v_fade_opacity;
 // The texture coordinate is relative to the quad's atlas origin, which
 // atlas_pos adds back.
 MLN_LOC(2) flat in highp vec2 v_tex_origin;
-MLN_LOC(3) flat in lowp uint v_is_text;
 
 void main() {
     lowp float opacity;
 #if defined(HAS_UNIFORM_u_opacity)
-    opacity = (v_is_text != 0u ? props.text_opacity : props.icon_opacity) * v_fade_opacity;
+    opacity = props.icon_opacity * v_fade_opacity;
 #else
     opacity = v_fade_opacity; // fade_opacity is baked in for this case
 #endif
