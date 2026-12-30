@@ -29,14 +29,31 @@ doctest = false
 [features]
 default = [
   "default-backends",
-  "mlt",
-  "sqlite-cache",
   "font-face-shaper",
-  "system-fonts",
   "layers",
-  "video",
+  "locale",
+  "mlt",
+  "mvt",
   "plugins",
+  "pmtiles",
+  "spatial-expressions",
+  "sqlite-cache",
+  "system-fonts",
+  "video",
 ]
+# PMTiles archive file source (`pmtiles://` URLs).
+pmtiles = ["mln_runtime/pmtiles", "mln_engine/pmtiles"]
+# Mapbox Vector Tiles (MVT) decoding.
+mvt = ["mln_runtime/mvt", "mln_engine/mvt"]
+# Spatial expressions (`within`, `distance`).
+spatial-expressions = [
+  "mln_runtime/spatial-expressions",
+  "mln_engine/spatial-expressions",
+]
+# Locale-sensitive expressions (`collator`, `number-format`, `resolved-locale`).
+locale = ["mln_runtime/locale", "mln_engine/locale"]
+# Procedural pitched roof geometry for `fill-extrusion` layers.
+fill-extrusion-roof = ["mln_builtins/fill-extrusion-roof"]
 # The target's default render backends: Metal only on Apple platforms, and
 # the platform's native backends elsewhere (and WebGL2 in the browser).
 default-backends = [
@@ -79,6 +96,7 @@ layers = [
   "layer-color-relief",
   "layer-fill",
   "layer-fill-extrusion",
+  "fill-extrusion-roof",
   "layer-heatmap",
   "layer-hillshade",
   "layer-line",

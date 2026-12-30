@@ -34,7 +34,11 @@ mln_debug_overlays = { workspace = true, default-features = true }
 # (`--tile-worker-codec`) and holds continuous maps' frame clocks.
 mln_engine = { workspace = true, features = [
   "font-face-shaper",
+  "locale",
   "mlt-v2",
+  "mvt",
+  "pmtiles",
+  "spatial-expressions",
   "metal",
   "vulkan",
   "d3d12",

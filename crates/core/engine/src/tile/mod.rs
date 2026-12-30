@@ -23,6 +23,10 @@ mod mlt;
 #[cfg(not(feature = "mlt"))]
 #[path = "no_mlt.rs"]
 mod mlt;
+#[cfg(feature = "mvt")]
+mod mvt;
+#[cfg(not(feature = "mvt"))]
+#[path = "no_mvt.rs"]
 mod mvt;
 mod tile_data;
 pub(crate) mod tile_id;

@@ -7,9 +7,11 @@ pub(crate) mod boolean_operator;
 pub(crate) mod case;
 pub(crate) mod coalesce;
 pub(crate) mod coercion;
+#[cfg(feature = "locale")]
 pub(crate) mod collator;
 pub(crate) mod comparison;
 pub(crate) mod compound;
+#[cfg(feature = "spatial-expressions")]
 pub(crate) mod distance;
 pub(crate) mod format;
 pub(crate) mod format_section_override;
@@ -21,9 +23,12 @@ pub(crate) mod length;
 pub(crate) mod let_;
 pub(crate) mod literal;
 pub(crate) mod match_;
+#[cfg(feature = "locale")]
 pub(crate) mod number_format;
 pub(crate) mod semiliteral;
 pub(crate) mod slice;
+#[cfg(feature = "spatial-expressions")]
 mod spatial;
 pub(crate) mod step;
+#[cfg(feature = "spatial-expressions")]
 pub(crate) mod within;

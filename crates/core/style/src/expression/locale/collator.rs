@@ -2,7 +2,9 @@ use std::cmp::Ordering;
 use std::fmt;
 use std::sync::Arc;
 
-use crate::expression::locale::{self, Sensitivity};
+use crate::expression::locale;
+#[cfg(feature = "locale")]
+use crate::expression::locale::Sensitivity;
 
 /// Compares strings in a locale's order, with the sensitivity to case and
 /// diacritics the expression asks for.
@@ -22,6 +24,7 @@ impl Collator {
     /// # Errors
     ///
     /// When the platform has no collation for the locale.
+    #[cfg(feature = "locale")]
     pub(crate) fn new(case_sensitive: bool, diacritic_sensitive: bool, locale: Option<&str>) -> Result<Self, String> {
         let sensitivity = Sensitivity { case: case_sensitive, diacritics: diacritic_sensitive };
         let collator = locale::Collator::new(locale.unwrap_or_default(), sensitivity)?;

@@ -34,12 +34,20 @@ path = "tests/main.rs"
 [features]
 default = [
   "default-backends",
-  "sqlite-cache",
   "font-face-shaper",
-  "system-fonts",
   "layers",
+  "locale",
+  "mvt",
+  "pmtiles",
+  "spatial-expressions",
+  "sqlite-cache",
+  "system-fonts",
   "video",
 ]
+pmtiles = ["mln_engine/pmtiles"]
+mvt = ["mln_engine/mvt"]
+spatial-expressions = ["mln_engine/spatial-expressions"]
+locale = ["mln_engine/locale"]
 # The target's default render backends: Metal only on Apple platforms, and
 # the platform's native backends elsewhere (and WebGL2 in the browser).
 default-backends = [
