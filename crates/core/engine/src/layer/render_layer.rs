@@ -1687,6 +1687,9 @@ pub trait RenderLayer {
     /// draws only in drapes; its tile values stay, for the drapes.
     fn remove_frame_draws(&mut self);
 
+    /// Drops any offscreen cached tile values while preserving active tiles.
+    fn clear_offscreen(&mut self) {}
+
     /// The main draw group, where an isolated ground receiver takes its shadow.
     fn main_group(&mut self) -> &mut Group;
 
@@ -2112,6 +2115,10 @@ impl<L: Layer> RenderLayer for Hosted<L> {
         self.draws_dirty = true;
         self.prepared_epochs = None;
         self.clip_occluders.clear();
+    }
+
+    fn clear_offscreen(&mut self) {
+        self.tiles.clear_offscreen();
     }
 
     fn main_group(&mut self) -> &mut Group {

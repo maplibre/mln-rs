@@ -354,6 +354,10 @@ impl TileSet {
         }
         self.offscreen.reset_built();
     }
+
+    fn clear_offscreen(&mut self) {
+        self.offscreen.clear();
+    }
 }
 
 /// The tiles of both `old` and `new`, sorted ids, each with its index in
@@ -517,6 +521,12 @@ impl<T> TileMap<T> {
     pub(crate) fn clear_tiles(&mut self) {
         self.set.clear();
         self.values.clear();
+        self.offscreen_values.clear();
+    }
+
+    /// Drops any offscreen cached entries while preserving active tiles.
+    pub(crate) fn clear_offscreen(&mut self) {
+        self.set.clear_offscreen();
         self.offscreen_values.clear();
     }
 
@@ -998,5 +1008,25 @@ mod tests {
         tiles.clear();
         tiles.set_tiles([populated]);
         assert_eq!(None, tiles.get(&populated));
+    }
+
+    /// Trimming offscreen entries drops departed tiles while preserving active ones.
+    #[test]
+    fn clear_offscreen_drops_cached_entries_and_keeps_active_tiles() {
+        let active = OverscaledTileID::with_zxy(6, 0, 6, 0, 0);
+        let departed = OverscaledTileID::with_zxy(6, 0, 6, 1, 0);
+        let mut tiles = TileMap::<u32>::default();
+
+        tiles.set_tiles([active, departed]);
+        assert!(set(&mut tiles, &active, 1));
+        assert!(set(&mut tiles, &departed, 2));
+
+        tiles.set_tiles([active]);
+        tiles.clear_offscreen();
+
+        assert_eq!(Some(&1), tiles.get(&active));
+        tiles.set_tiles([active, departed]);
+        assert_eq!(Some(&1), tiles.get(&active));
+        assert_eq!(None, tiles.get(&departed));
     }
 }

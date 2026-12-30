@@ -2174,6 +2174,10 @@ impl RenderLayer for DynamicHosted {
         self.draws.clear();
     }
 
+    fn clear_offscreen(&mut self) {
+        self.tiles.clear_offscreen();
+    }
+
     fn main_group(&mut self) -> &mut crate::draw::draws::Group {
         self.draws.main()
     }

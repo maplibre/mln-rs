@@ -335,6 +335,13 @@ impl TerrainDraws {
         }
     }
 
+    /// Drops offscreen cached terrain tile meshes while preserving active tiles.
+    pub(crate) fn clear_offscreen(&mut self) {
+        for stack in self.stacks.iter_mut().chain(&mut self.depth).chain(&mut self.ground).chain(&mut self.shadow) {
+            stack.tiles.clear_offscreen();
+        }
+    }
+
     /// Whether the backend failed to make the surface's shader the last
     /// time a frame asked for it, so that terrain draws nothing.
     pub(crate) fn failed(&self) -> bool {
