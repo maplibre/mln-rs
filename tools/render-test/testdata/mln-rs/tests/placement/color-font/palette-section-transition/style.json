@@ -4,11 +4,16 @@
     "test": {
       "width": 240,
       "height": 96,
-      "description": "Halfway through the edit, entry one is purple. The newly added layer entry zero stays orange without fading in from black.",
+      "description": "Halfway through the edit, entry one is purple. The new layer entry zero turns cyan immediately.",
       "operations": [
         ["wait", 0],
         ["wait", 300],
-        ["setPaintProperty", "label", "org.maplibre.mlnrs:text-override-colors", {"0": "#ff8800", "1": "#ff0000"}],
+        [
+          "setPaintProperty",
+          "label",
+          "org.maplibre.mlnrs:text-override-colors",
+          {"0": "#00ffff", "1": "#ff0000"}
+        ],
         ["wait", 0],
         ["wait", 150]
       ]
@@ -40,18 +45,17 @@
       "layout": {
         "text-field": [
           "format",
-          "X",
+          "V",
           {},
-          "X",
+          "V",
           {"org.maplibre.mlnrs:text-override-colors": {"0": ["get", "ink"], "1": "#ffee00"}},
-          "X",
+          "V",
           {"org.maplibre.mlnrs:text-override-colors": {"0": "#12d49a", "1": "#db1a4b"}}
         ],
         "text-font": ["Color"],
         "text-size": 60
       },
       "paint": {
-        "text-color": "rgba(0,255,0,0.5)",
         "org.maplibre.mlnrs:text-override-colors": {"1": "#0000ff"},
         "org.maplibre.mlnrs:text-override-colors-transition": {"duration": 300}
       }

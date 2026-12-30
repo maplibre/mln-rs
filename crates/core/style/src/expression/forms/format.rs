@@ -3,7 +3,7 @@ use crate::color::Color;
 use crate::conversion::Convertible;
 use crate::expression::formatted::{
     FontStack, Formatted, FormattedSection, K_FORMATTED_SECTION_FONT_SCALE, K_FORMATTED_SECTION_TEXT_COLOR,
-    K_FORMATTED_SECTION_TEXT_FONT, K_FORMATTED_SECTION_VERTICAL_ALIGN, TEXT_OVERRIDE_COLORS, validate_palette_key,
+    K_FORMATTED_SECTION_TEXT_FONT, K_FORMATTED_SECTION_VERTICAL_ALIGN, TEXT_OVERRIDE_COLORS,
 };
 use crate::expression::parse::{ParseResult, ParsingContext};
 use crate::expression::type_::Type;
@@ -164,7 +164,7 @@ impl FormatExpression {
                         return None;
                     }
                     colors.each_member(|key, value| {
-                        if let Err(error) = validate_palette_key(key) {
+                        if let Err(error) = crate::font_face::palette_index(key) {
                             ctx.error(error.message);
                         } else if let Some(expr) = ctx.parse(value, i, Some(Type::Color), None) {
                             section.override_colors.insert(key.to_owned(), expr);

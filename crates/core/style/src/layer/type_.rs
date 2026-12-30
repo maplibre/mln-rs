@@ -434,6 +434,10 @@ impl<T: StyleLayerType> std::fmt::Debug for LayerStyle<T> {
 }
 
 impl<T: StyleLayerType> LayerStyle<T> {
+    pub(crate) fn slot(style: &mut Arc<dyn ErasedLayerStyle>) -> impl OwnerSlot<Self> {
+        ErasedSlot::<T>(style, PhantomData)
+    }
+
     /// A layer named `layer_id` of the source `source_id`, with every
     /// property undefined.
     #[must_use]
@@ -779,7 +783,7 @@ impl<T: StyleLayerType> ErasedStyleLayerType for LayerTypeEntry<T> {
         value: &Convertible<'_>,
         functions: &Arc<Functions>,
     ) -> Result<(), SetPropertyError> {
-        let mut slot = ErasedSlot::<T>(style, PhantomData);
+        let mut slot = LayerStyle::<T>::slot(style);
         if slot.get().is_none() {
             return Err(SetPropertyError::Unknown);
         }
@@ -787,7 +791,7 @@ impl<T: StyleLayerType> ErasedStyleLayerType for LayerTypeEntry<T> {
     }
 
     fn mutate_base(&self, style: &mut Arc<dyn ErasedLayerStyle>, f: &mut dyn FnMut(&mut LayerBase)) {
-        if let Some(style) = ErasedSlot::<T>(style, PhantomData).make_mut() {
+        if let Some(style) = LayerStyle::<T>::slot(style).make_mut() {
             f(&mut style.base);
         }
     }
@@ -795,55 +799,6 @@ impl<T: StyleLayerType> ErasedStyleLayerType for LayerTypeEntry<T> {
     fn read_style(&self, r: &mut Reader<'_>) -> Option<Arc<dyn ErasedLayerStyle>> {
         Some(Arc::new(LayerStyle::<T>::read(r)?))
     }
-}
-
-/// The two halves of a symbol palette share a channel limit. Validate the
-/// parsed change against the other half before copying a shared style.
-pub(super) fn set_symbol_palette(
-    style: &mut Arc<dyn ErasedLayerStyle>,
-    name: &str,
-    scope: Option<PropertyScope>,
-    value: &Convertible<'_>,
-    functions: &Arc<Functions>,
-) -> Option<Result<(), crate::conversion::Error>> {
-    use crate::expression::formatted::validate_palette_key;
-    use crate::layers::Symbol;
-    use crate::layers::symbol_layer::validate_palette;
-    use crate::property::map::PropertyMapValue;
-
-    let mut slot = ErasedSlot::<Symbol>(style, PhantomData);
-    let current = slot.get()?;
-    let table = LayerStyle::<Symbol>::TABLE;
-    let info = table.info(table.find(name, scope)?);
-    let text = &current.layout.text_field;
-    let paint = &current.paint.text_override_colors.value;
-    if name == "text-field" {
-        let changed = PropertyValue::parse(value, info, functions, true).and_then(|field| {
-            validate_palette(&field, paint)?;
-            Ok(field)
-        });
-        match changed {
-            Ok(field) if field != *text => slot.make_mut()?.layout.text_field = field,
-            Err(error) => return Some(Err(error)),
-            Ok(_) => {}
-        }
-    } else {
-        if value.is_object()
-            && let Some(error) = value.each_member(|key, _| validate_palette_key(key).err())
-        {
-            return Some(Err(error));
-        }
-        let changed = PropertyMapValue::convert(value, info, functions).and_then(|colors| {
-            validate_palette(text, &colors)?;
-            Ok(colors)
-        });
-        match changed {
-            Ok(colors) if colors != *paint => slot.make_mut()?.paint.text_override_colors.value = colors,
-            Err(error) => return Some(Err(error)),
-            Ok(_) => {}
-        }
-    }
-    Some(Ok(()))
 }
 
 /// The same layout property accepts additional values in opted-in styles.
@@ -856,7 +811,7 @@ pub(super) fn set_experimental_roof_shape(
 ) -> Option<Result<(), crate::conversion::Error>> {
     use crate::layers::FillExtrusion;
 
-    let mut slot = ErasedSlot::<FillExtrusion>(style, PhantomData);
+    let mut slot = LayerStyle::<FillExtrusion>::slot(style);
     let current = slot.get()?;
     let table = LayerStyle::<FillExtrusion>::TABLE;
     let info = table.info(table.find(name, scope)?);

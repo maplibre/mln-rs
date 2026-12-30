@@ -6,17 +6,19 @@ use std::sync::Arc;
 use crate::collections::VecSet;
 use crate::color::Color;
 use crate::constants::{LAST_RESORT_ALPHABETIC_FONT, LAST_RESORT_PAN_UNICODE_FONT};
+use crate::conversion::{Convertible, Error};
 use crate::expression::formatted::TEXT_OVERRIDE_COLORS;
 use crate::expression::forms::format_section_override::{FormatSectionOverride, OverrideDefault};
 use crate::expression::value::from_expression_value;
-use crate::expression::{Expr, Formatted, Type};
-use crate::layer::{FontStack, LayerStyle, LayerTypeInfo, SourceKind, StyleLayerType};
+use crate::expression::{Expr, Formatted, Functions, Type};
+use crate::layer::{FontStack, LayerStyle, LayerTypeInfo, PropertyScope, SourceKind, StyleLayerType};
 use crate::layers::symbol_layer_properties::{SymbolLayoutProperties, SymbolPaintProperties};
 use crate::log_target;
 use crate::property::evaluated::Evaluated;
 use crate::property::expression::PropertyExpression;
 use crate::property::map::PropertyMapValue;
 use crate::property::stage::{PossiblyEvaluated, Transitionable, Unevaluated};
+use crate::property::table::{OwnerSlot, Properties};
 use crate::property::value::{PropertyValue, StyleValue as _};
 
 /// The `symbol` layer type.
@@ -186,13 +188,51 @@ impl SymbolLayerPaintPropertyOverrides {
     }
 }
 
+/// Validate the combined palette before copying or mutating a shared style.
+pub(crate) fn set_palette_property(
+    slot: &mut impl OwnerSlot<LayerStyle<Symbol>>,
+    name: &str,
+    scope: Option<PropertyScope>,
+    value: &Convertible<'_>,
+    functions: &Arc<Functions>,
+) -> Option<Result<(), Error>> {
+    let current = slot.get()?;
+    let table = LayerStyle::<Symbol>::TABLE;
+    let info = table.info(table.find(name, scope)?);
+    let text = &current.layout.text_field;
+    let paint = &current.paint.text_override_colors.value;
+    if name == "text-field" {
+        let field = PropertyValue::parse(value, info, functions, true).and_then(|field| {
+            validate_palette(&field, paint)?;
+            Ok(field)
+        });
+        match field {
+            Ok(field) if field != *text => slot.make_mut()?.layout.text_field = field,
+            Err(error) => return Some(Err(error)),
+            Ok(_) => {}
+        }
+    } else {
+        if value.is_object()
+            && let Some(error) = value.each_member(|key, _| crate::font_face::palette_index(key).err())
+        {
+            return Some(Err(error));
+        }
+        let colors = PropertyMapValue::convert(value, info, functions).and_then(|colors| {
+            validate_palette(text, &colors)?;
+            Ok(colors)
+        });
+        match colors {
+            Ok(colors) if colors != *paint => slot.make_mut()?.paint.text_override_colors.value = colors,
+            Err(error) => return Some(Err(error)),
+            Ok(_) => {}
+        }
+    }
+    Some(Ok(()))
+}
+
 /// The layer and all sections share the three RGB coverage channels. A
 /// section that omits a section-only key leaves its font color baked in.
-pub(crate) fn validate_palette(
-    text: &PropertyValue<Formatted>,
-    paint: &PropertyMapValue<Color>,
-) -> Result<(), crate::conversion::Error> {
-    use crate::conversion::Error;
+fn validate_palette(text: &PropertyValue<Formatted>, paint: &PropertyMapValue<Color>) -> Result<(), Error> {
     let mut keys = SymbolLayerPaintPropertyOverrides::of(text).palette;
     if let Some(map) = paint.entries() {
         keys.extend(map.keys().cloned());

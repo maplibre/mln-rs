@@ -249,7 +249,13 @@ impl Layer {
         }
         if self.parser.experimental_style
             && matches!(name, TEXT_OVERRIDE_COLORS | "text-field")
-            && let Some(result) = type_::set_symbol_palette(&mut self.style, name, scope, value, &self.parser.functions)
+            && let Some(result) = crate::layers::symbol_layer::set_palette_property(
+                &mut LayerStyle::slot(&mut self.style),
+                name,
+                scope,
+                value,
+                &self.parser.functions,
+            )
         {
             return Some(result);
         }

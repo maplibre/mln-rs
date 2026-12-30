@@ -41,7 +41,8 @@ renderer clamps each axis to the font's range and ignores unsupported axes.
 For color fonts, `org.maplibre.mlnrs:base-palette` selects a palette by
 zero-based index (default `0`) or by background (`"light"` or `"dark"`). Use
 `org.maplibre.mlnrs:override-colors` on a font face to set static defaults.
-`text-color` supplies the OpenType foreground.
+`text-color` supplies the OpenType foreground (`0xFFFF`, opaque black by
+default). It affects only the parts of a color glyph that use that foreground.
 
 A symbol layer can override individual CPAL entries with color expressions in
 `org.maplibre.mlnrs:text-override-colors`. A `format` section can replace an
@@ -94,13 +95,15 @@ hover changes the cap, and the second shield has a gold border.
 }
 ```
 
-Use decimal keys `0` through `65534` without leading zeros. A layer and all its
-sections can currently override up to three distinct indices in total. This
-limit excludes static face defaults and the foreground. Section expressions
-evaluate with `text-field` during layout. Layer paint supports feature state and
-transitions. Changing a color reuses rasterized coverage. Adding or removing a
-key changes layout immediately. Only keys present on both sides of a paint edit
-interpolate.
+Keys are zero-based entries in the selected palette. Use decimal `0` through
+`65534` without leading zeros on faces, layers and sections. A layer and all its
+sections can override up to three distinct indices in total, excluding static
+face defaults and the foreground. A fourth index invalidates the property being
+set. Loading a style skips that property with a warning. A live edit returns an
+error and keeps the previous value. Section expressions evaluate with
+`text-field` during layout. Layer paint supports feature state and transitions.
+Changing a color reuses rasterized coverage. Adding or removing a key changes
+layout immediately. Only keys present on both sides of a paint edit interpolate.
 
 COLR glyphs that need more than 15 image planes or isolated compositing of
 dynamic colors retain the selected palette, static face overrides and a black

@@ -13,14 +13,6 @@ pub const TEXT_OVERRIDE_COLORS: &str = "org.maplibre.mlnrs:text-override-colors"
 pub const K_FORMATTED_SECTION_TEXT_COLOR: &str = "text-color";
 pub(crate) const K_FORMATTED_SECTION_VERTICAL_ALIGN: &str = "vertical-align";
 
-pub(crate) fn validate_palette_key(key: &str) -> Result<(), Error> {
-    if key.parse::<u16>().is_ok_and(|i| i != u16::MAX && i.to_string() == key) {
-        Ok(())
-    } else {
-        Err(Error::new(format!("invalid CPAL index '{key}' (expected 0 through 65534, foreground uses text-color)")))
-    }
-}
-
 /// A list of font names.
 pub(crate) type FontStack = Vec<String>;
 
