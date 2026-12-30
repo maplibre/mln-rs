@@ -521,21 +521,29 @@ impl SymbolPlacement {
     }
 
     /// Syncs `self.bucket_states` with the `(bucket_id, wrap)` keys active in
-    /// the current frame while retaining offscreen states whose bucket is still
-    /// live in `buckets` (e.g. cached in `SourceTiles`). When `migrate_wraps`
-    /// is true (on the globe, where a canonical tile occupies one wrap at a
-    /// time), a departing state is migrated to the tile's new wrap in O(1) so
-    /// its `bucket_instance_id` and cross-tile symbol identities survive
-    /// globe-to-Mercator blending; on flat maps, world copies never inherit
-    /// state across wraps.
+    /// the current frame while retaining nearby offscreen states whose bucket
+    /// is still live in `buckets` (e.g. cached in `SourceTiles`). Inactive
+    /// wraps more than one world copy outside the active wrap span are evicted
+    /// so repeated world-wrapping pans do not accumulate unboundedly. When
+    /// `migrate_wraps` is true (on the globe, where a canonical tile occupies
+    /// one wrap at a time), a departing state is migrated to the tile's new
+    /// wrap in O(1) so its `bucket_instance_id` and cross-tile symbol
+    /// identities survive globe-to-Mercator blending; on flat maps, world
+    /// copies never inherit state across wraps.
     fn sync_bucket_states(&mut self, buckets: &dyn LaidBuckets, migrate_wraps: bool) {
         self.active_bucket_states.clear();
         let mut has_missing = false;
+        let mut active_wrap_bounds: Option<(i16, i16)> = None;
         for layer in &self.layers[..self.active] {
             for data in layer.placement_data.iter().chain(&layer.follower_data) {
                 if let Some(bucket_id) = buckets.id(&data.bucket) {
-                    let key = (bucket_id, data.tile.id.wrap);
+                    let wrap = data.tile.id.wrap;
+                    let key = (bucket_id, wrap);
                     self.active_bucket_states.insert(key);
+                    active_wrap_bounds = Some(match active_wrap_bounds {
+                        Some((lo, hi)) => (lo.min(wrap), hi.max(wrap)),
+                        None => (wrap, wrap),
+                    });
                     if let Some(state) = self.bucket_states.get_mut(&key) {
                         state.bucket_key = Some(data.bucket);
                     } else {
@@ -544,12 +552,18 @@ impl SymbolPlacement {
                 }
             }
         }
+        let (min_retain_wrap, max_retain_wrap) = match active_wrap_bounds {
+            Some((lo, hi)) => (lo.saturating_sub(1), hi.saturating_add(1)),
+            None => (-1, 1),
+        };
         // Drop offscreen states whose bucket has been evicted or replaced in
-        // the tile store; keep states whose bucket is still cached offscreen
-        // so rotating tiles preserve their cross-tile ids and placement state.
+        // the tile store, or whose world copy is far from the active wraps;
+        // keep nearby states whose bucket is still cached offscreen so
+        // rotating tiles preserve their cross-tile ids and placement state.
         self.bucket_states.retain(|&(bucket_id, wrap), state| {
             self.active_bucket_states.contains(&(bucket_id, wrap))
-                || state.bucket_key.is_some_and(|bk| buckets.id(&bk) == Some(bucket_id))
+                || ((min_retain_wrap..=max_retain_wrap).contains(&wrap)
+                    && state.bucket_key.is_some_and(|bk| buckets.id(&bk) == Some(bucket_id)))
         });
         if !has_missing {
             return;
@@ -1134,6 +1148,112 @@ mod tests {
         assert_eq!(placed, Placed { changed: false, settled: true }, "a symbol faded in");
         let placed = Symbols::default().continuous_commit(&faded, 0.5);
         assert_eq!(placed, Placed { changed: true, settled: false }, "a symbol fading out");
+    }
+
+    #[test]
+    fn sync_bucket_states_evicts_distant_inactive_world_copies() {
+        use std::collections::BTreeMap;
+
+        use glam::{DMat4, Vec2};
+        use mln_engine::camera::ProjectionData;
+        use mln_engine::layer::bucket::{Bucket, ErasedBucket, Upload, erase};
+        use mln_engine::placement::SourceKey;
+        use mln_engine::tile::{DataTileID, OverscaledTileID, UnwrappedTileID};
+        use mln_style::tile_id::CanonicalTileID;
+
+        use super::state::BufferPlacementState;
+
+        #[derive(Clone, mln_wire::Wire)]
+        struct DummyBucket;
+
+        impl Bucket for DummyBucket {
+            fn upload<'a>(&'a mut self, _up: &mut Upload<'a>) {}
+        }
+
+        struct FakeBuckets {
+            live: Option<(BucketKey, SimpleIdentity)>,
+        }
+
+        impl LaidBuckets for FakeBuckets {
+            fn id(&self, key: &BucketKey) -> Option<SimpleIdentity> {
+                self.live.filter(|(k, _)| k == key).map(|(_, id)| id)
+            }
+
+            fn bucket(&self, _key: &BucketKey) -> Option<&dyn ErasedBucket> {
+                None
+            }
+        }
+
+        let canonical = CanonicalTileID::new(1, 0, 0);
+        let key =
+            BucketKey { bucket: 0, slot: None, tile: DataTileID::new(1, canonical), source: SourceKey::default() };
+        let bucket_id = erase(DummyBucket).id();
+        let make_state = || SymbolPlacementState {
+            bucket_instance_id: 1,
+            cross_tile_ids: Vec::new(),
+            cross_tile_ids_revision: 0,
+            hidden_revision: 0,
+            bucket_key: Some(key),
+            opacities_placement: None,
+            has_uninitialized_symbols: false,
+            has_variable_placement: false,
+            sorted_angle: f32::MAX,
+            dynamic_text_translation: Vec2::ZERO,
+            dynamic_icon_translation: Vec2::ZERO,
+            positions_stamp: None,
+            layer_positions_stamps: BTreeMap::new(),
+            feature_sort_order: None,
+            text: BufferPlacementState::default(),
+            icon: BufferPlacementState::default(),
+            sdf_icon: BufferPlacementState::default(),
+        };
+        let make_data = |wrap: i16| BucketPlacementData {
+            bucket: key,
+            tile: PlacedTile {
+                id: UnwrappedTileID::with_wrap(wrap, canonical),
+                overscaled_id: OverscaledTileID::new(1, wrap, canonical),
+                hold_for_fade: false,
+                projection: ProjectionData::default(),
+                matrix: DMat4::IDENTITY,
+            },
+            feature_index: None,
+            source_id: Arc::from("src"),
+            sort_key_range: None,
+            text_translate: SymbolTranslate::default(),
+            icon_translate: SymbolTranslate::default(),
+        };
+
+        let mut placement = SymbolPlacement::default();
+        let style = Arc::new(LayerStyle::<Symbol>::new("sym".to_owned(), "src".to_owned()));
+        let layer = placement.next_layer(0, &style);
+        layer.placement_data.push(make_data(0));
+
+        for wrap in -2..=2 {
+            placement.bucket_states.insert((bucket_id, wrap), make_state());
+        }
+
+        let live_buckets = FakeBuckets { live: Some((key, bucket_id)) };
+        placement.sync_bucket_states(&live_buckets, false);
+
+        // Active wrap 0 plus adjacent inactive wraps -1 and 1 stay; distant wraps -2 and 2 are evicted.
+        assert!(placement.bucket_states.contains_key(&(bucket_id, -1)));
+        assert!(placement.bucket_states.contains_key(&(bucket_id, 0)));
+        assert!(placement.bucket_states.contains_key(&(bucket_id, 1)));
+        assert!(!placement.bucket_states.contains_key(&(bucket_id, -2)));
+        assert!(!placement.bucket_states.contains_key(&(bucket_id, 2)));
+
+        // Shifting across a wrap jump moves -1 -> -2, which is evicted on the next sync.
+        placement.handle_wrap_jump(-1);
+        placement.sync_bucket_states(&live_buckets, false);
+        assert!(placement.bucket_states.contains_key(&(bucket_id, -1)));
+        assert!(placement.bucket_states.contains_key(&(bucket_id, 0)));
+        assert!(!placement.bucket_states.contains_key(&(bucket_id, -2)));
+
+        // Evicting the canonical bucket from the tile store drops even adjacent inactive wraps.
+        placement.layers[0].placement_data.clear();
+        let evicted_buckets = FakeBuckets { live: None };
+        placement.sync_bucket_states(&evicted_buckets, false);
+        assert!(placement.bucket_states.is_empty());
     }
 }
 
