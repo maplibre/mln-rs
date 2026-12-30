@@ -10,9 +10,12 @@ use mln_style::subdivision_granularity::SubdivisionGranularitySetting;
 use mln_style::tile_id::CanonicalTileID;
 use mln_style::types::FillExtrusionRoofShapeType::{self, Dome, Flat};
 
-use super::{FillExtrusionBucket, RoofStyle, shared_wall_normals, tile_units_per_ground_meter};
+use super::{
+    FillExtrusionBucket, FillExtrusionLayoutVertex, MAX_UNIFIED_PULLED_VERTICES, PULLED_ROOF_INDEX_BASE,
+    PULLED_ROOF_WIDE_BIT, RoofStyle, build_unified_pulled_indices, shared_wall_normals, tile_units_per_ground_meter,
+};
 use crate::layers::fill_extrusion::rings::is_boundary_edge;
-use crate::layers::segments::MAX_SEGMENT_VERTICES;
+use crate::layers::segments::{MAX_SEGMENT_VERTICES, SegmentBase};
 use crate::layers::subdivision::subdivide_polygon;
 use crate::layers::tessellator::Tessellator;
 use crate::layers::test_support::{collection, square};
@@ -311,4 +314,68 @@ fn wall_indices_skip_discarded_edges_and_split_across_chunks() {
     );
     assert_eq!(&chunked_indices[6..12], &[0, 2, 1, 1, 2, 3]);
     assert_eq!(&chunked_indices[12..18], &[4, 6, 5, 5, 6, 7]);
+}
+
+#[test]
+fn unified_quad_mesh_skips_discarded_walls_and_aligns_centroids_and_positions() {
+    use super::{ExtrusionUnifiedVertex, build_unified_quad_mesh};
+
+    let bucket = roofed(&[square(0, 0, 100, 100), square(200, 0, 300, 100)], Flat);
+    let verts = bucket.vertices.data();
+    let (out_verts, out_indices, out_segs, out_centroids, out_positions) = build_unified_quad_mesh(
+        &verts,
+        |v| (v.a1, v.a2[0], 0),
+        |pos, normal_t, _| ExtrusionUnifiedVertex { pos, normal_t },
+        &bucket.triangles.data(),
+        &bucket.triangle_segments,
+        &bucket.centroids,
+        true,
+    );
+    assert_eq!(out_segs.len(), 1);
+    // Each square: 4 unique roof vertices + 4 walls * 4 corners = 20 vertices (vs 5*4 + 5 = 25 before).
+    assert_eq!(out_verts.len(), 40);
+    assert_eq!(out_indices.len(), 60);
+    assert_eq!(out_positions.len(), out_verts.len());
+    assert_eq!(out_centroids.len(), 2);
+    assert_eq!(out_centroids.iter().map(|&(_, c)| c as usize).sum::<usize>(), out_verts.len());
+    // 8 roof vertices have `normal_t == [0, 0]`; 32 wall vertices have non-zero normals.
+    assert_eq!(out_verts.iter().filter(|v| v.normal_t == [0, 0]).count(), 8);
+    assert_eq!(out_verts.iter().filter(|v| v.normal_t != [0, 0]).count(), 32);
+}
+
+#[test]
+fn unified_pulled_indices_pack_roofs_and_walls_into_one_range() {
+    let bucket = roofed(&[square(0, 0, 100, 100), square(200, 0, 300, 100)], Flat);
+    let verts = bucket.vertices.data();
+    let (indices, ranges) = build_unified_pulled_indices(
+        &verts,
+        |v| (v.a1, v.a2[0]),
+        &bucket.triangles.data(),
+        &bucket.triangle_segments,
+        &bucket.centroids,
+    );
+    assert_eq!(ranges.len(), 1);
+    assert_eq!(ranges[0].first_instance, 0);
+    // Two squares: 2*(2 roof tris * 3 + 4 wall quads * 6) = 60 indices.
+    assert_eq!(indices.len(), 60);
+    assert_eq!(ranges[0].index_count, 60);
+    // Roof indices sit at `>= PULLED_ROOF_INDEX_BASE`, wall indices in `0..PULLED_ROOF_INDEX_BASE`.
+    let roof_indices = indices.iter().filter(|&&i| usize::from(i) >= PULLED_ROOF_INDEX_BASE).count();
+    let wall_indices = indices.iter().filter(|&&i| usize::from(i) < PULLED_ROOF_INDEX_BASE).count();
+    assert_eq!(roof_indices, 12);
+    assert_eq!(wall_indices, 48);
+}
+
+#[test]
+fn unified_pulled_indices_use_wide_roof_bit_for_oversized_polygon() {
+    let n = MAX_UNIFIED_PULLED_VERTICES + 10;
+    let verts: Vec<FillExtrusionLayoutVertex> =
+        (0..n).map(|i| FillExtrusionLayoutVertex { a1: [(i % 1000) as i16, (i / 1000) as i16], a2: [0, 0] }).collect();
+    let triangles = vec![0u16, 1, 2];
+    let segments = vec![SegmentBase::with_lengths(0, 0, n, 3)];
+    let centroids = vec![([0, 0], n as u32)];
+    let (_indices, ranges) =
+        build_unified_pulled_indices(&verts, |v| (v.a1, v.a2[0]), &triangles, &segments, &centroids);
+    assert!(ranges.iter().any(|r| (r.first_instance & PULLED_ROOF_WIDE_BIT) != 0));
+    assert!(ranges.iter().any(|r| (r.first_instance & PULLED_ROOF_WIDE_BIT) == 0));
 }
