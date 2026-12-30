@@ -616,6 +616,219 @@ Varyings main(uint vertex_id : SV_VertexID, uint instance_id : SV_InstanceID) {
     fragment: FILL_EXTRUSION_INSTANCED.fragment,
 };
 
+pub(crate) const FILL_EXTRUSION_UNIFIED: HlslSource = HlslSource {
+    shared: FILL_EXTRUSION.shared,
+    vertex: &[
+        SHADE,
+        LIGHT_AT,
+        r"
+#ifdef SHADOWS
+",
+        SHADOW_PROJECT,
+        r"
+#endif
+",
+        PLAIN_COLOR,
+        r"
+Varyings main(VertexInput input) {
+    Varyings output = (Varyings)0;
+#if !defined(HAS_UNIFORM_u_base) && !defined(HAS_UNIFORM_u_height) && defined(SOURCE_ROWS)
+    uint base_off = (drawableVector[ubo_index].row_layout >> 4u) & 15u;
+    uint height_off = (drawableVector[ubo_index].row_layout >> 8u) & 15u;
+    uint row_base = input.a_feature * (drawableVector[ubo_index].row_layout & 15u);
+    float4 base_quad = row_quad(ROW_DATA, row_base + (base_off >> 2u));
+    float base = base_quad[base_off & 3u];
+    float4 height_quad;
+    if ((base_off >> 2u) == (height_off >> 2u)) {
+        height_quad = base_quad;
+    } else {
+        height_quad = row_quad(ROW_DATA, row_base + (height_off >> 2u));
+    }
+    float height = max(height_quad[height_off & 3u], base);
+#else
+#if defined(HAS_UNIFORM_u_base)
+    float base = props.base;
+#else
+    float base = row_number(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 4u, drawableVector[ubo_index].base_t);
+#endif
+
+#if defined(HAS_UNIFORM_u_height)
+    float height = max(props.height, base);
+#else
+    float height = max(row_number(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 8u, drawableVector[ubo_index].height_t), base);
+#endif
+#endif
+
+#if defined(HAS_UNIFORM_u_opacity)
+    float opacity = props.opacity;
+#else
+    float opacity = clamp(row_number(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 12u, drawableVector[ubo_index].opacity_t), 0.0, 1.0) * props.opacity;
+    if (opacity <= 0.0) {
+        output.position = (float4)0.0;
+        return output;
+    }
+#endif
+
+    bool is_roof = input.a_normal_t.x == 0 && input.a_normal_t.y == 0;
+    float t = is_roof ? 1.0 : float(input.a_normal_t.x & 1);
+    float3 normal = is_roof
+        ? float3(0.0, 0.0, 1.0)
+        : float3(float(input.a_normal_t.x >> 1) / 16383.0, float(input.a_normal_t.y) / 32767.0, 0.0);
+
+#ifdef TERRAIN
+    float ele = input.a_ground_height.x;
+    float z = t > 0.0 ? height + ele : base + ele - (base != 0.0 ? 0.0 : 10.0);
+#else
+    float ele = 0.0;
+    float z = t > 0.0 ? height : base;
+#endif
+
+    float2 at = float2(input.a_pos);
+#ifdef PARTIAL_TILE
+    output.tile_at = (at - drawableVector[ubo_index].tile_part.xy) * drawableVector[ubo_index].tile_part.zw;
+#endif
+    output.position = projectTileFor3D(at, z);
+#ifdef WALL_OCCLUSION
+#ifdef TERRAIN
+    output.wall_height = is_roof ? 1.0e9 : z - input.a_ground_height.y;
+#else
+    output.wall_height = is_roof ? 1.0e9 : z;
+#endif
+#endif
+
+#if defined(ELEVATION_COLOR) && !defined(HAS_UNIFORM_u_color)
+    float4 color = row_block(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 20u);
+#elif defined(HAS_UNIFORM_u_color)
+    float4 color = props.color;
+#else
+    float4 color = row_color(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 20u, drawableVector[ubo_index].color_t);
+#endif
+
+    bool roofed = false;
+    float4 roof_color = (float4)0.0;
+    if (is_roof) {
+#if defined(HAS_UNIFORM_u_roof_color)
+        roofed = props.roof_color.x >= 0.0;
+        roof_color = props.roof_color;
+#else
+        float roof_color_t = drawableVector[ubo_index].roof_color_t;
+        float4 roof_colors = row_color_stops(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 24u);
+        roofed = (roof_color_t >= 1.0 || roof_colors.x >= 0.0) && (roof_color_t <= 0.0 || roof_colors.z >= 0.0);
+        roof_color = unpack_mix_color(roof_colors, roof_color_t);
+#endif
+#if !defined(ELEVATION_COLOR)
+        if (roofed) {
+            color = roof_color;
+        }
+#endif
+    }
+
+    float2 light = light_of(normal, light_at(at), t, base, height);
+    set_plain_color(output, color, normal, light, opacity, z - ele, drawableVector[ubo_index].color_t, at, z);
+#ifdef ELEVATION_COLOR
+    if (roofed) {
+#ifdef WALL_OCCLUSION
+        output.color = float4(roof_color.rgb, 1.0);
+#else
+        output.color = shade(roof_color, light, opacity, 1.0);
+#ifdef SHADOWS
+        output.shadow_color = shade(roof_color, float2(0.0, light.y), opacity, 1.0);
+#endif
+#endif
+    }
+#endif
+    return output;
+}
+",
+    ],
+    fragment: &[
+        SHADE,
+        r"
+#ifdef ELEVATION_COLOR
+// The texel `index` of the runs, whose rows follow on from each other.
+float4 elevation_texel(uint index) {
+    uint width = uint(texture_size(elevation_colors_texture).x);
+    return elevation_colors_texture.Load(int3(int2(index % width, index / width), 0));
+}
+
+// The color `f` of the way from a step's color `here` to the next step's
+// `next`: their blend, or one of them on either side of where `here`'s
+// alpha says the color changes.
+float4 elevation_step(float4 here, float4 next, float f) {
+    if (here.a < 1.0) {
+        return f >= here.a * (255.0 / 254.0) ? next : here;
+    }
+    return lerp(here, next, f);
+}
+
+// The extrusion's color at `elevation` meters above the ground, from its
+// `run` of colors (start texel, number of steps, interpolation factor), a
+// quarter of a meter between steps, each step holding the colors at its
+// first zoom and at its second.
+float4 elevation_color(float elevation, float3 run) {
+    float last = run.y - 1.0;
+    float step = clamp(elevation * 4.0, 0.0, last);
+    float below = floor(step);
+    uint start = uint(run.x);
+    uint i = start + 2u * uint(below);
+    uint j = start + 2u * uint(min(below + 1.0, last));
+    float f = step - below;
+    float4 at_min = elevation_step(elevation_texel(i), elevation_texel(j), f);
+    float4 at_max = elevation_step(elevation_texel(i + 1u), elevation_texel(j + 1u), f);
+    return lerp(at_min, at_max, run.z);
+}
+#endif
+",
+        WALL_OCCLUSION,
+        r"
+#ifdef SHADOWS
+",
+        SHADOW_SAMPLE,
+        r"
+#endif
+
+float4 main(Varyings input) : SV_Target {
+#ifdef SHADOWS
+    float shadow_weight = props.shadow_params.x * shadow_occluded(input.shadow_coord.xyz, props.shadow_params.y, props.shadow_params.z, input.shadow_coord.w > 0.0, true);
+#endif
+#ifdef PARTIAL_TILE",
+        crate::layers::tile_coverage::clip_hlsl!(),
+        r"
+#endif
+#ifdef WALL_OCCLUSION
+#ifdef ELEVATION_COLOR
+    float4 base_color = input.color.a > 0.0 ? input.color : elevation_color(input.elevation, input.run);
+#else
+    float4 base_color = input.color;
+#endif
+    float2 light = input.light.xy;
+#ifdef SHADOWS
+    light.x *= 1.0 - shadow_weight;
+#endif
+    float4 color = shade(base_color, light, input.light.z, wall_occlusion(input.wall_height));
+#else
+    float4 color = input.color;
+#ifdef SHADOWS
+    color = lerp(color, input.shadow_color, shadow_weight);
+#endif
+#ifdef ELEVATION_COLOR
+    // A roof with a color of its own was already lit at the vertices.
+    if (color.a <= 0.0) {
+#ifdef SHADOWS
+        float2 light_xy = float2(input.light.x * (1.0 - shadow_weight), input.light.y);
+#else
+        float2 light_xy = input.light.xy;
+#endif
+        color = shade(elevation_color(input.elevation, input.run), light_xy, input.light.z, 1.0);
+    }
+#endif
+#endif
+    return mln_fog(color, input.position);
+}
+",
+    ],
+};
+
 pub(crate) const FILL_EXTRUSION_PATTERN: HlslSource = HlslSource {
     shared: r"
 struct Varyings {

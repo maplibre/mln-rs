@@ -143,8 +143,10 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
 /// its extrusion's run of colors ([`super::elevation`]), whose steps are a
 /// quarter of a meter apart, and light it, but for a roof with a color of
 /// its own.
-const FILL_EXTRUSION_FRAGMENT: &str = concat!(
-    r"
+macro_rules! fill_extrusion_fragment {
+    ($elev_base:expr) => {
+        concat!(
+            r"
 struct FragmentInput {
     @builtin(position) position: vec4<f32>,
 #ifdef PARTIAL_TILE
@@ -171,9 +173,9 @@ struct FragmentInput {
 #endif
 };
 ",
-    wall_occlusion!(),
-    shadow_sample!(),
-    r"
+            wall_occlusion!(),
+            shadow_sample!(),
+            r"
 #ifdef ELEVATION_COLOR
 // The texel `index` of the runs, whose rows follow on from each other.
 fn elevation_texel(index: u32) -> vec4<f32> {
@@ -214,12 +216,14 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
     let shadow_weight = props.shadow_params.x * shadow_occluded(in.shadow_coord.xyz, props.shadow_params.y, props.shadow_params.z, in.shadow_coord.w > 0.0, true);
 #endif
 #ifdef PARTIAL_TILE",
-    crate::layers::tile_coverage::clip_wgsl!(),
-    r"
+            crate::layers::tile_coverage::clip_wgsl!(),
+            r"
 #endif
 #ifdef WALL_OCCLUSION
 #ifdef ELEVATION_COLOR
-    let base_color = elevation_color(in.elevation, in.run);
+    let base_color = ",
+            $elev_base,
+            r";
 #else
     let base_color = in.color;
 #endif
@@ -248,7 +252,13 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
     return mln_fog_at(color, in.position.w, in.position.xy);
 }
 "
-);
+        )
+    };
+}
+
+const FILL_EXTRUSION_FRAGMENT: &str = fill_extrusion_fragment!("elevation_color(in.elevation, in.run)");
+const FILL_EXTRUSION_UNIFIED_FRAGMENT: &str =
+    fill_extrusion_fragment!("select(elevation_color(in.elevation, in.run), in.color, in.color.a > 0.0)");
 
 /// Shading shared by solid surfaces, elevation colors and patterns.
 const SHADING: &str = r"
@@ -927,6 +937,131 @@ fn main(@builtin(vertex_index) vertex_index: u32, @builtin(instance_index) insta
 "#
     )),
     fragment: Some(FILL_EXTRUSION_FRAGMENT),
+    prelude: Some(SHADING),
+};
+
+/// The unified vertex-attribute fill extrusion roofs and walls (WebGL 2 / GLES
+/// / CPU rasterizers).
+pub(crate) const FILL_EXTRUSION_UNIFIED: WgslSource = WgslSource {
+    vertex: Some(concat!(
+        r#"
+"#,
+        plain_declarations!(),
+        r#"
+@vertex
+fn main(in: VertexInput) -> VertexOutput {
+    var out: VertexOutput;
+    let drawable = drawableVector[globalIndex.value];
+#ifdef SOURCE_ROWS
+#ifndef HAS_UNIFORM_u_base
+#ifndef HAS_UNIFORM_u_height
+    let base_off = (drawable.row_layout >> 4u) & 15u;
+    let height_off = (drawable.row_layout >> 8u) & 15u;
+    let row_base = in.feature * (drawable.row_layout & 15u);
+    let base_quad = row_quad(row_base + (base_off >> 2u));
+    let baseValue = base_quad[base_off & 3u];
+    var height_quad: vec4<f32>;
+    if ((base_off >> 2u) == (height_off >> 2u)) {
+        height_quad = base_quad;
+    } else {
+        height_quad = row_quad(row_base + (height_off >> 2u));
+    }
+    let heightValue = max(height_quad[height_off & 3u], baseValue);
+#else
+    let baseValue = row_number(in.feature, drawable.row_layout, 4u, drawable.base_t);
+    let heightValue = max(props.height, baseValue);
+#endif
+#else
+    let baseValue = props.base;
+#ifndef HAS_UNIFORM_u_height
+    let heightValue = max(row_number(in.feature, drawable.row_layout, 8u, drawable.height_t), baseValue);
+#else
+    let heightValue = max(props.height, baseValue);
+#endif
+#endif
+#else
+"#,
+        base_and_height!(),
+        r#"
+#endif
+"#,
+        opacity!(),
+        r#"
+    let is_roof = in.normal_t.x == 0 && in.normal_t.y == 0;
+    let t = select(f32(in.normal_t.x & 1), 1.0, is_roof);
+    let normal = select(
+        vec3<f32>(f32(in.normal_t.x >> 1u) / 16383.0, f32(in.normal_t.y) / 32767.0, 0.0),
+        vec3<f32>(0.0, 0.0, 1.0),
+        is_roof,
+    );
+"#,
+        flat_wall_top!(),
+        stand!("in.ground_height.x"),
+        r#"
+    let at = vec2<f32>(in.pos);
+    let z = select(baseZ, heightZ, t > 0.0);
+#ifdef PARTIAL_TILE
+    out.v_tile_at = (at - drawable.tile_part.xy) * drawable.tile_part.zw;
+#endif
+    let projection = projectionVector[globalIndex.value];
+    out.position = projectTileFor3D(at, z, projection);
+#ifdef WALL_OCCLUSION
+#ifdef TERRAIN
+    out.wall_height = select(z - in.ground_height.y, 1.0e9, is_roof);
+#else
+    out.wall_height = select(z, 1.0e9, is_roof);
+#endif
+#endif
+
+#ifndef HAS_UNIFORM_u_color
+#ifdef ELEVATION_COLOR
+    var color = row_block(in.feature, drawable.row_layout, 20u);
+#else
+    var color = row_color(in.feature, drawable.row_layout, 20u, drawable.color_t);
+#endif
+#else
+    var color = props.color;
+#endif
+
+    var roofed = false;
+    var roofColor = vec4<f32>(0.0);
+    if (is_roof) {
+#ifdef HAS_UNIFORM_u_roof_color
+        roofed = props.roof_color.x >= 0.0;
+        roofColor = props.roof_color;
+#else
+        let roof_colors = row_color_stops(in.feature, drawable.row_layout, 24u);
+        roofed = (drawable.roof_color_t >= 1.0 || roof_colors.x >= 0.0)
+            && (drawable.roof_color_t <= 0.0 || roof_colors.z >= 0.0);
+        roofColor = unpack_mix_color(roof_colors, drawable.roof_color_t);
+#endif
+#ifndef ELEVATION_COLOR
+        if (roofed) {
+            color = roofColor;
+        }
+#endif
+    }
+
+    let light = light_at(at, projection);
+    set_color(&out, color, normal, light, t, baseValue, heightValue, opacity, z - ele, drawable.color_t, at, z, drawable, projection);
+#ifdef ELEVATION_COLOR
+    if (roofed) {
+#ifdef WALL_OCCLUSION
+        out.color = vec4<f32>(roofColor.rgb, 1.0);
+#else
+        let roof_light = light_of(normal, light, 1.0, baseValue, heightValue);
+        out.color = shade(roofColor, roof_light, opacity, 1.0);
+#ifdef SHADOWS
+        out.shadow_color = shade(roofColor, vec2<f32>(0.0, roof_light.y), opacity, 1.0);
+#endif
+#endif
+    }
+#endif
+    return out;
+}
+"#
+    )),
+    fragment: Some(FILL_EXTRUSION_UNIFIED_FRAGMENT),
     prelude: Some(SHADING),
 };
 

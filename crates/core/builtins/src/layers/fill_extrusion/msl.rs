@@ -174,6 +174,9 @@ float3 lit_color(const float3 base, const float peak, const float facing, const 
 /// its extrusion's run of colors ([`super::elevation`]) and light it.
 macro_rules! plain_stage {
     () => {
+        plain_stage!("elevation_color(elevation_colors, in.elevation, in.run)")
+    };
+    ($elev_base:expr) => {
         concat!(
             light_at!(),
             surface_lighting!(),
@@ -337,12 +340,14 @@ fragment FragmentOutput fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_
     const float shadow_weight = props.shadow_params.x * shadow_occluded(in.shadow_coord.xyz, props.shadow_params.y, props.shadow_params.z, in.shadow_coord.w > 0.0, true, shadow_map, shadow_map_sampler);
 #endif
 #ifdef PARTIAL_TILE",
-        crate::layers::tile_coverage::clip_msl!(),
-        r"
+            crate::layers::tile_coverage::clip_msl!(),
+            r"
 #endif
 #if defined(WALL_OCCLUSION)
 #if defined(ELEVATION_COLOR)
-    const float4 base_color = elevation_color(elevation_colors, in.elevation, in.run);
+    const float4 base_color = ",
+            $elev_base,
+            r";
 #else
     const float4 base_color = float4(in.color);
 #endif
@@ -554,6 +559,120 @@ FragmentStage vertex vertexMain(uint vertex_id [[vertex_id]], uint instance_id [
                 , ROW_DATA
 #endif
     );
+}
+"
+    ),
+    fast_math: true,
+};
+
+// Unified flat-roof + wall mesh with compact per-vertex attributes.
+pub(crate) const FILL_EXTRUSION_UNIFIED: MslSource = MslSource {
+    vertex_main_function: r"vertexMain",
+    fragment_main_function: r"fragmentMain",
+    source: concat!(
+        plain_stage!("in.color.a > 0.0h ? float4(in.color) : elevation_color(elevation_colors, in.elevation, in.run)"),
+        r"
+FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_VERTEX_BINDINGS) {
+    device const FillExtrusionDrawableUBO& drawable = drawableVector[uboIndex];
+    device const ProjectionUBO& projection = projectionVector[uboIndex];
+
+#if !defined(HAS_UNIFORM_u_base) && !defined(HAS_UNIFORM_u_height) && defined(SOURCE_ROWS)
+    const uint base_off = (drawable.row_layout >> 4u) & 15u;
+    const uint height_off = (drawable.row_layout >> 8u) & 15u;
+    const uint row_base = vertx.feature * (drawable.row_layout & 15u);
+    const float4 base_quad = row_quad(ROW_DATA, row_base + (base_off >> 2u));
+    const float base = base_quad[base_off & 3u];
+    float4 height_quad;
+    if ((base_off >> 2u) == (height_off >> 2u)) {
+        height_quad = base_quad;
+    } else {
+        height_quad = row_quad(ROW_DATA, row_base + (height_off >> 2u));
+    }
+    const float height = max(height_quad[height_off & 3u], base);
+#else
+#if defined(HAS_UNIFORM_u_base)
+    const auto base = props.base;
+#else
+    const auto base = row_number(ROW_DATA, vertx.feature, drawable.row_layout, 4u, drawable.base_t);
+#endif
+#if defined(HAS_UNIFORM_u_height)
+    const auto height = max(props.height, base);
+#else
+    const auto height = max(row_number(ROW_DATA, vertx.feature, drawable.row_layout, 8u, drawable.height_t), base);
+#endif
+#endif
+#if defined(HAS_UNIFORM_u_opacity)
+    const float opacity = props.opacity;
+#else
+    const float opacity = clamp(row_number(ROW_DATA, vertx.feature, drawable.row_layout, 12u, drawable.opacity_t), 0.0, 1.0) * props.opacity;
+#endif
+
+    const bool is_roof = vertx.normal_t.x == 0 && vertx.normal_t.y == 0;
+    const float t = is_roof ? 1.0 : float(vertx.normal_t.x & 1);
+    const float3 normal = is_roof
+        ? float3(0.0, 0.0, 1.0)
+        : float3(float(vertx.normal_t.x >> 1) / 16383.0, float(vertx.normal_t.y) / 32767.0, 0.0);
+
+#if defined(TERRAIN)
+    const float ele = vertx.ground_height.x;
+    const float z = (t != 0.0) ? height + ele : base + ele - (base != 0.0 ? 0.0 : 10.0);
+#else
+    const float ele = 0.0;
+    const float z = (t != 0.0) ? height : base;
+#endif
+
+    const float2 at = float2(vertx.pos);
+    const float4 position = opacity > 0.0 ? projectTileFor3D(at, z, projection) : float4(0.0);
+
+#if defined(ELEVATION_COLOR) && !defined(HAS_UNIFORM_u_color)
+    float4 color = row_block(ROW_DATA, vertx.feature, drawable.row_layout, 20u);
+#elif defined(HAS_UNIFORM_u_color)
+    float4 color = props.color;
+#else
+    float4 color = row_color(ROW_DATA, vertx.feature, drawable.row_layout, 20u, drawable.color_t);
+#endif
+
+    bool roofed = false;
+    float4 roof_color = float4(0.0);
+    if (is_roof) {
+#if defined(HAS_UNIFORM_u_roof_color)
+        roofed = props.roof_color.x >= 0.0;
+        roof_color = props.roof_color;
+#else
+        const float4 roof_colors = row_color_stops(ROW_DATA, vertx.feature, drawable.row_layout, 24u);
+        roofed = (drawable.roof_color_t >= 1.0 || roof_colors.x >= 0.0)
+            && (drawable.roof_color_t <= 0.0 || roof_colors.z >= 0.0);
+        roof_color = unpack_mix_color(roof_colors, drawable.roof_color_t);
+#endif
+#if !defined(ELEVATION_COLOR)
+        if (roofed) {
+            color = roof_color;
+        }
+#endif
+    }
+
+    const float2 light = light_of(normal, light_at(at, projection, props), t, base, height, props);
+    FragmentStage out = plain_stage(position, color, normal, light, opacity, z - ele, drawable.color_t, at, z, drawable, projection, props);
+#if defined(WALL_OCCLUSION)
+#if defined(TERRAIN)
+    out.wall_height = is_roof ? 1.0e9 : z - vertx.ground_height.y;
+#else
+    out.wall_height = is_roof ? 1.0e9 : z;
+#endif
+#endif
+#if defined(ELEVATION_COLOR)
+    if (roofed) {
+#if defined(WALL_OCCLUSION)
+        out.color = half4(half3(roof_color.rgb), 1.0h);
+#else
+        out.color = half4(shade(roof_color, light, opacity, 1.0, props));
+#if defined(SHADOWS)
+        out.shadow_color = half4(shade(roof_color, float2(0.0, light.y), opacity, 1.0, props));
+#endif
+#endif
+    }
+#endif
+    return out;
 }
 "
     ),

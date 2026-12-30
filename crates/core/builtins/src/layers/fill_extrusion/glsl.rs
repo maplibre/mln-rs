@@ -308,9 +308,11 @@ void set_plain_color(vec4 color, vec3 normal, vec2 light, float opacity, float e
 /// elevation read the color at the fragment's height above the ground from
 /// its extrusion's run of colors ([`super::elevation`]) and light it, but
 /// for a roof with a color of its own.
-const PLAIN_FRAGMENT: &str = concat!(
-    shading!(),
-    r"
+macro_rules! plain_fragment {
+    ($elev_base:expr) => {
+        concat!(
+            shading!(),
+            r"
 MLN_LOC(0) in vec4 v_color;
 #ifdef PARTIAL_TILE
 MLN_LOC(8) in highp vec2 v_tile_at;
@@ -362,20 +364,22 @@ MLN_LOC(5) in vec4 v_shadow_color;
 MLN_LOC(6) in highp vec4 v_shadow_coord;
 #endif
 ",
-    wall_occlusion!("4"),
-    shadow_sample!(),
-    r"
+            wall_occlusion!("4"),
+            shadow_sample!(),
+            r"
 void main() {
 #ifdef SHADOWS
     highp float shadow_weight = props.shadow_params.x * shadow_occluded(v_shadow_coord.xyz, props.shadow_params.y, props.shadow_params.z, v_shadow_coord.w > 0.0, true);
 #endif
 #ifdef PARTIAL_TILE",
-    crate::layers::tile_coverage::clip_glsl!(),
-    r"
+            crate::layers::tile_coverage::clip_glsl!(),
+            r"
 #endif
 #ifdef WALL_OCCLUSION
 #ifdef ELEVATION_COLOR
-    highp vec4 base_color = elevation_color(v_elevation, v_run);
+    highp vec4 base_color = ",
+            $elev_base,
+            r";
 #else
     highp vec4 base_color = v_color;
 #endif
@@ -404,7 +408,12 @@ void main() {
     fragColor = mln_fog(color, gl_FragCoord.w);
 }
 "
-);
+        )
+    };
+}
+
+const PLAIN_FRAGMENT: &str = plain_fragment!("elevation_color(v_elevation, v_run)");
+const UNIFIED_PLAIN_FRAGMENT: &str = plain_fragment!("v_color.a > 0.0 ? v_color : elevation_color(v_elevation, v_run)");
 
 pub(crate) const FILL_EXTRUSION: GlslSource = GlslSource {
     vertex: concat!(
@@ -658,6 +667,143 @@ void main() {
     ),
     fragment: PLAIN_FRAGMENT,
 };
+
+/// Unified flat-roof + wall mesh with compact per-vertex attributes for
+/// OpenGL / WebGL 2 / CPU rasterizers.
+pub(crate) const FILL_EXTRUSION_UNIFIED: GlslSource = GlslSource {
+    vertex: concat!(
+        plain_vertex!(),
+        r"
+void main() {
+#ifdef SOURCE_ROWS
+    highp uint base_quad_off = 0xffffffffu;
+    highp vec4 base_quad = vec4(0.0);
+    highp float base;
+#if defined(HAS_UNIFORM_u_base)
+    base = props.base;
+#else
+    highp uint base_off = (MLN_drawableVector_row_layout >> 4u) & 15u;
+    base_quad_off = base_off >> 2u;
+    base_quad = ROW_QUAD(uint(a_feature) * (MLN_drawableVector_row_layout & 15u) + base_quad_off);
+    base = base_quad[base_off & 3u];
+#endif
+
+    highp float height;
+#if defined(HAS_UNIFORM_u_height)
+    height = max(props.height, base);
+#else
+    highp uint height_off = (MLN_drawableVector_row_layout >> 8u) & 15u;
+    highp uint height_quad_off = height_off >> 2u;
+    highp vec4 height_quad;
+    if (height_quad_off == base_quad_off) {
+        height_quad = base_quad;
+    } else {
+        height_quad = ROW_QUAD(uint(a_feature) * (MLN_drawableVector_row_layout & 15u) + height_quad_off);
+    }
+    height = max(height_quad[height_off & 3u], base);
+#endif
+#else
+    highp float base;
+#if defined(HAS_UNIFORM_u_base)
+    base = props.base;
+#else
+    base = row_number(uint(a_feature), MLN_drawableVector_row_layout, 4u, MLN_drawableVector_base_t);
+#endif
+
+    highp float height;
+#if defined(HAS_UNIFORM_u_height)
+    height = max(props.height, base);
+#else
+    height = max(row_number(uint(a_feature), MLN_drawableVector_row_layout, 8u, MLN_drawableVector_height_t), base);
+#endif
+#endif
+
+    highp float opacity;
+#if defined(HAS_UNIFORM_u_opacity)
+    opacity = props.opacity;
+#else
+    opacity = clamp(row_number(uint(a_feature), MLN_drawableVector_row_layout, 12u, MLN_drawableVector_opacity_t), 0.0, 1.0) * props.opacity;
+    if (opacity <= 0.0) {
+        gl_Position = vec4(0.0);
+        return;
+    }
+#endif
+
+    highp ivec2 normal_t = ivec2(a_normal_t);
+    bool is_roof = normal_t.x == 0 && normal_t.y == 0;
+    float t = is_roof ? 1.0 : float(normal_t.x & 1);
+    vec3 normal = is_roof
+        ? vec3(0.0, 0.0, 1.0)
+        : vec3(float(normal_t.x >> 1) / 16383.0, float(normal_t.y) / 32767.0, 0.0);
+
+#ifdef TERRAIN
+    float ele = a_ground_height.x;
+    float z = t > 0.0 ? height + ele : base + ele - (base != 0.0 ? 0.0 : 10.0);
+#else
+    float ele = 0.0;
+    float z = t > 0.0 ? height : base;
+#endif
+
+    highp vec2 at = vec2(a_pos);
+#ifdef PARTIAL_TILE
+    v_tile_at = (at - MLN_drawableVector_tile_part.xy) * MLN_drawableVector_tile_part.zw;
+#endif
+    gl_Position = projectTileFor3D(at, z);
+#ifdef WALL_OCCLUSION
+#ifdef TERRAIN
+    v_wall_height = is_roof ? 1.0e9 : z - a_ground_height.y;
+#else
+    v_wall_height = is_roof ? 1.0e9 : z;
+#endif
+#endif
+
+    highp vec4 color;
+#if defined(HAS_UNIFORM_u_color)
+    color = props.color;
+#else
+    color = EXTRUSION_COLOR;
+#endif
+
+    bool roofed = false;
+    highp vec4 roof_color = vec4(0.0);
+    if (is_roof) {
+#if defined(HAS_UNIFORM_u_roof_color)
+        roofed = props.roof_color.x >= 0.0;
+        roof_color = props.roof_color;
+#else
+        highp float roof_color_t = MLN_drawableVector_roof_color_t;
+        highp vec4 roof_colors = row_color_stops(uint(a_feature), MLN_drawableVector_row_layout, 24u);
+        roofed = (roof_color_t >= 1.0 || roof_colors.x >= 0.0) && (roof_color_t <= 0.0 || roof_colors.z >= 0.0);
+        roof_color = unpack_mix_color(roof_colors, roof_color_t);
+#endif
+#if !defined(ELEVATION_COLOR)
+        if (roofed) {
+            color = roof_color;
+        }
+#endif
+    }
+
+    vec2 light = light_of(normal, light_at(at), t, base, height);
+    set_plain_color(color, normal, light, opacity, z - ele, MLN_drawableVector_color_t, at, z);
+#ifdef ELEVATION_COLOR
+    if (roofed) {
+#ifdef WALL_OCCLUSION
+        v_color = vec4(roof_color.rgb, 1.0);
+#else
+        v_color = shade(roof_color, light, opacity, 1.0);
+#ifdef SHADOWS
+        v_shadow_color = shade(roof_color, vec2(0.0, light.y), opacity, 1.0);
+#endif
+#endif
+    }
+#endif
+}
+"
+    ),
+    fragment: UNIFIED_PLAIN_FRAGMENT,
+};
+
+pub(crate) const FILL_EXTRUSION_UNIFIED_ES: GlslEsSource = FILL_EXTRUSION_UNIFIED.es(&DECLARATIONS);
 
 /// The patterned roofs' and walls' fragment stage.
 const PATTERN_FRAGMENT: &str = concat!(

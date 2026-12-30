@@ -312,3 +312,31 @@ fn wall_indices_skip_discarded_edges_and_split_across_chunks() {
     assert_eq!(&chunked_indices[6..12], &[0, 2, 1, 1, 2, 3]);
     assert_eq!(&chunked_indices[12..18], &[4, 6, 5, 5, 6, 7]);
 }
+
+#[test]
+fn unified_quad_mesh_skips_discarded_walls_and_aligns_centroids_and_positions() {
+    use super::{ExtrusionUnifiedVertex, build_unified_quad_mesh};
+
+    let bucket = roofed(&[square(0, 0, 100, 100), square(200, 0, 300, 100)], Flat);
+    let verts = bucket.vertices.data();
+    let (out_verts, out_indices, out_segs, out_centroids, out_positions, bounds) = build_unified_quad_mesh(
+        &verts,
+        |v| (v.a1, v.a2[0], 0),
+        |pos, normal_t, _| ExtrusionUnifiedVertex { pos, normal_t },
+        &bucket.triangles.data(),
+        &bucket.triangle_segments,
+        &bucket.centroids,
+        true,
+    );
+    assert_eq!(out_segs.len(), 1);
+    // Each square: 4 unique roof vertices + 4 walls * 4 corners = 20 vertices (vs 5*4 + 5 = 25 before).
+    assert_eq!(out_verts.len(), 40);
+    assert_eq!(out_indices.len(), 60);
+    assert_eq!(out_positions.len(), out_verts.len());
+    assert_eq!(out_centroids.len(), 2);
+    assert_eq!(out_centroids.iter().map(|&(_, c)| c as usize).sum::<usize>(), out_verts.len());
+    assert_eq!(bounds, ([0, 0], [300, 100]));
+    // 8 roof vertices have `normal_t == [0, 0]`; 32 wall vertices have non-zero normals.
+    assert_eq!(out_verts.iter().filter(|v| v.normal_t == [0, 0]).count(), 8);
+    assert_eq!(out_verts.iter().filter(|v| v.normal_t != [0, 0]).count(), 32);
+}

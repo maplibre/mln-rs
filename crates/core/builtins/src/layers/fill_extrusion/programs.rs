@@ -3,7 +3,7 @@
 use mln_engine::draw::POS;
 use mln_engine::draw::ground::GROUND_HEIGHT;
 use mln_engine::draw::shadow::{SHADOW_MAP, SHADOWS_DEFINE};
-use mln_gfx::gfx_types::AttributeDataType::{Float3, Short2, UInt, UShort2, UShort4};
+use mln_gfx::gfx_types::AttributeDataType::{Float2, Float3, Short2, UInt, UShort2, UShort4};
 use mln_gfx::shaders::program::{
     Attribute, Define, Program, ProgramBuffer, ProgramTexture, Projection, Property, Stages, Variants, VertexWord,
 };
@@ -107,6 +107,12 @@ const FILL_EXTRUSION_ROOF: Attribute = Attribute::new("roof", UShort4).only_in(V
 
 const FILL_EXTRUSION_DECIMALS_ED: Attribute = Attribute::new("decimals_ed", UShort2);
 
+/// Packed wall normal + top/bottom flag (`normal_t == [0, 0]` for roofs).
+const FILL_EXTRUSION_NORMAL_T: Attribute = Attribute::new("normal_t", Short2);
+
+/// Anchor height and, with wall occlusion, local ground height at a unified vertex.
+const UNIFIED_GROUND: Attribute = Attribute::new("ground_height", Float2).only_in(Variants::Standing);
+
 const FEATURE: Attribute = Attribute::new("feature", UInt).only_in(Variants::PerVertex);
 const ROW_TEXTURE: ProgramTexture = ProgramTexture::texels("feature_rows", Stages::Vertex).only_in(Variants::PerVertex);
 const ROW_BUFFER: ProgramBuffer =
@@ -144,6 +150,15 @@ const FILL_EXTRUSION_ROOF_PROPERTIES: &[Property] = &[
 /// The properties of the pulled walls, which draw only under flat roofs.
 const FILL_EXTRUSION_PULLED_PROPERTIES: &[Property] =
     &[Property::new("base"), Property::new("color"), Property::new("height"), Property::new("opacity")];
+
+/// The properties of the unified flat-roof + wall programs (`FILL_EXTRUSION_UNIFIED`).
+const FILL_EXTRUSION_UNIFIED_PROPERTIES: &[Property] = &[
+    Property::new("base"),
+    Property::new("color"),
+    Property::new("height"),
+    Property::new("opacity"),
+    Property::new("roof_color"),
+];
 
 const FILL_EXTRUSION_PATTERN_PROPERTIES: &[Property] = &[
     Property::new("base"),
@@ -309,6 +324,43 @@ pub static FILL_EXTRUSION_PULLED: Program = Program {
         .glsl(&glsl::FILL_EXTRUSION_PULLED)
         .spirv(mln_gfx::include_spirv!("../../spirv/FillExtrusionPulledShader.br"))
         .defines(FILL_EXTRUSION_DEFINES),
+};
+
+/// Unified flat-roof + wall mesh with compact per-vertex attributes for
+/// backends without storage-buffer vertex pulling (WebGL 2 / OpenGL ES / CPU
+/// rasterizers).
+pub static FILL_EXTRUSION_UNIFIED: Program = Program {
+    name: "FillExtrusionUnifiedShader",
+    buffers: FILL_EXTRUSION_BUFFERS,
+    paint_params: Some(Stages::Fragment),
+    projection: Projection::PerDraw,
+    clip_layer_depth: false,
+    attributes: &[POS, FILL_EXTRUSION_NORMAL_T, FEATURE, UNIFIED_GROUND],
+    instance_attributes: &[],
+    textures: &[ELEVATION_COLORS, SHADOW_MAP, ROW_TEXTURE],
+    properties: FILL_EXTRUSION_UNIFIED_PROPERTIES,
+    defines: FILL_EXTRUSION_PULLED_DEFINES,
+    sources: Sources::NONE
+        .vertex_prelude(&rows::TEXTURE)
+        .wgsl(&wgsl::FILL_EXTRUSION_UNIFIED)
+        .msl(&msl::FILL_EXTRUSION_UNIFIED)
+        .hlsl(&hlsl::FILL_EXTRUSION_UNIFIED)
+        .glsl(&glsl::FILL_EXTRUSION_UNIFIED)
+        .spirv(mln_gfx::include_spirv!("../../spirv/FillExtrusionUnifiedShader.br"))
+        .glsl_es(&glsl::FILL_EXTRUSION_UNIFIED_ES)
+        .defines(FILL_EXTRUSION_DEFINES),
+};
+
+pub static FILL_EXTRUSION_UNIFIED_BUFFER: Program = Program {
+    name: "FillExtrusionUnifiedBufferShader",
+    buffers: &[FILL_EXTRUSION_BUFFERS[0], FILL_EXTRUSION_BUFFERS[1], ROW_BUFFER],
+    textures: &[ELEVATION_COLORS, SHADOW_MAP],
+    sources: FILL_EXTRUSION_UNIFIED
+        .sources
+        .vertex_prelude(&rows::BUFFER)
+        .without_glsl_es()
+        .spirv(mln_gfx::include_spirv!("../../spirv/FillExtrusionUnifiedBufferShader.br")),
+    ..FILL_EXTRUSION_UNIFIED
 };
 
 pub static FILL_EXTRUSION_PATTERN: Program = Program {
