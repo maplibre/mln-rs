@@ -5,8 +5,8 @@ use mln_plugin::{SpriteBitmap, SpriteGlyph};
 
 use super::typed::Sprites;
 use crate::text::glyph::{
-    Glyph, GlyphBitmap, GlyphDependencies, GlyphFont, GlyphID, GlyphPaint, TextOrientation, linear_to_srgb,
-    srgb_to_linear, to_u8,
+    Glyph, GlyphBitmap, GlyphDependencies, GlyphFont, GlyphID, GlyphPaint, PaletteIndices, TextOrientation,
+    linear_to_srgb, srgb_to_linear, to_u8,
 };
 use crate::text::glyph_store::{GlyphRanges, GlyphStore, GlyphUse, GlyphWait, ResolvedGlyphs};
 use crate::text::tagged_string::font_stack_hash;
@@ -34,10 +34,14 @@ impl Batch {
         if let Some(font) = face {
             // Glyph zero requests the file. Only shaping determines the actual
             // glyph ID, which may stand for a whole ligature.
-            self.dependencies.record_glyphs(font_stack_hash(&stack), &stack, None, 0, [GlyphID::with_type(0, font)]);
-            let shapes = self.dependencies.shapes.entry(stack.clone()).or_default();
-            let texts = shapes.entry((font, TextOrientation::Horizontal, None)).or_default();
-            *texts.entry(text.clone()).or_default() |= scale;
+            self.dependencies.record_pbf_glyphs(&stack, 0, [GlyphID::with_type(0, font)]);
+            self.dependencies.record_shape(
+                stack.clone(),
+                (font, TextOrientation::Horizontal, None),
+                text.clone(),
+                PaletteIndices::default(),
+                scale,
+            );
         }
         self.requests.push(Request { id: id.to_owned(), scale, stack, face, text });
     }
@@ -109,8 +113,8 @@ fn bitmap(glyph: &Glyph) -> Option<SpriteBitmap> {
     Some(SpriteBitmap { width: size.width, height, pixel_ratio, pixels, sdf: !paint.is_color() })
 }
 
-/// Icons have no text paint. The default for foreground and all palette
-/// slots is opaque black, so only their combined coverage contributes.
+/// Font icons bake in the face palette. Foreground masks contribute only
+/// their coverage because the OpenType foreground defaults to opaque black.
 /// Combine the two parts of a mixed gradient before source-over.
 fn compose(data: &[u8], step: usize, mut planes: u32) -> Option<[u8; 4]> {
     let mut color = [0.0; 3];

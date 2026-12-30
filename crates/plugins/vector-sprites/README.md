@@ -86,8 +86,8 @@ Use a text label for longer runs.
 Icons share the text shaper and glyph cache. At `icon-size: 1`, the nominal em
 is 24 logical pixels. Monochrome outlines use a 32 px/em distance field with
 `icon-color` and halo paint. Color glyphs preserve the face's palette and
-literal overrides. The image uses opaque black for foreground and dynamic text
-paint slots. Use a symbol's text paint for animated or feature-dependent palette
-colors.
+literal overrides. The foreground is opaque black. Use a text label with
+`org.maplibre.mlnrs:text-override-colors` for animated or feature-dependent
+palette colors.
 
 See the [render styles](render-tests/tests) for complete examples.

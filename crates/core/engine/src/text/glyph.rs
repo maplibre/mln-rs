@@ -991,7 +991,7 @@ impl GlyphDependencies {
         );
     }
 
-    pub(crate) fn record_glyphs(
+    fn record_glyphs(
         &mut self,
         key: FontStackHash,
         font_stack: &[String],
