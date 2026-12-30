@@ -827,20 +827,14 @@ export function SizeApp() {
                   No Wasm size snapshot loaded
                 </h2>
                 <p className="mt-2 text-[12.5px] leading-relaxed text-ink-muted">
-                  Release builds (
+                  Published builds populate snapshots of{" "}
+                  <code className="font-mono text-ink">maplibre_native_c</code>{" "}
+                  and <code className="font-mono text-ink">mln_web_shaper</code>{" "}
+                  automatically. Locally, generate a snapshot with{" "}
                   <code className="font-mono text-ink">
-                    mise run web:build --profile release
-                  </code>
-                  ) embed snapshots automatically. You can also drop any JSON
-                  file from{" "}
-                  <code className="font-mono text-ink">
-                    binary-size --emit-json
+                    mise run web:size --json snapshot.json
                   </code>{" "}
-                  or{" "}
-                  <code className="font-mono text-ink">
-                    mise run web:size --json
-                  </code>{" "}
-                  onto this window.
+                  and drop it onto this window.
                 </p>
                 <button
                   type="button"

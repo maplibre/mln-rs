@@ -147,12 +147,12 @@ page (main thread): WebMap: a context, its map and `<canvas>` target
 with brotli, and `mise run web:size main` how that changed from another commit.
 The package exports the whole C API, so all of it is linked, as for a host that
 ships it. `--json <path>` writes a JSON snapshot that can be opened or compared
-in the browser demo's size inspector (`size.html`), which release builds also
-populate automatically with the demo's own modules. The task builds the module
-as the release build does, keeping the function names that tools/binary-size
-reads, and leaves out the name section, which the shipped module doesn't have.
-`--module` picks the package's WebGL2 build, the shaper, or this demo's modules
-instead.
+in the browser demo's size inspector (`size.html`), which published builds
+populate with `maplibre_native_c` and `mln_web_shaper`. The task builds the
+module as the release build does, keeping the function names that
+tools/binary-size reads, and leaves out the name section, which the shipped
+module doesn't have. `--module` picks the package's WebGL2 build, the shaper, or
+this demo's modules instead.
 
 ## Check
 

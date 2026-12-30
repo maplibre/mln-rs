@@ -5,15 +5,13 @@ import { join } from "node:path";
 
 const ORDER = [
   "maplibre_native_c_bg.json",
-  "mln_web_bg.json",
-  "mln_web_webgl_bg.json",
+  "maplibre_native_c_gl_bg.json",
   "mln_web_shaper_bg.json",
 ];
 
 const LABELS = {
-  "maplibre_native_c_bg.json": "maplibre_native_c",
-  "mln_web_bg.json": "mln_web (WebGPU)",
-  "mln_web_webgl_bg.json": "mln_web (WebGL 2)",
+  "maplibre_native_c_bg.json": "maplibre_native_c (WebGPU)",
+  "maplibre_native_c_gl_bg.json": "maplibre_native_c (WebGL 2)",
   "mln_web_shaper_bg.json": "mln_web_shaper",
 };
 
