@@ -38,6 +38,7 @@ function layoutIcicle(root: SizeNode, width: number): RectItem[] {
     if (!node.children || node.children.length === 0) return;
     let cursor = x;
     for (const child of node.children) {
+      if (child.size <= 0) continue;
       const cw = (child.size / node.size) * w;
       if (cw >= 1.2) {
         visit(child, cursor, cw, depth + 1);

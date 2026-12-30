@@ -260,16 +260,16 @@ function finalizeNode(
 
   const liveGroups: SizeNode[] = [];
   for (const child of node.groups.values()) {
-    if (child.size > 0) {
+    if (child.size > 0 || child.baseSize > 0) {
       liveGroups.push(finalizeNode(child, id, false, hue, muted));
     }
   }
   const liveLeaves: [string, { size: number; baseSize: number }][] = [];
   for (const entry of node.leaves.entries()) {
-    if (entry[1].size > 0) liveLeaves.push(entry);
+    if (entry[1].size > 0 || entry[1].baseSize > 0) liveLeaves.push(entry);
   }
 
-  // Collapse a group that holds only a single concrete symbol.
+  // Collapse a group that holds only a single concrete symbol (live or removed).
   if (liveGroups.length === 0 && liveLeaves.length === 1) {
     const only = liveLeaves[0];
     if (only) {
@@ -277,8 +277,8 @@ function finalizeNode(
         id,
         name: node.name,
         fullName: only[0] !== node.name ? only[0] : undefined,
-        size: node.size,
-        baseSize: node.baseSize,
+        size: only[1].size,
+        baseSize: only[1].baseSize,
         itemCount: 1,
         hue,
         muted,
@@ -301,7 +301,12 @@ function finalizeNode(
       muted,
     });
   }
-  children.sort((a, b) => b.size - a.size || a.name.localeCompare(b.name));
+  children.sort(
+    (a, b) =>
+      b.size - a.size ||
+      b.baseSize - a.baseSize ||
+      a.name.localeCompare(b.name),
+  );
 
   return {
     id,
@@ -363,10 +368,14 @@ export function buildSizeTree(
 ): SizeNode {
   const familyCounts = new Map<string, number>();
   if (mode === "generics") {
-    for (const [name, item] of Object.entries(current.items)) {
-      if (item.crate === null) continue;
-      const fam = canonicalGenericFamily(name);
-      familyCounts.set(fam, (familyCounts.get(fam) ?? 0) + 1);
+    const seen = new Set<string>();
+    for (const snap of base ? [current, base] : [current]) {
+      for (const [name, item] of Object.entries(snap.items)) {
+        if (item.crate === null || seen.has(name)) continue;
+        seen.add(name);
+        const fam = canonicalGenericFamily(name);
+        familyCounts.set(fam, (familyCounts.get(fam) ?? 0) + 1);
+      }
     }
   }
 
@@ -426,7 +435,9 @@ export function searchTree(
   }
 
   walk(root, [], "");
-  hits.sort((a, b) => b.node.size - a.node.size);
+  hits.sort(
+    (a, b) => b.node.size - a.node.size || b.node.baseSize - a.node.baseSize,
+  );
   return hits.slice(0, limit);
 }
 

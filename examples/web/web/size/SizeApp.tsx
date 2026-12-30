@@ -68,6 +68,8 @@ export function SizeApp() {
 
   const uploadInputRef = useRef<HTMLInputElement | null>(null);
   const baseInputRef = useRef<HTMLInputElement | null>(null);
+  const selectedSeqRef = useRef(0);
+  const baseSeqRef = useRef(0);
 
   useEffect(() => {
     document.documentElement.dataset.theme = dark ? "dark" : "light";
@@ -108,8 +110,11 @@ export function SizeApp() {
         setManifest(entries);
         const first = entries[0];
         if (first) {
+          const seq = ++selectedSeqRef.current;
           await fetchModule(first);
-          if (!cancelled) setSelectedId(first.id);
+          if (!cancelled && seq === selectedSeqRef.current) {
+            setSelectedId(first.id);
+          }
         }
       } catch {
         // Dev builds without generated snapshots land on the drop-file empty state.
@@ -124,11 +129,13 @@ export function SizeApp() {
 
   const selectModule = useCallback(
     async (id: string) => {
+      const seq = ++selectedSeqRef.current;
       setError(null);
       setFocusId("");
       setQuery("");
       if (cache[id]) {
         setSelectedId(id);
+        setLoading(false);
         return;
       }
       const entry = manifest.find((m) => m.id === id);
@@ -136,11 +143,17 @@ export function SizeApp() {
       setLoading(true);
       try {
         await fetchModule(entry);
-        setSelectedId(id);
+        if (seq === selectedSeqRef.current) {
+          setSelectedId(id);
+        }
       } catch (e) {
-        setError(e instanceof Error ? e.message : String(e));
+        if (seq === selectedSeqRef.current) {
+          setError(e instanceof Error ? e.message : String(e));
+        }
       } finally {
-        setLoading(false);
+        if (seq === selectedSeqRef.current) {
+          setLoading(false);
+        }
       }
     },
     [cache, manifest, fetchModule],
@@ -148,14 +161,17 @@ export function SizeApp() {
 
   const selectBaseModule = useCallback(
     async (id: string | null) => {
+      const seq = ++baseSeqRef.current;
       setError(null);
       if (id === null) {
         setBaseId(null);
         setSortBy("size");
+        setLoading(false);
         return;
       }
       if (cache[id]) {
         setBaseId(id);
+        setLoading(false);
         return;
       }
       const entry = manifest.find((m) => m.id === id);
@@ -163,11 +179,17 @@ export function SizeApp() {
       setLoading(true);
       try {
         await fetchModule(entry);
-        setBaseId(id);
+        if (seq === baseSeqRef.current) {
+          setBaseId(id);
+        }
       } catch (e) {
-        setError(e instanceof Error ? e.message : String(e));
+        if (seq === baseSeqRef.current) {
+          setError(e instanceof Error ? e.message : String(e));
+        }
       } finally {
-        setLoading(false);
+        if (seq === baseSeqRef.current) {
+          setLoading(false);
+        }
       }
     },
     [cache, manifest, fetchModule],
@@ -175,14 +197,21 @@ export function SizeApp() {
 
   const ingestFile = useCallback(
     async (file: File, role: "current" | "base") => {
+      const seq =
+        role === "current" ? ++selectedSeqRef.current : ++baseSeqRef.current;
       setError(null);
       try {
         const text = await file.text();
         const snapshot = parseWasmSnapshot(JSON.parse(text));
         if (!snapshot) {
-          setError(
-            `"${file.name}" is not a binary-size Wasm JSON snapshot (run binary-size --emit-json).`,
-          );
+          if (
+            seq ===
+            (role === "current" ? selectedSeqRef.current : baseSeqRef.current)
+          ) {
+            setError(
+              `"${file.name}" is not a binary-size Wasm JSON snapshot (run binary-size --emit-json).`,
+            );
+          }
           return;
         }
         const id = `local:${file.name}:${file.lastModified}`;
@@ -192,16 +221,23 @@ export function SizeApp() {
           [id]: { id, label: `${label} (local)`, snapshot },
         }));
         if (role === "current") {
-          setSelectedId(id);
-          setFocusId("");
-          setQuery("");
-        } else {
+          if (seq === selectedSeqRef.current) {
+            setSelectedId(id);
+            setFocusId("");
+            setQuery("");
+          }
+        } else if (seq === baseSeqRef.current) {
           setBaseId(id);
         }
       } catch (e) {
-        setError(
-          `Failed to read "${file.name}": ${e instanceof Error ? e.message : String(e)}`,
-        );
+        if (
+          seq ===
+          (role === "current" ? selectedSeqRef.current : baseSeqRef.current)
+        ) {
+          setError(
+            `Failed to read "${file.name}": ${e instanceof Error ? e.message : String(e)}`,
+          );
+        }
       }
     },
     [],

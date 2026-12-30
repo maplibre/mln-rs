@@ -64,6 +64,7 @@ function buildChartData(
   let otherItems = 0;
 
   for (const child of children) {
+    if (child.size <= 0) continue;
     if (child.size < minBytes && out.length >= 10) {
       otherBytes += child.size;
       otherBase += child.baseSize;
