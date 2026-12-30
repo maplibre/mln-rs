@@ -565,7 +565,7 @@ export function SizeApp() {
 
       {/* Main split workspace */}
       {currentMod && tree && focused ? (
-        <main className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-[1fr_340px]">
+        <main className="grid min-h-0 flex-1 grid-cols-1 grid-rows-[minmax(0,56%)_minmax(0,44%)] lg:grid-cols-[1fr_340px] lg:grid-rows-1">
           {/* Visualization pane */}
           <section className="flex min-h-0 flex-col border-b border-rule lg:border-r lg:border-b-0">
             <div className="flex flex-wrap items-center gap-2 border-b border-rule bg-paper-solid px-3 py-1.5">

@@ -2,7 +2,7 @@ import { SunburstChart, TreemapChart } from "echarts/charts";
 import { TooltipComponent } from "echarts/components";
 import * as echarts from "echarts/core";
 import { CanvasRenderer } from "echarts/renderers";
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import {
   formatBytes,
@@ -135,6 +135,7 @@ export function EChartsView({
 }) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const chartRef = useRef<echarts.ECharts | null>(null);
+  const [hubDiameter, setHubDiameter] = useState(88);
   const callbacksRef = useRef({ onFocusNode, onGoUp });
   callbacksRef.current = { onFocusNode, onGoUp };
 
@@ -151,8 +152,18 @@ export function EChartsView({
     const chart = echarts.init(el, undefined, { renderer: "canvas" });
     chartRef.current = chart;
 
+    const updateHub = () => {
+      const rect = el.getBoundingClientRect();
+      const minDim = Math.min(rect.width, rect.height);
+      if (minDim > 0) {
+        setHubDiameter(Math.max(56, Math.min(108, Math.floor(minDim * 0.24))));
+      }
+    };
+    updateHub();
+
     const ro = new ResizeObserver(() => {
       chart.resize();
+      updateHub();
     });
     ro.observe(el);
 
@@ -319,7 +330,7 @@ export function EChartsView({
           series: [
             {
               type: "sunburst",
-              radius: ["18%", "94%"],
+              radius: ["25%", "95%"],
               center: ["50%", "50%"],
               sort: "desc",
               nodeClick: false,
@@ -342,33 +353,33 @@ export function EChartsView({
               levels: [
                 {},
                 {
-                  r0: "18%",
-                  r: "48%",
+                  r0: "25%",
+                  r: "53%",
                   label: {
                     fontWeight: 600,
                     minAngle: 10,
                     rotate: "radial",
-                    width: 82,
+                    width: 68,
                     overflow: "truncate",
                   },
                 },
                 {
-                  r0: "48%",
-                  r: "74%",
+                  r0: "53%",
+                  r: "76%",
                   label: {
                     minAngle: 11,
                     rotate: "radial",
-                    width: 72,
+                    width: 58,
                     overflow: "truncate",
                   },
                 },
                 {
-                  r0: "74%",
-                  r: "94%",
+                  r0: "76%",
+                  r: "95%",
                   label: {
                     minAngle: 14,
                     rotate: "radial",
-                    width: 56,
+                    width: 48,
                     overflow: "truncate",
                   },
                 },
@@ -382,7 +393,7 @@ export function EChartsView({
   }, [mode, chartData, current, moduleTotal, compare, dark]);
 
   return (
-    <div className="relative h-full w-full">
+    <div className="relative h-full w-full overflow-hidden">
       <div ref={hostRef} className="h-full w-full" />
       {mode === "sunburst" && (
         <button
@@ -390,16 +401,17 @@ export function EChartsView({
           onClick={onGoUp}
           disabled={current.id === ""}
           title={current.id === "" ? current.name : "Go up one level (Esc)"}
-          className="pointer-events-auto absolute top-1/2 left-1/2 flex size-[110px] -translate-x-1/2 -translate-y-1/2 flex-col items-center justify-center rounded-full border border-rule bg-surface/92 px-2 text-center shadow-xs transition-colors hover:bg-hover disabled:cursor-default disabled:hover:bg-surface/92"
+          style={{ width: hubDiameter, height: hubDiameter }}
+          className="pointer-events-auto absolute top-1/2 left-1/2 flex -translate-x-1/2 -translate-y-1/2 flex-col items-center justify-center rounded-full border border-rule bg-surface px-1.5 text-center shadow-xs transition-colors hover:bg-hover disabled:cursor-default disabled:hover:bg-surface"
         >
-          <span className="max-w-full truncate text-[11.5px] font-semibold text-ink">
+          <span className="max-w-full truncate text-[11px] font-semibold text-ink">
             {current.id === "" ? "all" : current.name}
           </span>
-          <span className="font-mono text-[11px] text-ink-muted tabular-nums">
+          <span className="font-mono text-[10px] text-ink-muted tabular-nums">
             {formatBytes(current.size)}
           </span>
           {current.id !== "" && (
-            <span className="mt-0.5 text-[10px] text-accent">↑ Up</span>
+            <span className="mt-0.5 text-[9.5px] text-accent">↑ Up</span>
           )}
         </button>
       )}
