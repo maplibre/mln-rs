@@ -16,6 +16,8 @@ name = "mln_mtl"
 doctest = false
 
 [features]
+default = ["builtin-shaders"]
+builtin-shaders = ["mln_gfx/msl"]
 # `bench`, how long the GPU took, which the benchmarks (tools/bench) measure.
 # Not API: hidden from the documentation.
 bench = ["objc2-metal/MTLCounters"]
@@ -24,7 +26,7 @@ bench = ["objc2-metal/MTLCounters"]
 [target.'cfg(target_vendor = "apple")'.dependencies]
 block2.workspace = true
 tracing.workspace = true
-mln_gfx = { workspace = true, features = ["msl"] }
+mln_gfx.workspace = true
 objc2.workspace = true
 objc2-core-foundation = { workspace = true, features = [
   "CFDictionary",

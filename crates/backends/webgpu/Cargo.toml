@@ -15,9 +15,13 @@ name = "mln_webgpu"
 # The doc comments have no examples to run.
 doctest = false
 
+[features]
+default = ["builtin-shaders"]
+builtin-shaders = ["mln_gfx/wgsl"]
+
 # WebGPU exists on wasm only; elsewhere the crate is empty.
 [target.'cfg(target_family = "wasm")'.dependencies]
-mln_gfx = { workspace = true, features = ["wgsl"] }
+mln_gfx = { workspace = true, features = ["webgpu-runtime"] }
 js-sys.workspace = true
 tracing.workspace = true
 wasm-bindgen.workspace = true

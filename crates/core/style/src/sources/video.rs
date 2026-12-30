@@ -40,6 +40,26 @@ impl StyleSourceType for VideoSourceType {
     fn from_json(value: &Convertible<'_>, _functions: &Arc<Functions>, error: &mut Error) -> Option<SourceData<Self>> {
         crate::conversion::source::convert_video_source(value, error)
     }
+
+    fn write_options(options: &Self::Options, w: &mut mln_wire::Writer<'_>) {
+        use mln_wire::Wire as _;
+        (options.urls.len() as u32).write(w);
+        for url in options.urls.iter() {
+            mln_wire::write_str(w, url);
+        }
+        options.coordinates.write(w);
+    }
+
+    fn read_options(r: &mut mln_wire::Reader<'_>) -> Option<Self::Options> {
+        use mln_wire::Wire as _;
+        let len = u32::read(r)? as usize;
+        let mut urls = Vec::with_capacity(len);
+        for _ in 0..len {
+            urls.push(mln_wire::read_str(r)?.to_owned());
+        }
+        let coordinates = <[LatLng; 4]>::read(r)?;
+        Some(VideoSourceOptions { urls: Arc::from(urls), coordinates })
+    }
 }
 
 impl VideoSourceType {

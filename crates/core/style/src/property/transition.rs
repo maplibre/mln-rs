@@ -53,7 +53,7 @@ impl PropertyTransition {
 /// How the style's transitions run, as the host sets it. A style can't set
 /// these: its edits keep them, and the map that shows a style keeps them for
 /// the next style that loads.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, mln_wire::Wire)]
 pub struct HostTransitionSettings {
     /// The curve that eases the property transitions;
     /// [`DEFAULT_STYLE_TRANSITION_EASE`] when `None`.

@@ -1,6 +1,7 @@
 //! The [`Gpu`] interface directly on the browser's WebGPU API.
 
 use std::any::Any;
+use std::borrow::Cow;
 use std::rc::{Rc, Weak};
 
 use mln_gfx::color_mode::BlendFunction;
@@ -23,9 +24,11 @@ use mln_gfx::types::{
     StencilOpType, TextureFilterType, TextureWrapType,
 };
 use mln_gfx::util_hash::HashMap;
+#[cfg(feature = "builtin-shaders")]
+use mln_gfx::webgpu;
 use mln_gfx::webgpu::bundles::{self, BundleCache, BundleDraw, BundleFormats, MIN_BUNDLE_DRAWS};
-use mln_gfx::webgpu::declaration::{self, BindingKind, DrawIndex, LayoutEntry};
-use mln_gfx::webgpu::{self, mipmaps};
+use mln_gfx::webgpu::declaration::{self, BindingKind, BindingLayout, DrawIndex, LayoutEntry};
+use mln_gfx::webgpu::mipmaps;
 use mln_gfx::{Rgba, Size};
 use wasm_bindgen::JsValue;
 
@@ -1297,15 +1300,40 @@ impl Gpu for WebGpu {
 
     fn create_shader(&mut self, key: &ShaderKey) -> Result<ShaderId, GpuError> {
         let program = key.program();
-        let source =
-            program.sources.wgsl.ok_or_else(|| GpuError::Unsupported(format!("{} has no WGSL", program.name)))?;
-        let webgpu::Shader { vertex, fragment, declaration } =
-            webgpu::specialize(key, source, self.device.limits().immediates)?;
+        let immediates = self.device.limits().immediates;
+        let (vertex, fragment, layout): (Cow<'_, str>, Cow<'_, str>, BindingLayout) =
+            if let Some(entry) = mln_gfx::precompiled::lookup_wgsl(key) {
+                let layout = BindingLayout::new(key, immediates)?;
+                (Cow::Borrowed(entry.vertex), Cow::Borrowed(entry.fragment), layout)
+            } else {
+                #[cfg(feature = "builtin-shaders")]
+                {
+                    let source = program
+                        .sources
+                        .wgsl
+                        .ok_or_else(|| GpuError::Unsupported(format!("{} has no WGSL", program.name)))?;
+                    let webgpu::Shader { vertex, fragment, declaration } = webgpu::specialize(key, source, immediates)?;
+                    let layout = BindingLayout {
+                        reads: declaration.reads,
+                        buffers: declaration.buffers,
+                        textures: declaration.textures,
+                        index: declaration.index,
+                    };
+                    (Cow::Owned(vertex), Cow::Owned(fragment), layout)
+                }
+                #[cfg(not(feature = "builtin-shaders"))]
+                {
+                    return Err(GpuError::Unsupported(format!(
+                        "{} has no precompiled WGSL (builtin-shaders disabled)",
+                        program.name
+                    )));
+                }
+            };
         let dev = self.device.id();
-        let buffers = cached_layout(dev, &mut self.bind_group_layouts, &declaration.buffers);
-        let textures = cached_layout(dev, &mut self.bind_group_layouts, &declaration.textures);
+        let buffers = cached_layout(dev, &mut self.bind_group_layouts, &layout.buffers);
+        let textures = cached_layout(dev, &mut self.bind_group_layouts, &layout.textures);
         let mut layouts = [buffers.as_deref().map_or(0, Handle::id), textures.as_deref().map_or(0, Handle::id), 0];
-        let immediate_size = match declaration.index {
+        let immediate_size = match layout.index {
             DrawIndex::Immediate => 4,
             DrawIndex::Uniform(group) => {
                 layouts[group as usize] = self
@@ -1324,10 +1352,10 @@ impl Gpu for WebGpu {
             fs: Handle::new(js::create_shader_module(dev, &fragment)),
             buffers,
             textures,
-            buffer_count: declaration.buffers.len(),
-            index: declaration.index,
+            buffer_count: layout.buffers.len(),
+            index: layout.index,
             pipeline_layout: Handle::new(js::create_pipeline_layout(dev, &layouts[..count], immediate_size)),
-            reads: declaration.reads,
+            reads: layout.reads,
         }))
     }
 

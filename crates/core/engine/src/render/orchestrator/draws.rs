@@ -3,7 +3,9 @@
 use mln_gfx::gpu::{CompileJob, Gpu, TargetFormats};
 use smallvec::SmallVec;
 
-use super::{RenderOrchestrator, SourceContents, layer_source, render_source_in};
+#[cfg(feature = "terrain")]
+use super::render_source_in;
+use super::{RenderOrchestrator, SourceContents, layer_source};
 use crate::draw::context::Context;
 use crate::draw::draws::{ClipLayerDepth, DrawOrder, Group, depth_range_size};
 use crate::draw::resources::Resources;
@@ -15,8 +17,10 @@ use crate::render::frame::Frame;
 use crate::render::layer_composite::LayerComposite;
 use crate::render::paint_parameters::PaintParameters;
 use crate::render::pass::Pass;
+#[cfg(feature = "shadows")]
 use crate::render::shadow::fit::ShadowFit;
 use crate::render::shared_targets::Run;
+#[cfg(feature = "terrain")]
 use crate::render::terrain::{DrapeStacks, Draped};
 use crate::render::update_parameters::UpdateParameters;
 use crate::source::render_source::UploadStatus;
@@ -290,39 +294,46 @@ impl RenderOrchestrator {
     /// Renders all shadow-casting layers into the frame's depth-only shadow map
     /// pass, if shadows are active.
     pub(crate) fn render_shadows(&mut self, gpu: &mut dyn Gpu, parameters: &mut PaintParameters<'_>) {
-        let Some(pass) = self.shadow_pass.pass(gpu, parameters.context) else {
-            return;
-        };
-        // Full [0, 1] depth range and translucent-only selection so both opaque
-        // and translucent casters render in a single depth-only pass.
-        let (near_scissor, far_scissor) = crate::render::shadow::ShadowPass::atlas_scissors(pass.size);
-        let mut state = crate::render::paint_parameters::PassState::new(
-            Pass::Translucent,
-            crate::render::paint_parameters::LayerDepthLayout::default(),
-            near_scissor,
-        );
-        state.opaque_pass_cutoff = u32::MAX;
-        if let Err(error) = parameters.with_pass(gpu, pass, state, |gpu, parameters| {
-            if let Some(group) = self.terrain.shadow_group_mut() {
-                group.render_cascade(gpu, parameters, false);
-            }
-            for layer in &mut self.layers {
-                layer.render_shadows(gpu, parameters, false);
-            }
-            if let Some(far_scissor) = far_scissor {
-                parameters.pass_state.scissor_rect = far_scissor;
+        #[cfg(not(feature = "shadows"))]
+        {
+            let _ = (gpu, parameters);
+        }
+        #[cfg(feature = "shadows")]
+        {
+            let Some(pass) = self.shadow_pass.pass(gpu, parameters.context) else {
+                return;
+            };
+            // Full [0, 1] depth range and translucent-only selection so both opaque
+            // and translucent casters render in a single depth-only pass.
+            let (near_scissor, far_scissor) = crate::render::shadow::ShadowPass::atlas_scissors(pass.size);
+            let mut state = crate::render::paint_parameters::PassState::new(
+                Pass::Translucent,
+                crate::render::paint_parameters::LayerDepthLayout::default(),
+                near_scissor,
+            );
+            state.opaque_pass_cutoff = u32::MAX;
+            if let Err(error) = parameters.with_pass(gpu, pass, state, |gpu, parameters| {
                 if let Some(group) = self.terrain.shadow_group_mut() {
-                    group.render_cascade(gpu, parameters, true);
+                    group.render_cascade(gpu, parameters, false);
                 }
                 for layer in &mut self.layers {
-                    layer.render_shadows(gpu, parameters, true);
+                    layer.render_shadows(gpu, parameters, false);
                 }
+                if let Some(far_scissor) = far_scissor {
+                    parameters.pass_state.scissor_rect = far_scissor;
+                    if let Some(group) = self.terrain.shadow_group_mut() {
+                        group.render_cascade(gpu, parameters, true);
+                    }
+                    for layer in &mut self.layers {
+                        layer.render_shadows(gpu, parameters, true);
+                    }
+                }
+            }) {
+                self.shadow_pass.invalidate();
+                parameters.context.fail(format!("Rendering the shadow map pass failed: {error}"));
+            } else {
+                self.shadow_pass.finish_pass();
             }
-        }) {
-            self.shadow_pass.invalidate();
-            parameters.context.fail(format!("Rendering the shadow map pass failed: {error}"));
-        } else {
-            self.shadow_pass.finish_pass();
         }
     }
 
@@ -558,43 +569,58 @@ impl RenderOrchestrator {
         }
         // A layer stands on the ground in its shared target as on the map,
         // since a target is of the frame's size and projection.
+        #[cfg(any(feature = "terrain", feature = "shadows"))]
         let layers = || frame.layers.iter().map(|&index| &*self.layers[index as usize]);
-        let stands = frame.terrain && layers().any(|layer| layer.terrain().stands());
-        let fogs = paint_parameters.fog.covers();
-        let reads_depth = layers().any(|layer| layer.terrain().reads_ground_depth(fogs));
-        paint_parameters.ground = self.terrain.update_ground(paint_parameters, stands, reads_depth);
+        #[cfg(feature = "terrain")]
+        {
+            let stands = frame.terrain && layers().any(|layer| layer.terrain().stands());
+            let fogs = paint_parameters.fog.covers();
+            let reads_depth = layers().any(|layer| layer.terrain().reads_ground_depth(fogs));
+            paint_parameters.ground = self.terrain.update_ground(paint_parameters, stands, reads_depth);
+        }
+        #[cfg(not(feature = "terrain"))]
+        {
+            paint_parameters.ground = None;
+        }
 
-        let has_layer_casters = layers().any(RenderLayer::casts_shadow);
-        let shadow_wanted = update_parameters.mode != MapMode::Tile
-            && *paint_parameters.light.shadow_intensity.uniform() > 0.0
-            && *paint_parameters.light.intensity.uniform() > 0.0
-            && (frame.terrain || has_layer_casters);
-        let content_elevation_m = if shadow_wanted {
-            let (mut content, raised) = self.content_elevation(frame);
-            for source in frame
-                .layers
-                .iter()
-                .filter_map(|&index| self.layer_source_index.get(index as usize).copied().flatten())
-                .filter_map(|src| self.render_sources.get(src)?.as_ref()?.tiles())
-                .filter_map(|key| self.tile_store.source(key))
-            {
-                content.max = content.max.max(source.max_content_elevation());
-            }
-            ShadowFit::receiver_bounds(paint_parameters.view(), content, raised)
-        } else {
-            (0.0, 0.0)
-        };
-        paint_parameters.shadow = self.shadow_pass.update(
-            paint_parameters.context,
-            paint_parameters.view(),
-            paint_parameters.light,
-            &paint_parameters.transform_params.proj_matrix,
-            paint_parameters.renderable_size,
-            self.terrain.ground().map(std::sync::Arc::as_ref),
-            content_elevation_m,
-            has_layer_casters,
-            shadow_wanted,
-        );
+        #[cfg(feature = "shadows")]
+        {
+            let has_layer_casters = layers().any(RenderLayer::casts_shadow);
+            let shadow_wanted = update_parameters.mode != MapMode::Tile
+                && *paint_parameters.light.shadow_intensity.uniform() > 0.0
+                && *paint_parameters.light.intensity.uniform() > 0.0
+                && (frame.terrain || has_layer_casters);
+            let content_elevation_m = if shadow_wanted {
+                let (mut content, raised) = self.content_elevation(frame);
+                for source in frame
+                    .layers
+                    .iter()
+                    .filter_map(|&index| self.layer_source_index.get(index as usize).copied().flatten())
+                    .filter_map(|src| self.render_sources.get(src)?.as_ref()?.tiles())
+                    .filter_map(|key| self.tile_store.source(key))
+                {
+                    content.max = content.max.max(source.max_content_elevation());
+                }
+                ShadowFit::receiver_bounds(paint_parameters.view(), content, raised)
+            } else {
+                (0.0, 0.0)
+            };
+            paint_parameters.shadow = self.shadow_pass.update(
+                paint_parameters.context,
+                paint_parameters.view(),
+                paint_parameters.light,
+                &paint_parameters.transform_params.proj_matrix,
+                paint_parameters.renderable_size,
+                self.terrain.ground().map(std::sync::Arc::as_ref),
+                content_elevation_m,
+                has_layer_casters,
+                shadow_wanted,
+            );
+        }
+        #[cfg(not(feature = "shadows"))]
+        {
+            paint_parameters.shadow = None;
+        }
 
         self.advance_draw_epochs(paint_parameters);
         paint_parameters.draw_epochs = self.draw_epochs;
@@ -679,93 +705,96 @@ impl RenderOrchestrator {
                 paint_parameters.shadow = None;
             }
         }
-        self.stacks = if frame.terrain {
-            let layers = &mut self.layers;
-            let light = paint_parameters.light;
-            let draped = |&index: &u32| {
-                let layer = &mut layers[index as usize];
-                // A routed layer draws in its shared target's pass, in no
-                // stack.
-                if layer.base().route.is_some() {
-                    return None;
-                }
-                if layer.draws_on_ground() {
-                    return Some((index, Some(Draped::OnGround)));
-                }
-                let draped = layer.terrain().drapes().then(|| {
-                    let mix = light.resolved_ground_lighting_mix(
-                        layer.lighting_mix().unwrap_or(mln_style::interpolate::NO_NUMBER),
-                    );
-                    if layer.surface_shading(&paint_parameters.frame()).is_some() {
-                        Draped::Lit(mix)
-                    } else if layer.blends() {
-                        Draped::Blends(mix)
-                    } else {
-                        Draped::Plain(mix)
+        #[cfg(feature = "terrain")]
+        {
+            self.stacks = if frame.terrain {
+                let layers = &mut self.layers;
+                let light = paint_parameters.light;
+                let draped = |&index: &u32| {
+                    let layer = &mut layers[index as usize];
+                    // A routed layer draws in its shared target's pass, in no
+                    // stack.
+                    if layer.base().route.is_some() {
+                        return None;
                     }
-                });
-                Some((index, draped))
+                    if layer.draws_on_ground() {
+                        return Some((index, Some(Draped::OnGround)));
+                    }
+                    let draped = layer.terrain().drapes().then(|| {
+                        let mix = light.resolved_ground_lighting_mix(
+                            layer.lighting_mix().unwrap_or(mln_style::interpolate::NO_NUMBER),
+                        );
+                        if layer.surface_shading(&paint_parameters.frame()).is_some() {
+                            Draped::Lit(mix)
+                        } else if layer.blends() {
+                            Draped::Blends(mix)
+                        } else {
+                            Draped::Plain(mix)
+                        }
+                    });
+                    Some((index, draped))
+                };
+                DrapeStacks::of(frame.layers.iter().filter_map(draped))
+            } else {
+                DrapeStacks::default()
             };
-            DrapeStacks::of(frame.layers.iter().filter_map(draped))
-        } else {
-            DrapeStacks::default()
-        };
-        let (sources_by_id, render_sources, tile_store) = (&self.sources_by_id, &self.render_sources, &self.tile_store);
-        self.terrain.update_dems(paint_parameters, |id| {
-            tile_store.source(render_source_in(sources_by_id, render_sources, id)?.tiles()?)
-        });
-        if let Some(drapes) = self.terrain.begin_drapes(paint_parameters, self.stacks.len()) {
-            let mut contents = SourceContents::default();
-            for stack in 0..self.stacks.len() {
-                let lit = self.stacks.lit_layer(stack).is_some();
-                let blend_light = self.stacks.lights_before_blending(stack).then(|| {
-                    let light = paint_parameters.light;
-                    let [r, g, b] =
-                        crate::render::light::GroundLight::of(light, paint_parameters.view()).flat_factor(1.0);
-                    [r, g, b, *light.ground_lighting_mix.uniform()]
-                });
-                for index in self.stacks.layers(stack) {
-                    let index = *index as usize;
-                    let layer_source = layer_source(
-                        self.layer_source_index.get(index).copied().flatten(),
-                        &self.render_sources,
-                        &self.tile_store,
-                        &self.found_tiles,
-                        &mut contents,
-                    );
-                    drapes.key_layer(stack, &*self.layers[index], layer_source, lit, blend_light);
-                }
-            }
-            let allow_defer = update_parameters.mode == MapMode::Continuous && update_parameters.still_image.is_none();
-            drapes.choose(
-                paint_parameters,
-                update_parameters.style.global_state(),
-                update_parameters.time_point,
-                allow_defer,
-            );
-            for stack in 0..self.stacks.len() {
-                for index in self.stacks.layers(stack) {
-                    let index = *index as usize;
-                    let layer_source = layer_source(
-                        self.layer_source_index.get(index).copied().flatten(),
-                        &self.render_sources,
-                        &self.tile_store,
-                        &self.found_tiles,
-                        &mut contents,
-                    );
-                    let render_layer = &mut *self.layers[index];
-                    let stores = crate::layer::render_layer::FrameStores {
-                        images: self.tile_store.images(),
-                        atlas: self.tile_store.atlas_ref(),
-                        placements: &self.placements,
-                    };
-                    drapes.update_layer(stack, gpu, paint_parameters, render_layer, layer_source, stores);
-                    if continuous {
-                        prepared = prepared.merge(render_layer.repaint());
+            let (sources_by_id, render_sources, tile_store) = (&self.sources_by_id, &self.render_sources, &self.tile_store);
+            self.terrain.update_dems(paint_parameters, |id| {
+                tile_store.source(render_source_in(sources_by_id, render_sources, id)?.tiles()?)
+            });
+            if let Some(drapes) = self.terrain.begin_drapes(paint_parameters, self.stacks.len()) {
+                let mut contents = SourceContents::default();
+                for stack in 0..self.stacks.len() {
+                    let lit = self.stacks.lit_layer(stack).is_some();
+                    let blend_light = self.stacks.lights_before_blending(stack).then(|| {
+                        let light = paint_parameters.light;
+                        let [r, g, b] =
+                            crate::render::light::GroundLight::of(light, paint_parameters.view()).flat_factor(1.0);
+                        [r, g, b, *light.ground_lighting_mix.uniform()]
+                    });
+                    for index in self.stacks.layers(stack) {
+                        let index = *index as usize;
+                        let layer_source = layer_source(
+                            self.layer_source_index.get(index).copied().flatten(),
+                            &self.render_sources,
+                            &self.tile_store,
+                            &self.found_tiles,
+                            &mut contents,
+                        );
+                        drapes.key_layer(stack, &*self.layers[index], layer_source, lit, blend_light);
                     }
                 }
+                let allow_defer = update_parameters.mode == MapMode::Continuous && update_parameters.still_image.is_none();
+                drapes.choose(
+                    paint_parameters,
+                    update_parameters.style.global_state(),
+                    update_parameters.time_point,
+                    allow_defer,
+                );
+                for stack in 0..self.stacks.len() {
+                    for index in self.stacks.layers(stack) {
+                        let index = *index as usize;
+                        let layer_source = layer_source(
+                            self.layer_source_index.get(index).copied().flatten(),
+                            &self.render_sources,
+                            &self.tile_store,
+                            &self.found_tiles,
+                            &mut contents,
+                        );
+                        let render_layer = &mut *self.layers[index];
+                        let stores = crate::layer::render_layer::FrameStores {
+                            images: self.tile_store.images(),
+                            atlas: self.tile_store.atlas_ref(),
+                            placements: &self.placements,
+                        };
+                        drapes.update_layer(stack, gpu, paint_parameters, render_layer, layer_source, stores);
+                        if continuous {
+                            prepared = prepared.merge(render_layer.repaint());
+                        }
+                    }
+                }
+                drapes.finish_update(paint_parameters.context);
             }
-            drapes.finish_update(paint_parameters.context);
         }
         self.sky_pass.update(gpu, paint_parameters, frame.sky.as_ref());
         // Where the terrain's surface draws, its depth is the planet's: a
@@ -788,14 +817,17 @@ impl RenderOrchestrator {
             &mut self.layers,
             &globe_cover,
         );
-        let ground = paint_parameters.ground.as_ref().is_some_and(|ground| ground.depth().is_some());
-        self.terrain.update_draws(
-            gpu,
-            paint_parameters,
-            &self.stacks,
-            &mut self.layers,
-            (needs_depth && surface, ground),
-        );
+        #[cfg(feature = "terrain")]
+        {
+            let ground = paint_parameters.ground.as_ref().is_some_and(|ground| ground.depth().is_some());
+            self.terrain.update_draws(
+                gpu,
+                paint_parameters,
+                &self.stacks,
+                &mut self.layers,
+                (needs_depth && surface, ground),
+            );
+        }
         prepared
     }
 }

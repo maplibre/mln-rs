@@ -50,7 +50,8 @@ tempfile.workspace = true
 # The shading languages whose text the programs keep
 # (`shaders::source::Sources`): each backend turns on the language it
 # compiles, and a build without a language's feature leaves its text out.
-wgsl = []
+webgpu-runtime = []
+wgsl = ["webgpu-runtime"]
 msl = []
 glsl = []
 spirv = ["dep:sha2"]

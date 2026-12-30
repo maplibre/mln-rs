@@ -18,6 +18,17 @@ use crate::string::to_string_double;
 /// overloads in the order parsing tries them. Fails if `functions` already
 /// has one of their names or roles.
 pub fn register_builtin_functions(functions: &mut Functions) -> Result<(), RegisterError> {
+    register_builtin_functions_where(functions, |_| true)
+}
+
+/// Adds the subset of built-in expression functions for which `allow(name)` is
+/// `true`. Marked `#[inline(always)]` so LTO constant-folds a static predicate
+/// and dead-code-eliminates every unreferenced built-in evaluator.
+#[inline(always)]
+pub fn register_builtin_functions_where(
+    functions: &mut Functions,
+    allow: impl Fn(&str) -> bool,
+) -> Result<(), RegisterError> {
     use Dependency as D;
     use Type as T;
 
@@ -37,7 +48,9 @@ pub fn register_builtin_functions(functions: &mut Functions) -> Result<(), Regis
     let number = |params: Params, eval| spec(T::Number, params, D::NONE, Eval::Number(eval));
     let with_role = |role: Role, overload: OverloadSpec| OverloadSpec { role, ..overload };
 
-    let mut add = |name: &str, overloads: Vec<OverloadSpec>| functions.add(name, overloads);
+    let mut add = |name: &str, overloads: Vec<OverloadSpec>| -> Result<(), RegisterError> {
+        if allow(name) { functions.add(name, overloads) } else { Ok(()) }
+    };
     add("e", vec![number(none(), e)])?;
     add("pi", vec![number(none(), pi)])?;
     add("ln2", vec![number(none(), ln2)])?;
@@ -108,6 +121,7 @@ pub fn register_builtin_functions(functions: &mut Functions) -> Result<(), Regis
     add("concat", vec![spec(T::String, Params::Varargs(T::Value), D::NONE, Eval::String(concat))])?;
     add("split", vec![spec(T::array(T::String), fixed(&[T::String, T::String]), D::NONE, Eval::Value(split))])?;
     add("join", vec![spec(T::String, fixed(&[T::array(T::String), T::String]), D::NONE, Eval::String(join))])?;
+    #[cfg(feature = "locale")]
     add("resolved-locale", vec![spec(T::String, fixed(&[T::Collator]), D::NONE, Eval::String(resolved_locale))])?;
     add("error", vec![spec(T::Error, str1(), D::NONE, Eval::Value(error))])?;
     add(
@@ -489,6 +503,7 @@ fn join<'e>(args: &'e [Expr], cx: &EvaluationContext<'_>) -> EvalResult<Cow<'e, 
     Ok(Cow::Owned(items.join(&args[1].eval_str(cx)?)))
 }
 
+#[cfg(feature = "locale")]
 fn resolved_locale<'e>(args: &'e [Expr], cx: &EvaluationContext<'_>) -> EvalResult<Cow<'e, str>> {
     let collator = args[0].evaluate_ref(cx)?;
     let Value::Collator(collator_value) = &*collator else {

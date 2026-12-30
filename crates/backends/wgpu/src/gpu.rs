@@ -1292,6 +1292,18 @@ impl Gpu for WebGpu {
     }
 
     fn create_shader(&mut self, key: &ShaderKey) -> Result<ShaderId, GpuError> {
+        if let Some(precompiled) = mln_gfx::precompiled::lookup_wgsl(key) {
+            let layout = declaration::BindingLayout::new(key, false)?;
+            let program = ShaderProgram::new(
+                self.device.device(),
+                self.index_table.layout(),
+                precompiled.vertex,
+                precompiled.fragment,
+                key.program(),
+                layout,
+            )?;
+            return Ok(self.shaders.insert(program));
+        }
         let declared = key.program();
         let source =
             declared.sources.wgsl.ok_or_else(|| GpuError::Unsupported(format!("{} has no WGSL", declared.name)))?;

@@ -3,15 +3,23 @@
 //! textures and samplers. Its bind group layouts follow from the same
 //! bindings.
 
+#[cfg(feature = "wgsl")]
 use std::fmt::Write as _;
 
+#[cfg(feature = "wgsl")]
 use crate::gfx_types::AttributeDataType;
 use crate::gpu::validation::ShaderBinding;
 use crate::gpu::{GpuError, ShaderKey};
-use crate::shaders::bindings::{GLOBAL_INDEX_ID, TextureSlot};
-use crate::shaders::block::{Block, MemberType, UniformBlock};
+#[cfg(feature = "wgsl")]
+use crate::shaders::bindings::GLOBAL_INDEX_ID;
+use crate::shaders::bindings::TextureSlot;
+use crate::shaders::block::UniformBlock;
+#[cfg(feature = "wgsl")]
+use crate::shaders::block::{Block, MemberType};
 use crate::shaders::layer_ubo::{GlobalPaintParamsUBO, ProjectionUBO};
-use crate::shaders::program::{Attribute, BufferKind, Stages, TextureRead, VertexWord};
+#[cfg(feature = "wgsl")]
+use crate::shaders::program::{Attribute, VertexWord};
+use crate::shaders::program::{BufferKind, Stages, TextureRead};
 
 /// The group of the buffers, each at the binding of its id.
 pub const BUFFER_GROUP: u32 = 0;
@@ -28,6 +36,7 @@ pub fn texture_bindings(slot: TextureSlot) -> (u32, u32) {
 
 /// The struct of the draw's index, `globalIndex`, a `u32` padded to the
 /// index table's entries (`index_table.rs`).
+#[cfg(feature = "wgsl")]
 const GLOBAL_INDEX_STRUCT: &str = "struct GlobalIndexUBO {\n    value: u32,\n    pad0: vec3<u32>,\n};\n";
 
 /// How a draw supplies its element index to the shader's storage buffers.
@@ -39,8 +48,98 @@ pub enum DrawIndex {
     Uniform(u32),
 }
 
+/// The bind group layouts and logical reads of a shader variant, computed
+/// without formatting WGSL declaration or vertex-input strings.
+pub struct BindingLayout {
+    /// One entry per logical buffer or texture, buffers first.
+    pub reads: Vec<ShaderBinding>,
+    pub buffers: Vec<LayoutEntry>,
+    pub textures: Vec<LayoutEntry>,
+    pub index: DrawIndex,
+}
+
+impl BindingLayout {
+    /// Computes the bind group layouts and draw-index mode of `key`'s variant.
+    ///
+    /// Fails where a block's struct stride would differ between two of its
+    /// buffers.
+    pub fn new(key: &ShaderKey, immediates: bool) -> Result<Self, GpuError> {
+        let mut seen_blocks = vec![
+            (GlobalPaintParamsUBO::BLOCK.name, GlobalPaintParamsUBO::BLOCK.size),
+            (ProjectionUBO::BLOCK.name, ProjectionUBO::BLOCK.size),
+        ];
+        let mut check_block = |name: &'static str, size: usize| -> Result<(), GpuError> {
+            if let Some(&(_, written)) = seen_blocks.iter().find(|(existing, _)| *existing == name) {
+                if written != size {
+                    return Err(GpuError::Invalid(format!("{name} is read with strides of {written} and {size}")));
+                }
+            } else {
+                seen_blocks.push((name, size));
+            }
+            Ok(())
+        };
+
+        let mut reads = Vec::new();
+        let mut buffers = Vec::new();
+        let mut textures = Vec::new();
+        let mut indexed = false;
+
+        for buffer in key.buffers() {
+            let kind = match buffer.kind {
+                BufferKind::Uniform(block) | BufferKind::DrawUniform(block) => {
+                    check_block(block.name, block.size)?;
+                    BindingKind::Uniform
+                }
+                BufferKind::Storage { block, stride } => {
+                    indexed = true;
+                    check_block(block.name, stride)?;
+                    BindingKind::Storage
+                }
+                BufferKind::Vertices(_) => BindingKind::Storage,
+            };
+            let binding = buffer.id.index() as u32;
+            reads.push(ShaderBinding::Buffer { id: buffer.id, min_size: buffer.min_size() as u64 });
+            buffers.push(LayoutEntry { binding, visibility: buffer.stages, kind });
+        }
+
+        for (slot, texture) in key.textures() {
+            let visibility = texture.stages;
+            let (sampler, binding) = texture_bindings(slot);
+            let depth_compare = texture.is_depth_compare();
+            reads.push(ShaderBinding::Texture { slot, depth_compare });
+            let sampler_type = match texture.read {
+                TextureRead::Filtered => Some(BindingKind::Filtering),
+                TextureRead::Unfiltered => Some(BindingKind::NonFiltering),
+                TextureRead::DepthCompare => Some(BindingKind::Comparison),
+                TextureRead::Texels => None,
+            };
+            if let Some(kind) = sampler_type {
+                textures.push(LayoutEntry { binding: sampler, visibility, kind });
+            }
+            let sample_type = if depth_compare {
+                BindingKind::Depth
+            } else {
+                BindingKind::Float { filterable: texture.filterable() }
+            };
+            textures.push(LayoutEntry { binding, visibility, kind: sample_type });
+        }
+
+        let index = if !indexed {
+            DrawIndex::Unused
+        } else if immediates {
+            DrawIndex::Immediate
+        } else {
+            let group = if textures.is_empty() { TEXTURE_GROUP } else { TEXTURE_GROUP + 1 };
+            DrawIndex::Uniform(group)
+        };
+
+        Ok(Self { reads, buffers, textures, index })
+    }
+}
+
 /// What a variant of a program declares: the WGSL of its stages'
 /// declarations, and the bindings its layouts have.
+#[cfg(feature = "wgsl")]
 pub struct Declaration {
     /// The structs and the variables, which both stages declare.
     pub declarations: String,
@@ -54,6 +153,7 @@ pub struct Declaration {
     pub index: DrawIndex,
 }
 
+#[cfg(feature = "wgsl")]
 impl Declaration {
     /// The declaration of the variant of `key`.
     ///
@@ -66,26 +166,22 @@ impl Declaration {
     /// reads a storage buffer. Fails where a block's struct would differ
     /// between two of its buffers.
     pub fn new(key: &ShaderKey, immediates: bool) -> Result<Declaration, GpuError> {
+        let layout = BindingLayout::new(key, immediates)?;
         let program = key.program();
         let mut structs = Structs::default();
         structs.add(GlobalPaintParamsUBO::BLOCK, None)?;
         // The prelude's functions take a projection.
         structs.add(ProjectionUBO::BLOCK, None)?;
         let mut declarations = String::new();
-        let mut reads = Vec::new();
-        let mut buffers = Vec::new();
-        let mut textures = Vec::new();
-        let mut indexed = false;
         for buffer in key.buffers() {
-            let (kind, space, ty) = match buffer.kind {
+            let (space, ty) = match buffer.kind {
                 BufferKind::Uniform(block) | BufferKind::DrawUniform(block) => {
                     structs.add(block, None)?;
-                    (BindingKind::Uniform, "uniform", block.name.to_owned())
+                    ("uniform", block.name.to_owned())
                 }
                 BufferKind::Storage { block, stride } => {
-                    indexed = true;
                     structs.add(block, Some(stride))?;
-                    (BindingKind::Storage, "storage, read", format!("array<{}>", block.name))
+                    ("storage, read", format!("array<{}>", block.name))
                 }
                 BufferKind::Vertices(word) => {
                     let word = match word {
@@ -93,7 +189,7 @@ impl Declaration {
                         VertexWord::Float => "f32",
                         VertexWord::Float4 => "vec4<f32>",
                     };
-                    (BindingKind::Storage, "storage, read", format!("array<{word}>"))
+                    ("storage, read", format!("array<{word}>"))
                 }
             };
             let binding = buffer.id.index() as u32;
@@ -102,51 +198,34 @@ impl Declaration {
                 "@group({BUFFER_GROUP}) @binding({binding}) var<{space}> {}: {ty};",
                 buffer.name
             );
-            reads.push(ShaderBinding::Buffer { id: buffer.id, min_size: buffer.min_size() as u64 });
-            buffers.push(LayoutEntry { binding, visibility: buffer.stages, kind });
         }
         for (slot, texture) in key.textures() {
-            let visibility = texture.stages;
             let (sampler, binding) = texture_bindings(slot);
             let depth_compare = texture.is_depth_compare();
-            reads.push(ShaderBinding::Texture { slot, depth_compare });
-            let sampler_type = match texture.read {
-                TextureRead::Filtered => Some(BindingKind::Filtering),
-                TextureRead::Unfiltered => Some(BindingKind::NonFiltering),
-                TextureRead::DepthCompare => Some(BindingKind::Comparison),
-                TextureRead::Texels => None,
-            };
-            if let Some(kind) = sampler_type {
+            if texture.sampled() {
                 let ty = if depth_compare { "sampler_comparison" } else { "sampler" };
                 _ = writeln!(
                     declarations,
                     "@group({TEXTURE_GROUP}) @binding({sampler}) var {}_sampler: {ty};",
                     texture.name
                 );
-                textures.push(LayoutEntry { binding: sampler, visibility, kind });
             }
-            let (ty, sample_type) = if depth_compare {
-                ("texture_depth_2d", BindingKind::Depth)
-            } else {
-                ("texture_2d<f32>", BindingKind::Float { filterable: texture.filterable() })
-            };
+            let ty = if depth_compare { "texture_depth_2d" } else { "texture_2d<f32>" };
             _ = writeln!(declarations, "@group({TEXTURE_GROUP}) @binding({binding}) var {}: {ty};", texture.name);
-            textures.push(LayoutEntry { binding, visibility, kind: sample_type });
         }
-        let index = if !indexed {
-            DrawIndex::Unused
-        } else if immediates {
-            declarations
-                .push_str("struct GlobalIndexUBO { value: u32, };\nvar<immediate> globalIndex: GlobalIndexUBO;\n");
-            DrawIndex::Immediate
-        } else {
-            let group = if textures.is_empty() { TEXTURE_GROUP } else { TEXTURE_GROUP + 1 };
-            _ = writeln!(
-                declarations,
-                "@group({group}) @binding({GLOBAL_INDEX_ID}) var<uniform> globalIndex: GlobalIndexUBO;"
-            );
-            DrawIndex::Uniform(group)
-        };
+        match layout.index {
+            DrawIndex::Unused => {}
+            DrawIndex::Immediate => {
+                declarations
+                    .push_str("struct GlobalIndexUBO { value: u32, };\nvar<immediate> globalIndex: GlobalIndexUBO;\n");
+            }
+            DrawIndex::Uniform(group) => {
+                _ = writeln!(
+                    declarations,
+                    "@group({group}) @binding({GLOBAL_INDEX_ID}) var<uniform> globalIndex: GlobalIndexUBO;"
+                );
+            }
+        }
 
         let mut vertex_input = String::new();
         let mut inputs = program.locations().filter(|(_, _, attribute)| key.reads(attribute)).peekable();
@@ -160,11 +239,18 @@ impl Declaration {
         }
 
         let mut text = structs.text;
-        if matches!(index, DrawIndex::Uniform(_)) {
+        if matches!(layout.index, DrawIndex::Uniform(_)) {
             text.push_str(GLOBAL_INDEX_STRUCT);
         }
         text.push_str(&declarations);
-        Ok(Declaration { declarations: text, vertex_input, reads, buffers, textures, index })
+        Ok(Declaration {
+            declarations: text,
+            vertex_input,
+            reads: layout.reads,
+            buffers: layout.buffers,
+            textures: layout.textures,
+            index: layout.index,
+        })
     }
 }
 
@@ -188,6 +274,7 @@ pub enum BindingKind {
 
 /// The WGSL type that the vertex stage reads `attribute` as: of its
 /// format, but a property's float values as a pair, to mix by zoom.
+#[cfg(feature = "wgsl")]
 fn input_type(attribute: &Attribute, property: bool) -> String {
     use AttributeDataType as A;
     let (scalar, count) = match attribute.format {
@@ -209,6 +296,7 @@ fn input_type(attribute: &Attribute, property: bool) -> String {
 }
 
 /// The structs of the blocks a variant reads, each once.
+#[cfg(feature = "wgsl")]
 #[derive(Default)]
 struct Structs {
     /// Each block's name and size in WGSL.
@@ -216,6 +304,7 @@ struct Structs {
     text: String,
 }
 
+#[cfg(feature = "wgsl")]
 impl Structs {
     /// Adds the struct of `block`, the element of an array `stride` bytes
     /// apart if `stride` is given: one larger than the block ends in
@@ -257,6 +346,7 @@ impl Structs {
     }
 }
 
+#[cfg(all(test, feature = "wgsl"))]
 #[test]
 fn a_union_stride_pads_the_block_to_it() {
     use crate::shaders::block::Member;

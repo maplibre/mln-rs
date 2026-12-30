@@ -124,6 +124,14 @@ pub fn collect_global_state_refs(expression: &Expr, refs: &mut VecSet<String>) {
     if !expression.has(Dependency::GLOBAL_STATE) {
         return;
     }
+    if let Node::Compiled(id) = expression.node() {
+        if let Some(entry) = crate::expression::compiled::get(*id) {
+            for key in entry.global_state_refs {
+                refs.insert((*key).to_owned());
+            }
+        }
+        return;
+    }
     if let Some(compound) = expression.as_compound()
         && compound.overload().role == Role::GlobalState
     {
@@ -152,6 +160,14 @@ pub fn global_state_refs_intersect(refs: Option<&VecSet<String>>, changed_keys: 
 /// the given expression tree.
 pub fn collect_host_function_refs(expression: &Expr, refs: &mut VecSet<String>) {
     if !expression.has(Dependency::HOST) {
+        return;
+    }
+    if let Node::Compiled(id) = expression.node() {
+        if let Some(entry) = crate::expression::compiled::get(*id) {
+            for name in entry.host_function_refs {
+                refs.insert((*name).to_owned());
+            }
+        }
         return;
     }
     if let Some(compound) = expression.as_compound()
@@ -191,7 +207,22 @@ pub fn feature_property_keys(expression: &Expr) -> Option<Vec<String>> {
 
 fn collect_feature_property_keys(expression: &Expr, keys: &mut Vec<String>) -> bool {
     match expression.node() {
-        Node::Within(_) | Node::Distance(_) | Node::FormatSectionOverride(_) => return false,
+        #[cfg(feature = "spatial-expressions")]
+        Node::Within(_) | Node::Distance(_) => return false,
+        #[cfg(not(feature = "spatial-expressions"))]
+        Node::Within | Node::Distance => return false,
+        Node::FormatSectionOverride(_) => return false,
+        Node::Compiled(id) => {
+            let Some(entry) = crate::expression::compiled::get(*id) else {
+                return false;
+            };
+            let Some(prop_keys) = entry.property_keys else {
+                return false;
+            };
+            keys.extend(prop_keys.iter().map(|s| (*s).to_owned()));
+            return true;
+        }
+        #[cfg(feature = "expr-interpreter")]
         Node::Compound(e) => {
             let overload = e.overload();
             if overload.dependencies.intersects(Dependency::FEATURE) {

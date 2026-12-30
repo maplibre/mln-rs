@@ -15,7 +15,9 @@ use objc2_metal::{
 use super::conv::vertex_format;
 use super::{MAX_BUFFERS, Resource, ShaderTable, Slot};
 use crate::Id;
-use crate::shaders::shader_source::{compose, first_vertex_buffer};
+#[cfg(feature = "builtin-shaders")]
+use crate::shaders::shader_source::compose;
+use crate::shaders::shader_source::first_vertex_buffer;
 
 /// The vertex descriptor of `layouts` for the attributes of `program` that
 /// `active` marks by index, and the buffer index each layout's slot binds
@@ -151,19 +153,32 @@ pub(super) type Functions = (Id<dyn MTLFunction>, Option<Id<dyn MTLFunction>>);
 /// without MSL.
 pub(super) fn compile_shader(device: &ProtocolObject<dyn MTLDevice>, key: &ShaderKey) -> Result<Functions, GpuError> {
     let program = key.program();
-    let source = program.sources.msl.ok_or_else(|| GpuError::Unsupported(format!("{} has no MSL", program.name)))?;
-    let text = compose(source, program)?;
-    autoreleasepool(|_| {
-        compile(
-            device,
-            program.name,
-            &text,
-            source.vertex_main_function,
-            source.fragment_main_function,
-            key.define_values().iter().map(|(name, value)| (&**name, &**value)),
-            source.fast_math,
-        )
-    })
+    if let Some(entry) = mln_gfx::precompiled::lookup_msl(key) {
+        return autoreleasepool(|_| {
+            compile(device, program.name, entry.source, entry.vertex_fn, entry.fragment_fn, [], entry.fast_math)
+        });
+    }
+    #[cfg(feature = "builtin-shaders")]
+    {
+        let source =
+            program.sources.msl.ok_or_else(|| GpuError::Unsupported(format!("{} has no MSL", program.name)))?;
+        let text = compose(source, program)?;
+        autoreleasepool(|_| {
+            compile(
+                device,
+                program.name,
+                &text,
+                source.vertex_main_function,
+                source.fragment_main_function,
+                key.define_values().iter().map(|(name, value)| (&**name, &**value)),
+                source.fast_math,
+            )
+        })
+    }
+    #[cfg(not(feature = "builtin-shaders"))]
+    {
+        Err(GpuError::Unsupported(format!("{} has no precompiled MSL (builtin-shaders disabled)", program.name)))
+    }
 }
 
 /// Compiles `source`, with `defines` as preprocessor macros and with fast

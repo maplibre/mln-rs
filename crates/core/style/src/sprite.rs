@@ -1,6 +1,6 @@
 /// A sprite that a style names: its id, and the URL its images and index
 /// load from.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, mln_wire::Wire)]
 pub struct Sprite {
     pub id: String,
     pub sprite_url: String,

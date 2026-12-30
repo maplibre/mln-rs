@@ -382,41 +382,44 @@ impl RenderOrchestrator {
             self.draw_epochs.light = self.draw_epochs.light.wrapping_add(1);
         }
 
-        let mut sky_changed = false;
-        if let Some(sky) = style.sky() {
-            match &mut self.render_sky {
-                None => {
-                    self.render_sky = Some(crate::render::sky::RenderSky::new(Arc::clone(sky)));
-                    sky_changed = true;
-                }
-                Some(render_sky) if !Arc::ptr_eq(&render_sky.sky, sky) => {
-                    render_sky.sky = Arc::clone(sky);
-                    render_sky.transition(&clock.transition);
-                    sky_changed = true;
-                }
-                Some(render_sky) => {
-                    if let Some(parameters) = &clock.global_state_transition {
-                        render_sky.transition(parameters);
+        #[cfg(feature = "sky")]
+        {
+            let mut sky_changed = false;
+            if let Some(sky) = style.sky() {
+                match &mut self.render_sky {
+                    None => {
+                        self.render_sky = Some(crate::render::sky::RenderSky::new(Arc::clone(sky)));
+                        sky_changed = true;
+                    }
+                    Some(render_sky) if !Arc::ptr_eq(&render_sky.sky, sky) => {
+                        render_sky.sky = Arc::clone(sky);
+                        render_sky.transition(&clock.transition);
+                        sky_changed = true;
+                    }
+                    Some(render_sky) => {
+                        if let Some(parameters) = &clock.global_state_transition {
+                            render_sky.transition(parameters);
+                        }
                     }
                 }
+            } else if self.render_sky.is_some() {
+                self.render_sky = None;
+                sky_changed = true;
             }
-        } else if self.render_sky.is_some() {
-            self.render_sky = None;
-            sky_changed = true;
-        }
 
-        if let Some(render_sky) = &mut self.render_sky {
-            let sky_deps = render_sky.dependencies();
-            if sky_changed
-                || (clock.zoom_changed && sky_deps.intersects(Dependency::ZOOM))
-                || (clock.camera_changed && sky_deps.intersects(Dependency::CAMERA))
-                || (clock.host_changed && sky_deps.intersects(Dependency::HOST))
-                || (clock.global_state_changed && sky_deps.intersects(Dependency::GLOBAL_STATE))
-                || render_sky.has_transition()
-            {
-                clock.evaluation.layer_changed = sky_changed;
-                clock.evaluation.has_crossfade = false;
-                render_sky.evaluate(&clock.evaluation);
+            if let Some(render_sky) = &mut self.render_sky {
+                let sky_deps = render_sky.dependencies();
+                if sky_changed
+                    || (clock.zoom_changed && sky_deps.intersects(Dependency::ZOOM))
+                    || (clock.camera_changed && sky_deps.intersects(Dependency::CAMERA))
+                    || (clock.host_changed && sky_deps.intersects(Dependency::HOST))
+                    || (clock.global_state_changed && sky_deps.intersects(Dependency::GLOBAL_STATE))
+                    || render_sky.has_transition()
+                {
+                    clock.evaluation.layer_changed = sky_changed;
+                    clock.evaluation.has_crossfade = false;
+                    render_sky.evaluate(&clock.evaluation);
+                }
             }
         }
     }

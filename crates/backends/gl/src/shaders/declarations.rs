@@ -27,18 +27,26 @@
 //   read the property per vertex, as the pair of values that its
 //   zoom-dependent values are: a `vec2` of a property of one value.
 
+#[cfg(feature = "builtin-shaders")]
 use std::fmt::Write as _;
 
-use mln_gfx::shaders::block::{Block, Member, MemberType, UniformBlock};
+use mln_gfx::shaders::block::{Block, MemberType};
+#[cfg(feature = "builtin-shaders")]
+use mln_gfx::shaders::block::{Member, UniformBlock};
+#[cfg(feature = "builtin-shaders")]
 use mln_gfx::shaders::layer_ubo::ProjectionUBO;
+#[cfg(feature = "builtin-shaders")]
 pub(crate) use mln_gfx::shaders::program::Stage;
-use mln_gfx::shaders::program::{
-    Attribute, BufferKind, PAINT_PARAMS, PROJECTION, Program, ProgramBuffer, Projection, Stages, write_conditional,
-};
+#[cfg(feature = "builtin-shaders")]
+use mln_gfx::shaders::program::{Attribute, BufferKind, PROJECTION, Projection, write_conditional};
+use mln_gfx::shaders::program::{PAINT_PARAMS, Program, ProgramBuffer, Stages};
+#[cfg(feature = "builtin-shaders")]
 use mln_gfx::shaders::source::GlslEsDeclarations;
 
 use super::precision;
+#[cfg(feature = "builtin-shaders")]
 use super::shader_source::StorageWindows;
+#[cfg(feature = "builtin-shaders")]
 use crate::enums::attribute_format;
 
 /// The default-block uniform array that holds one element of the storage
@@ -60,6 +68,7 @@ pub(crate) fn block_has_integers(block: &Block) -> bool {
 /// The engine's declarations that `stage`'s prelude reads: in the vertex stage
 /// of a program with a projection, its block and
 /// `MLN_PROJECTION` / `MLN_PROJECTION_<member>`.
+#[cfg(feature = "builtin-shaders")]
 pub(crate) fn engine(program: &Program, stage: Stage, windows: StorageWindows) -> String {
     let mut out = String::new();
     if stage == Stage::Vertex {
@@ -94,6 +103,7 @@ pub(crate) fn engine(program: &Program, stage: Stage, windows: StorageWindows) -
 /// textures that are `external` as external ones, as the program's GL ES
 /// `declarations` qualify them. Fails for a vertex buffer, which GL ES binds
 /// as attributes.
+#[cfg(feature = "builtin-shaders")]
 pub(crate) fn program(
     program: &Program,
     declarations: &GlslEsDeclarations,
@@ -165,6 +175,7 @@ pub(crate) fn blocks(program: &Program) -> impl Iterator<Item = (&ProgramBuffer,
 
 /// The block of `buffer`. Fails for a vertex buffer, which GL ES binds as
 /// attributes.
+#[cfg(feature = "builtin-shaders")]
 fn block(buffer: &ProgramBuffer) -> Result<&'static Block, String> {
     buffer.block().ok_or_else(|| format!("GL ES binds vertex buffer {} as attributes", buffer.name))
 }
@@ -172,6 +183,7 @@ fn block(buffer: &ProgramBuffer) -> Result<&'static Block, String> {
 /// Writes per-field macros (`{prefix}_{member}` and `{prefix}_{member}(mln_i)`
 /// for `Vec4Array`) reading non-padding members of `block` from the single-element
 /// uniform block instance `instance`.
+#[cfg(feature = "builtin-shaders")]
 fn declare_direct_member_macros(out: &mut String, prefix: &str, instance: &str, block: &Block) {
     for member in block.members {
         if precision::is_pad(member) {
@@ -188,6 +200,7 @@ fn declare_direct_member_macros(out: &mut String, prefix: &str, instance: &str, 
 
 /// Declares a non-storage uniform block as a default-block `uniform struct`,
 /// preserving `<name>.<member>` access in shader sources without any UBO.
+#[cfg(feature = "builtin-shaders")]
 fn declare_default_uniform_struct(out: &mut String, declarations: &GlslEsDeclarations, block: &Block, name: &str) {
     let members: Vec<&Member> = block.members.iter().filter(|member| !precision::is_pad(member)).collect();
     if members.is_empty() {
@@ -203,6 +216,7 @@ fn declare_default_uniform_struct(out: &mut String, declarations: &GlslEsDeclara
 
 /// Declares a single element of storage buffer `name` as a default-block
 /// `vec4`/`uvec4` uniform array with direct constant-indexed field macros.
+#[cfg(feature = "builtin-shaders")]
 fn declare_default_storage(out: &mut String, block: &Block, name: &str, prefix: &str) {
     let has_integers = block_has_integers(block);
     let vec_ty = if has_integers { "uvec4" } else { "vec4" };
@@ -217,6 +231,7 @@ fn declare_default_storage(out: &mut String, block: &Block, name: &str, prefix: 
 
 /// Emits a macro reading `member` directly from the constant slot(s) of
 /// `array_expr`.
+#[cfg(feature = "builtin-shaders")]
 fn declare_packed_member_macro(out: &mut String, array_expr: &str, prefix: &str, member: &Member, has_integers: bool) {
     let slot = member.offset / 16;
     let lane = (member.offset % 16) / 4;
@@ -274,6 +289,7 @@ fn declare_packed_member_macro(out: &mut String, array_expr: &str, prefix: &str,
 
 /// Writes the declaration of `member` of `block`, of a program of
 /// `declarations`.
+#[cfg(feature = "builtin-shaders")]
 fn declare_member(out: &mut String, declarations: &GlslEsDeclarations, block: &Block, member: &Member) {
     let precision = precision::member(declarations, block, member).qualifier();
     let name = member.name;
@@ -292,6 +308,7 @@ fn declare_member(out: &mut String, declarations: &GlslEsDeclarations, block: &B
 
 /// The GLSL type that reads `program`'s `attribute`: floats, as many as its
 /// format has, or two of a property of one.
+#[cfg(feature = "builtin-shaders")]
 fn input_type(program: &Program, attribute: &Attribute) -> &'static str {
     let format = attribute_format(attribute.format);
     match format.components {

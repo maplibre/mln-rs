@@ -106,7 +106,12 @@ pub use property::value::{PropertyValue, StyleValue};
 pub use registry::StyleRegistry;
 pub use source::{Source, SourceInstance, SourceList, SourceTypeInfo};
 pub use style::edit::{Edit, SourceUpdate};
+#[cfg(feature = "style-json")]
 pub use style::parse::{Parser, parse_fallback_font_faces};
+#[cfg(not(feature = "style-json"))]
+pub fn parse_fallback_font_faces(_json: &str) -> Result<font_face::FontFaces, error::Error> {
+    Err(error::Error::unsupported("style-json feature disabled"))
+}
 pub use style::{Style, StyleCamera, StyleLoadError, diff};
 
 /// What `derive(PropertySet)` names, so that a crate that uses it needn't

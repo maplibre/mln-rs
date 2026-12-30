@@ -65,7 +65,7 @@ impl VulkanGpu {
                 );
             }
         }
-        if mln_gfx::shaders::spirv::specializes_paint(key) {
+        if stages.specializes_paint {
             uniforms = Some(key.uniform_mask());
             for (location, _, attribute) in program.locations() {
                 if key.includes(attribute.variants) && !key.reads(attribute) {

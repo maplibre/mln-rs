@@ -248,6 +248,28 @@ impl StyleLoader {
         events
     }
 
+    /// Loads an already-constructed `style` directly, cancelling any URL load.
+    pub(crate) fn load_style(&mut self, style: Arc<Style>) -> Vec<LoadEvent> {
+        let mut events = vec![LoadEvent::Loading];
+        self.request = None;
+        self.style_load = self.next_load();
+        self.url = None;
+        self.apply_parsed(Ok(style), &mut events);
+        events
+    }
+
+    /// Loads a pre-parsed binary `mln_wire` style against `registry`,
+    /// bypassing JSON and expression parsing.
+    pub(crate) fn load_wire(&mut self, registry: &Arc<StyleRegistry>, bytes: &[u8]) -> Vec<LoadEvent> {
+        let mut events = vec![LoadEvent::Loading];
+        self.request = None;
+        self.style_load = self.next_load();
+        self.url = None;
+        let result = Style::from_wire(registry, bytes).map(Arc::new);
+        self.apply_parsed(result, &mut events);
+        events
+    }
+
     /// Fetches the style document at `url`, which replaces the style when
     /// it arrives. The style stays meanwhile, but its document isn't loaded.
     pub(crate) fn load_url(&mut self, url: &str) -> Vec<LoadEvent> {

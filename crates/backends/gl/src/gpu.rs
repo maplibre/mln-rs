@@ -4,6 +4,7 @@ mod elements;
 mod helpers;
 
 use std::any::Any;
+use std::borrow::Cow;
 use std::ops::{Deref, DerefMut, RangeInclusive};
 #[cfg(not(target_family = "wasm"))]
 use std::sync::Arc;
@@ -50,9 +51,13 @@ use crate::enums::{self, AttributeFormat};
 use crate::glow;
 use crate::log_target;
 use crate::renderer_backend::GlContext;
-use crate::shaders::declarations::{self, Stage, default_storage_uniform};
+#[cfg(feature = "builtin-shaders")]
+use crate::shaders::declarations::Stage;
+use crate::shaders::declarations::{self, default_storage_uniform};
 use crate::shaders::precision;
-use crate::shaders::shader_source::{StorageWindows, compose, uniform_block};
+#[cfg(feature = "builtin-shaders")]
+use crate::shaders::shader_source::compose;
+use crate::shaders::shader_source::{StorageWindows, uniform_block};
 use crate::state::State;
 #[cfg(not(target_family = "wasm"))]
 use crate::types::FenceID;
@@ -1671,39 +1676,62 @@ impl GlGpu {
     fn start_build(&mut self, key: &ShaderKey, highp_fragment: bool) -> Result<Build, GpuError> {
         let declared = key.program();
         let name = declared.name;
-        let source = declared.sources.glsl_es.ok_or_else(|| GpuError::Unsupported(format!("{name} has no GLSL ES")))?;
         // Desktop OpenGL compiles GLSL ES 3.00 only with
         // `GL_ARB_ES3_compatibility`, and every 3.3 context the GLSL 3.30
         // that the shaders are as well: what they use of GLSL ES is in it,
         // and it ignores their precision qualifiers.
         let version = if self.desktop { "#version 330 core\n" } else { "#version 300 es\n" };
-        let defines: String =
-            key.define_values().iter().flat_map(|(name, value)| ["#define ", name, " ", value, "\n"]).collect();
         let fragment_defines = if highp_fragment { "#define HIGHP_FRAGMENT\n" } else { "" };
-        let windows = self.storage_windows;
-        let gl = self.context.gl();
-        let shader = |stage, stage_defines| {
-            let text = compose(source, key, stage, &[version, &defines, stage_defines].concat(), windows)
-                .map_err(|error| GpuError::Invalid(format!("{name}: {error}")))?;
-            let stage = match stage {
-                Stage::Vertex => glow::VERTEX_SHADER,
-                Stage::Fragment => glow::FRAGMENT_SHADER,
+        let (vertex_text, fragment_text): (Cow<'_, str>, Cow<'_, str>) = if let Some(entry) =
+            mln_gfx::precompiled::lookup_glsl_es(key)
+        {
+            let with_header = |src: &'static str, extra: &str| -> Cow<'static, str> {
+                if src.starts_with("#version") {
+                    Cow::Borrowed(src)
+                } else {
+                    Cow::Owned([version, extra, src].concat())
+                }
             };
+            (with_header(entry.vertex, ""), with_header(entry.fragment, fragment_defines))
+        } else {
+            #[cfg(feature = "builtin-shaders")]
+            {
+                let source =
+                    declared.sources.glsl_es.ok_or_else(|| GpuError::Unsupported(format!("{name} has no GLSL ES")))?;
+                let defines: String =
+                    key.define_values().iter().flat_map(|(name, value)| ["#define ", name, " ", value, "\n"]).collect();
+                let windows = self.storage_windows;
+                let vertex_text = compose(source, key, Stage::Vertex, &[version, &defines].concat(), windows)
+                    .map_err(|error| GpuError::Invalid(format!("{name}: {error}")))?;
+                let fragment_text =
+                    compose(source, key, Stage::Fragment, &[version, &defines, fragment_defines].concat(), windows)
+                        .map_err(|error| GpuError::Invalid(format!("{name}: {error}")))?;
+                (Cow::Owned(vertex_text), Cow::Owned(fragment_text))
+            }
+            #[cfg(not(feature = "builtin-shaders"))]
+            {
+                return Err(GpuError::Unsupported(format!(
+                    "{name} has no precompiled GLSL ES (builtin-shaders disabled)"
+                )));
+            }
+        };
+        let gl = self.context.gl();
+        let compile_stage = |stage, text: &str| -> Result<ShaderID, GpuError> {
             // GL makes no shader or program object only when it runs out of
             // memory or loses its context, which a later build may not.
             // SAFETY: the shader is new.
             unsafe {
                 let shader: ShaderID = gl.create_shader(stage).map_err(GpuError::OutOfMemory)?;
-                gl.shader_source(shader, &text);
+                gl.shader_source(shader, text);
                 gl.compile_shader(shader);
                 Ok(shader)
             }
         };
-        let vertex = shader(Stage::Vertex, "")?;
+        let vertex = compile_stage(glow::VERTEX_SHADER, &vertex_text)?;
         // SAFETY: the shaders are alive and no program has them until the
         // new program does.
         unsafe {
-            let made = shader(Stage::Fragment, fragment_defines).and_then(|fragment| {
+            let made = compile_stage(glow::FRAGMENT_SHADER, &fragment_text).and_then(|fragment| {
                 let program = gl.create_program().map_err(GpuError::OutOfMemory).inspect_err(|_| {
                     gl.delete_shader(fragment);
                 })?;

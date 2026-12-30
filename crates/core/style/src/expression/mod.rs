@@ -8,6 +8,7 @@
 //! value (see [`functions`]). `type`, `match`, `let` and `in` are Rust
 //! keywords, so those modules are `type_`, `match_`, `let_` and `in_`.
 
+pub mod compiled;
 mod dependency;
 #[cfg(any(test, feature = "dsl"))]
 pub mod dsl;

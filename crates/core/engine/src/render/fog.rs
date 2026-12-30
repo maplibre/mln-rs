@@ -1,8 +1,11 @@
 //! Sky fog for ground and standing layers.
 
+#[cfg(feature = "sky")]
 use mln_style::color::Color;
 
-use crate::camera::{VerticalPerspectiveProjection, View};
+#[cfg(feature = "sky")]
+use crate::camera::VerticalPerspectiveProjection;
+use crate::camera::View;
 use crate::render::sky::EvaluatedSky;
 
 /// Frame-wide inputs to the fragment shader's `mln_fog` helper.
@@ -47,6 +50,17 @@ impl Fog {
 ///
 /// At low pitch the far plane sits just beyond the top of the viewport,
 /// so fade in from 60° to 70° to avoid fogging nearby ground.
+#[cfg(not(feature = "sky"))]
+#[inline]
+pub(crate) fn evaluate(_sky: Option<&EvaluatedSky>, _view: &View) -> Fog {
+    Fog::NONE
+}
+
+/// The fog visible in this view.
+///
+/// At low pitch the far plane sits just beyond the top of the viewport,
+/// so fade in from 60° to 70° to avoid fogging nearby ground.
+#[cfg(feature = "sky")]
 pub(crate) fn evaluate(sky: Option<&EvaluatedSky>, view: &View) -> Fog {
     let Some(sky) = sky else {
         return Fog::NONE;
@@ -106,6 +120,7 @@ pub(crate) fn evaluate(sky: Option<&EvaluatedSky>, view: &View) -> Fog {
 
 /// Perspective depth is a - b / w. Blend the coefficients once per frame
 /// and recover the distances where the blended depth is zero and one.
+#[cfg(feature = "sky")]
 fn blend_depth_ranges(flat: [f64; 2], curved: [f64; 2], t: f64) -> [f64; 2] {
     if t >= 1.0 || flat[1] <= flat[0] {
         return curved;
@@ -118,6 +133,7 @@ fn blend_depth_ranges(flat: [f64; 2], curved: [f64; 2], t: f64) -> [f64; 2] {
 
 /// `color` in linear sRGB components through a gamma of 2.2, premultiplied by
 /// its alpha times `opacity`.
+#[cfg(feature = "sky")]
 fn linear(color: &Color, opacity: f32) -> [f32; 4] {
     let [r, g, b, a] = color.to_srgb();
     let alpha = a * opacity;
@@ -128,6 +144,7 @@ fn linear(color: &Color, opacity: f32) -> [f32; 4] {
 }
 
 #[cfg(test)]
+#[cfg(feature = "sky")]
 mod tests {
     use approx::assert_abs_diff_eq;
     use mln_style::MapProjection;

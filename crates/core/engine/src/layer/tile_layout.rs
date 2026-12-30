@@ -27,6 +27,7 @@ use crate::query::feature_index::FeatureIndexBuilder;
 use crate::text::atlas::ImagePositions;
 use crate::text::glyph::{FontFaces, GlyphDependencies, GlyphPositions};
 use crate::text::glyph_store::ShapeResults;
+#[cfg(feature = "text")]
 use crate::text::tagged_string::font_stack_hash;
 use crate::tile::{LayerSource, OverscaledTileID, TileData, TileLayers};
 use crate::tile_store::contents::LayoutBuckets;
@@ -105,32 +106,37 @@ impl Dependencies {
     /// position of its type or is known missing, and each layout resource has
     /// settled.
     pub(crate) fn satisfied_by(&self, resolved: &Resolved) -> bool {
-        let glyphs = self.glyphs.glyphs.iter().all(|(&stack, request)| {
-            let positions = resolved.glyphs.for_stack(stack);
-            request.ids.iter().all(|(&id, &mask)| positions.has_glyph(id, mask))
-        });
-        let shapes = self.glyphs.shapes.iter().all(|(font_stack, types)| {
-            let hash = font_stack_hash(font_stack);
-            let shaped = resolved.shaping.get(font_stack);
-            types.iter().all(|(key, texts)| {
-                let shaped = shaped.and_then(|shaped| shaped.get(key));
-                texts.iter().all(|(text, demand)| {
-                    let Some(result) = shaped.and_then(|shaped| shaped.get(text)) else {
-                        return false;
-                    };
-                    demand.requests().iter().all(|&(palette, scale_mask)| {
-                        let positions = resolved.glyphs.for_stack(palette.stack(hash));
-                        result.glyphs.iter().all(|glyph| {
-                            let glyph_id = glyph.id;
-                            if glyph_id.code == 0 && glyph_id.font != crate::text::glyph::GlyphFont::FontPBF {
-                                return true;
-                            }
-                            positions.has_glyph(glyph_id, scale_mask)
+        #[cfg(feature = "text")]
+        let (glyphs, shapes) = (
+            self.glyphs.glyphs.iter().all(|(&stack, request)| {
+                let positions = resolved.glyphs.for_stack(stack);
+                request.ids.iter().all(|(&id, &mask)| positions.has_glyph(id, mask))
+            }),
+            self.glyphs.shapes.iter().all(|(font_stack, types)| {
+                let hash = font_stack_hash(font_stack);
+                let shaped = resolved.shaping.get(font_stack);
+                types.iter().all(|(key, texts)| {
+                    let shaped = shaped.and_then(|shaped| shaped.get(key));
+                    texts.iter().all(|(text, demand)| {
+                        let Some(result) = shaped.and_then(|shaped| shaped.get(text)) else {
+                            return false;
+                        };
+                        demand.requests().iter().all(|&(palette, scale_mask)| {
+                            let positions = resolved.glyphs.for_stack(palette.stack(hash));
+                            result.glyphs.iter().all(|glyph| {
+                                let glyph_id = glyph.id;
+                                if glyph_id.code == 0 && glyph_id.font != crate::text::glyph::GlyphFont::FontPBF {
+                                    return true;
+                                }
+                                positions.has_glyph(glyph_id, scale_mask)
+                            })
                         })
                     })
                 })
-            })
-        });
+            }),
+        );
+        #[cfg(not(feature = "text"))]
+        let (glyphs, shapes) = (true, true);
         let images = self.images.iter().all(|(id, kind)| {
             let positions = match kind {
                 ImageType::Icon => &resolved.icons,

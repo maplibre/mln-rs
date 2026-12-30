@@ -9,6 +9,7 @@
 //! discovers again and builds. A raster or raster-dem tile's job decodes
 //! its image.
 
+#[cfg(feature = "vector-layout")]
 use std::collections::VecDeque;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, OnceLock};
@@ -18,9 +19,11 @@ use mln_style::collections::VecSet;
 use mln_style::crs::WorldMapping;
 use mln_style::error::Error;
 use mln_style::expression::GlobalStateMap;
+#[cfg(feature = "vector-layout")]
 use mln_style::hash::HashMap;
 use mln_style::tile_id::CanonicalTileID;
 use mln_style::tileset::RasterEncoding;
+#[cfg(feature = "vector-layout")]
 use mln_style::time::Instant;
 use mln_wire::payload::{self, Payload, shared_bytes};
 use mln_wire::shared;
@@ -31,13 +34,19 @@ use crate::exec::panic;
 use crate::image::decoder;
 use crate::layer::dynamic::DynamicLayerType;
 use crate::layer::feature_transform::SourceTransforms;
-use crate::layer::group_by_layout::{LayerGroup, group_layers_with_transforms};
+use crate::layer::group_by_layout::LayerGroup;
+#[cfg(feature = "vector-layout")]
+use crate::layer::group_by_layout::group_layers_with_transforms;
 use crate::layer::layer_resource::{DecodedImage, DecodedResource, ResourceDecodeBuilder};
 use crate::layer::layer_type::ErasedEvaluatedLayer;
-use crate::layer::tile_layout::{Dependencies, Discovered, LayoutInput, LayoutParams, Resolved, build, discover};
+use crate::layer::tile_layout::{Dependencies, LayoutParams, Resolved};
+#[cfg(feature = "vector-layout")]
+use crate::layer::tile_layout::{Discovered, LayoutInput, build, discover};
 use crate::text::glyph::{FontFaces, same_font_faces};
 use crate::tile::dem_data::DEMData;
-use crate::tile::{DataTileID, GeoJsonFeature, TileData, TileLayers};
+#[cfg(feature = "vector-layout")]
+use crate::tile::{GeoJsonFeature, TileLayers};
+use crate::tile::{DataTileID, TileData};
 use crate::tile_store::contents::LayoutResult;
 use crate::tile_store::raster::RasterImage;
 use crate::worker::worker_codec::fields::{SharedAvailableImages, SharedSourceStyle};
@@ -210,6 +219,7 @@ pub(crate) struct SourceStyle {
 impl SourceStyle {
     /// `layers` grouped by their layouts, in group order. A group's layers
     /// share their zoom range and attached feature transforms.
+    #[cfg(feature = "vector-layout")]
     pub(crate) fn layer_groups(&self) -> &[LayerGroup] {
         self.layer_groups.get_or_init(|| {
             group_layers_with_transforms(&self.layers, &self.transforms)
@@ -467,6 +477,20 @@ impl<F: FnOnce(Reply, JobTimes)> Drop for ReplyGuard<F> {
     }
 }
 
+#[cfg(not(feature = "vector-layout"))]
+fn layout(
+    _id: JobId,
+    _job: LayoutJob,
+    _cache: Option<&mut DataCache>,
+    _memo: Option<&DiscoveryMemo>,
+) -> (JobResult, JobTimes) {
+    (
+        JobResult::Failed(Error::unsupported("vector tile layout is disabled (built without vector-layout)")),
+        JobTimes::default(),
+    )
+}
+
+#[cfg(feature = "vector-layout")]
 fn layout(
     id: JobId,
     job: LayoutJob,
@@ -584,11 +608,14 @@ fn layout(
 /// generation, so of the same inputs but `resolved`. It keeps one entry per
 /// tile, which the tile's next job takes, resume or not.
 pub(crate) struct DiscoveryMemo {
+    #[cfg(feature = "vector-layout")]
     capacity: usize,
     /// Oldest first.
+    #[cfg(feature = "vector-layout")]
     entries: Mutex<VecDeque<(JobId, Memoized)>>,
 }
 
+#[cfg(feature = "vector-layout")]
 struct Memoized {
     /// The inputs whose addresses `discovered` keys its filter groups by,
     /// kept alive so that no other value takes their place.
@@ -601,12 +628,21 @@ struct Memoized {
 impl DiscoveryMemo {
     /// A memo of the last `capacity` jobs that answered `NeedsDeps`.
     pub(crate) fn new(capacity: usize) -> Self {
-        DiscoveryMemo { capacity, entries: Mutex::new(VecDeque::new()) }
+        #[cfg(feature = "vector-layout")]
+        {
+            DiscoveryMemo { capacity, entries: Mutex::new(VecDeque::new()) }
+        }
+        #[cfg(not(feature = "vector-layout"))]
+        {
+            let _ = capacity;
+            DiscoveryMemo {}
+        }
     }
 
     /// Takes the entry of job `id`'s tile: what the job of the same
     /// generation discovered, for a resume with the same style and images.
     /// Another generation's entry goes, since no job will take it.
+    #[cfg(feature = "vector-layout")]
     fn take(
         &self,
         id: &JobId,
@@ -624,6 +660,7 @@ impl DiscoveryMemo {
         same.then_some((memoized.discovered, memoized.deps))
     }
 
+    #[cfg(feature = "vector-layout")]
     fn keep(&self, id: JobId, memoized: Memoized) {
         let evicted = {
             let mut entries = self.entries.lock();
@@ -647,13 +684,18 @@ pub(crate) const DEFAULT_DATA_CACHE_BYTES: usize = 32 << 20;
 /// recently used goes first. A tile without data has nothing to keep: its
 /// jobs always say so.
 pub(crate) struct DataCache {
+    #[cfg(feature = "vector-layout")]
     budget: usize,
+    #[cfg(feature = "vector-layout")]
     retained: usize,
+    #[cfg(feature = "vector-layout")]
     entries: HashMap<DataKey, CachedData>,
     /// Counts the uses, for the recency of each entry.
+    #[cfg(feature = "vector-layout")]
     clock: u64,
 }
 
+#[cfg(feature = "vector-layout")]
 struct CachedData {
     data: TileData,
     bytes: usize,
@@ -662,9 +704,18 @@ struct CachedData {
 
 impl DataCache {
     pub(crate) fn new(budget: usize) -> Self {
-        DataCache { budget, retained: 0, entries: HashMap::default(), clock: 0 }
+        #[cfg(feature = "vector-layout")]
+        {
+            DataCache { budget, retained: 0, entries: HashMap::default(), clock: 0 }
+        }
+        #[cfg(not(feature = "vector-layout"))]
+        {
+            let _ = budget;
+            DataCache {}
+        }
     }
 
+    #[cfg(feature = "vector-layout")]
     fn get(&mut self, key: &DataKey) -> Option<TileData> {
         self.clock += 1;
         let entry = self.entries.get_mut(key)?;
@@ -674,6 +725,7 @@ impl DataCache {
 
     /// Keeps `data`, then evicts until the cache fits its budget again; it
     /// keeps the data just added even if that alone is over.
+    #[cfg(feature = "vector-layout")]
     fn insert(&mut self, key: DataKey, data: TileData) {
         self.clock += 1;
         let bytes = data_bytes(&data);
@@ -685,6 +737,7 @@ impl DataCache {
         self.evict(key);
     }
 
+    #[cfg(feature = "vector-layout")]
     fn evict(&mut self, keep: DataKey) {
         while self.retained > self.budget {
             let oldest = self
@@ -703,6 +756,7 @@ impl DataCache {
 
 /// About how many bytes `data` takes: its encoded bytes, or for features
 /// their structs and coordinates.
+#[cfg(feature = "vector-layout")]
 fn data_bytes(data: &TileData) -> usize {
     match data {
         TileData::Mvt(tile) => tile.bytes().len(),
@@ -722,6 +776,7 @@ fn data_bytes(data: &TileData) -> usize {
 }
 
 /// About how many bytes `features` take: their structs and coordinates.
+#[cfg(feature = "vector-layout")]
 fn features_bytes(features: &[GeoJsonFeature]) -> usize {
     let bytes = |feature: &GeoJsonFeature| {
         let coordinates = feature.geometry.as_ref().map_or(0, coordinate_count);
@@ -730,10 +785,12 @@ fn features_bytes(features: &[GeoJsonFeature]) -> usize {
     features.iter().map(bytes).sum()
 }
 
+#[cfg(feature = "vector-layout")]
 fn polygon_coordinate_count(polygon: &geo_types::Polygon<i16>) -> usize {
     polygon.exterior().0.len() + polygon.interiors().iter().map(|ring| ring.0.len()).sum::<usize>()
 }
 
+#[cfg(feature = "vector-layout")]
 fn coordinate_count(geometry: &geo_types::Geometry<i16>) -> usize {
     use geo_types::Geometry;
     let polygon = polygon_coordinate_count;

@@ -18,7 +18,21 @@
 
 mod frames;
 pub mod pump;
+#[cfg(feature = "text")]
 pub mod shaper;
+#[cfg(not(feature = "text"))]
+pub mod shaper {
+    use crate::text::font_face_engine::FontFaceEngine;
+
+    pub fn set_loader(_loader: js_sys::Function) {}
+
+    #[cfg_attr(feature = "web-exports", wasm_bindgen::prelude::wasm_bindgen(js_name = mlnWebSetShaperLoader))]
+    pub fn set_loader_js(_loader: js_sys::Function) {}
+
+    pub struct ShaperModuleEngine;
+
+    impl FontFaceEngine for ShaperModuleEngine {}
+}
 pub mod tile_worker;
 pub mod tile_workers;
 

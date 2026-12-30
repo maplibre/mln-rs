@@ -17,7 +17,9 @@ use mln_style::property::evaluation::ZoomHistory;
 use mln_style::time::Instant;
 use mln_style::{Source, Style};
 
-pub(crate) use self::draws::{MapPasses, PassCutoffs, step_opaque_cutoff};
+#[cfg(feature = "terrain")]
+pub(crate) use self::draws::step_opaque_cutoff;
+pub(crate) use self::draws::{MapPasses, PassCutoffs};
 use crate::camera::View;
 use crate::draw::context::Context;
 use crate::draw::projection::TileProjections;
@@ -427,17 +429,20 @@ impl RenderOrchestrator {
 
         // The terrain's cover is made of its DEM's, which the DEM's origin
         // makes of its source as the style has it now.
-        let style = &update_parameters.style;
-        if let Some(terrain) = style.terrain()
-            && let Some(style_source) = style.source(&terrain.source)
-            && let Some(source_idx) = self.source_index_of(&terrain.source)
-            && let Some(source) = self.render_sources.get_mut(source_idx).and_then(Option::as_mut)
+        #[cfg(feature = "terrain")]
         {
-            source.update_origin(&mut self.tile_store, style_source, update_parameters);
+            let style = &update_parameters.style;
+            if let Some(terrain) = style.terrain()
+                && let Some(style_source) = style.source(&terrain.source)
+                && let Some(source_idx) = self.source_index_of(&terrain.source)
+                && let Some(source) = self.render_sources.get_mut(source_idx).and_then(Option::as_mut)
+            {
+                source.update_origin(&mut self.tile_store, style_source, update_parameters);
+            }
+            let (store, sources_by_id, render_sources) = (&self.tile_store, &self.sources_by_id, &self.render_sources);
+            let dem = |id: &str| store.source(render_source_in(sources_by_id, render_sources, id)?.tiles()?);
+            frame.terrain = self.terrain.update(update_parameters, dem).is_some();
         }
-        let (store, sources_by_id, render_sources) = (&self.tile_store, &self.sources_by_id, &self.render_sources);
-        let dem = |id: &str| store.source(render_source_in(sources_by_id, render_sources, id)?.tiles()?);
-        frame.terrain = self.terrain.update(update_parameters, dem).is_some();
         let will_render = self.update_sources(
             update_parameters,
             &layers,
@@ -449,9 +454,20 @@ impl RenderOrchestrator {
         if new_still {
             self.tile_store.retry_active_layer_resources();
         }
-        let (store, sources_by_id, render_sources) = (&self.tile_store, &self.sources_by_id, &self.render_sources);
-        let dem = |id: &str| store.source(render_source_in(sources_by_id, render_sources, id)?.tiles()?);
-        let grounded = self.terrain.bind(dem, update_parameters, &mut self.events);
+        #[cfg(feature = "terrain")]
+        let grounded = {
+            let (store, sources_by_id, render_sources) = (&self.tile_store, &self.sources_by_id, &self.render_sources);
+            let dem = |id: &str| store.source(render_source_in(sources_by_id, render_sources, id)?.tiles()?);
+            self.terrain.bind(dem, update_parameters, &mut self.events)
+        };
+        #[cfg(not(feature = "terrain"))]
+        let grounded = {
+            let seen = update_parameters.elevation.as_deref();
+            if seen.is_some() {
+                self.events.push(RendererEvent::TerrainElevation(None));
+            }
+            seen.is_none()
+        };
 
         #[cfg(feature = "bench")]
         crate::bench::observe_cover(&self.view, &self.tile_store);
@@ -595,8 +611,10 @@ impl RenderOrchestrator {
         keys: &mut Vec<ShaderKey>,
     ) {
         let light = self.render_light.evaluated();
-        let light_casts_shadows =
-            allow_shadows && *light.shadow_intensity.uniform() > 0.0 && *light.intensity.uniform() > 0.0;
+        let light_casts_shadows = cfg!(feature = "shadows")
+            && allow_shadows
+            && *light.shadow_intensity.uniform() > 0.0
+            && *light.intensity.uniform() > 0.0;
         let shadows = light_casts_shadows
             && (terrain || self.layers.iter().any(|layer| layer.is_renderable() && layer.casts_shadow()));
         let ground_lighting = *light.ground_lighting_mix.uniform() > 0.0;
@@ -604,12 +622,15 @@ impl RenderOrchestrator {
         for layer in self.layers.iter_mut().filter(|layer| layer.is_renderable()) {
             layer.add_shaders(Resources::new(&mut *gpu, &mut *context), env, false, keys);
         }
+        #[cfg(any(feature = "terrain", feature = "shadows"))]
         let frame_variant = if globe {
             mln_gfx::projection_variant::ProjectionVariant::Globe
         } else {
             mln_gfx::projection_variant::ProjectionVariant::Mercator
         };
+        #[cfg(any(feature = "terrain", feature = "shadows", feature = "globe", feature = "sky"))]
         let uniforms = crate::draw::Uniforms::default();
+        #[cfg(feature = "terrain")]
         let push_terrain = |context: &Context, keys: &mut Vec<ShaderKey>, with_shadows: bool| {
             if terrain && (with_shadows || ground_lighting) {
                 let mut key = context.shader_key(&crate::render::terrain::programs::TERRAIN, uniforms, frame_variant);
@@ -627,6 +648,7 @@ impl RenderOrchestrator {
                 keys.push(key);
             }
         };
+        #[cfg(feature = "globe")]
         if globe {
             keys.push(context.shader_key(
                 &crate::shaders::programs::GLOBE_DEPTH,
@@ -634,9 +656,11 @@ impl RenderOrchestrator {
                 mln_gfx::projection_variant::ProjectionVariant::Globe,
             ));
         }
+        #[cfg(feature = "shadows")]
         if shadows && !terrain {
             keys.push(context.shader_key(&crate::render::shadow::programs::GROUND_SHADOW, uniforms, frame_variant));
         }
+        #[cfg(feature = "sky")]
         if self.render_sky.is_some() {
             keys.push(context.shader_key(
                 &crate::shaders::programs::SKY,
@@ -651,6 +675,7 @@ impl RenderOrchestrator {
                 ));
             }
         }
+        #[cfg(feature = "terrain")]
         push_terrain(context, keys, shadows);
         if prewarm_deferred {
             let deferred_shadows = shadows
@@ -677,8 +702,10 @@ impl RenderOrchestrator {
                 }
                 layer.add_shaders(Resources::new(&mut *gpu, &mut *context), deferred_env, true, keys);
             }
+            #[cfg(feature = "shadows")]
             if deferred_shadows && !shadows {
                 if terrain {
+                    #[cfg(feature = "terrain")]
                     push_terrain(context, keys, true);
                 } else {
                     keys.push(context.shader_key(

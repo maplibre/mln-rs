@@ -1,5 +1,6 @@
 // Compiles and links every GLSL program, in both projection variants, and
 // checks its uniform blocks against the UBOs the renderer writes.
+#[cfg(feature = "builtin-shaders")]
 mod glsl_compile_test;
 // mln_builtins::conformance's checks through `GlGpu`, and the draws that
 // `GlGpu` rejects.

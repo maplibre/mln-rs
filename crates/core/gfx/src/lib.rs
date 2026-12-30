@@ -34,6 +34,7 @@ pub mod frame;
 pub mod gfx_types;
 pub mod gpu;
 pub mod offscreen_target;
+pub mod precompiled;
 #[cfg(not(target_family = "wasm"))]
 pub mod prepared;
 pub mod projection_variant;
@@ -47,7 +48,7 @@ pub mod texture2d;
 pub mod types;
 pub mod util_hash;
 pub mod video;
-#[cfg(feature = "wgsl")]
+#[cfg(feature = "webgpu-runtime")]
 #[doc(hidden)]
 pub mod webgpu;
 pub mod window;

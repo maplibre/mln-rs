@@ -3,9 +3,14 @@
 // they don't name is `highp`, but a pad, which no shader reads, is `lowp`,
 // and a sampler has GL ES's default, `lowp`.
 
-use mln_gfx::shaders::block::{Block, Member};
+#[cfg(feature = "builtin-shaders")]
+use mln_gfx::shaders::block::Block;
+use mln_gfx::shaders::block::Member;
+#[cfg(feature = "builtin-shaders")]
 use mln_gfx::shaders::program::{Attribute, ProgramTexture};
+#[cfg(feature = "builtin-shaders")]
 use mln_gfx::shaders::source::GlslEsDeclarations;
+#[cfg(feature = "builtin-shaders")]
 use mln_gfx::shaders::source::Precision::{self, High, Low};
 
 /// Whether `member` is a pad, which fills a gap in its block.
@@ -14,6 +19,7 @@ pub(crate) fn is_pad(member: &Member) -> bool {
 }
 
 /// The precision of `member` of `block`, of a program of `declarations`.
+#[cfg(feature = "builtin-shaders")]
 pub(crate) fn member(declarations: &GlslEsDeclarations, block: &Block, member: &Member) -> Precision {
     if is_pad(member) {
         return Low;
@@ -26,6 +32,7 @@ pub(crate) fn member(declarations: &GlslEsDeclarations, block: &Block, member: &
 }
 
 /// The precision of `attribute`, of a program of `declarations`.
+#[cfg(feature = "builtin-shaders")]
 pub(crate) fn attribute(declarations: &GlslEsDeclarations, attribute: &Attribute) -> Precision {
     declarations
         .attributes
@@ -36,11 +43,12 @@ pub(crate) fn attribute(declarations: &GlslEsDeclarations, attribute: &Attribute
 
 /// The precision of the sampler of `texture`, of a program of
 /// `declarations`, where it isn't GL ES's default.
+#[cfg(feature = "builtin-shaders")]
 pub(crate) fn sampler(declarations: &GlslEsDeclarations, texture: &ProgramTexture) -> Option<Precision> {
     declarations.highp_samplers.contains(&texture.name).then_some(High)
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "builtin-shaders"))]
 mod tests {
     use mln_builtins::shaders::every_program;
     use mln_gfx::shaders::program::{PAINT_PARAMS, ProgramBuffer};

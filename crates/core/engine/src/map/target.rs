@@ -733,7 +733,7 @@ impl Map {
     #[must_use]
     pub fn local_glyphs_for(system_fonts: bool, local_ideographs: bool) -> LocalGlyphs {
         #[cfg_attr(
-            not(any(feature = "system-fonts", target_family = "wasm")),
+            not(any(feature = "system-fonts", all(feature = "text", target_family = "wasm"))),
             expect(unused_mut, reason = "only mutated with system-fonts or wasm rasterizer")
         )]
         let mut local = LocalGlyphs { ideographs: local_ideographs, ..LocalGlyphs::default() };
@@ -742,7 +742,7 @@ impl Map {
             {
                 local.chooser = Some(Arc::new(crate::text::system_fonts::SystemFonts));
             }
-            #[cfg(target_family = "wasm")]
+            #[cfg(all(feature = "text", target_family = "wasm"))]
             {
                 let font_family = "sans-serif".to_owned();
                 local.rasterizer =

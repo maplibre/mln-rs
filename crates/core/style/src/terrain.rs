@@ -8,7 +8,7 @@ use crate::conversion::{Convertible, Error};
 /// or whose exaggeration is below 0 or not finite. The map doesn't draw
 /// terrain, so [`Style::set_root_property_json`](crate::Style::set_root_property_json)
 /// refuses one.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, mln_wire::Wire)]
 pub struct Terrain {
     /// The id of the terrain's source.
     pub source: String,

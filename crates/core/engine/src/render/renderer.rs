@@ -411,6 +411,7 @@ impl Renderer {
     pub fn update(&mut self, gpu: &mut dyn Gpu, update_parameters: &Arc<UpdateParameters>) -> Option<UpdatedFrame> {
         let orchestrator = &mut self.orchestrator;
         // Whether terrain draws depends on whether the backend has its shader.
+        #[cfg(feature = "terrain")]
         orchestrator.terrain().make_shader(gpu, &mut self.encoder.context, update_parameters);
         let frame = orchestrator.update(update_parameters);
         report(orchestrator, self.events.as_ref(), &mut self.pending_events);
@@ -872,6 +873,7 @@ impl Encoder {
                 crate::draw::projection::TileTransform::NONE,
             )
         });
+        #[cfg(feature = "terrain")]
         orchestrator.terrain().upload_drapes(gpu, &mut parameters);
         // A frame whose depth and stencil draw only with its target's color
         // draws with the layer composite's own where it draws into the
@@ -949,6 +951,7 @@ impl Encoder {
             cutoffs,
             depth_layout,
         );
+        #[cfg(feature = "terrain")]
         orchestrator.terrain().count(parameters.context);
         let start_rendering = Instant::now();
         if let Err(error) = &ended {
@@ -1093,13 +1096,16 @@ fn draw(
 ) -> Result<(), mln_gfx::gpu::GpuError> {
     // The ground's depth, which the layers that stand on terrain hide
     // behind, in a pass of its own.
+    #[cfg(feature = "terrain")]
     orchestrator.terrain().render_ground(gpu, parameters);
 
     // The layers' targets and the shared targets, which the passes sample,
     // and what the layers do with the frame's commands before its passes;
     // then the terrain's drapes, each after its layers' targets.
     orchestrator.before_passes(gpu, parameters);
+    #[cfg(feature = "terrain")]
     orchestrator.terrain().render_drapes(gpu, parameters);
+    #[cfg(feature = "shadows")]
     orchestrator.render_shadows(gpu, parameters);
 
     // The frame's pass, cleared to the backdrop, which shows where there are
@@ -1139,6 +1145,7 @@ fn draw(
     orchestrator.account_main_pass_groups(parameters, pass.targets.depth_stencil.is_some(), &mut state);
     parameters.with_pass(gpu, pass, state, |gpu, parameters| {
         // The sky.
+        #[cfg(feature = "sky")]
         orchestrator.sky_pass().render_sky(gpu, parameters, num_draw_groups as u32 + 1);
 
         // The opaque pass: front to back with the depth buffer, except on the
@@ -1157,12 +1164,15 @@ fn draw(
         // of draped layers draws its surface where its first layer draws, and
         // the surface's depth goes first where a 3D layer draws before that.
         parameters.pass_state.pass = Pass::Translucent;
+        #[cfg(feature = "globe")]
         orchestrator.globe_depth().render(gpu, parameters);
+        #[cfg(feature = "terrain")]
         orchestrator.terrain().render_depth(gpu, parameters);
         parameters.pass_state.current_layer = (num_draw_groups as u32).wrapping_sub(1);
         orchestrator.render_draw_groups(gpu, parameters, DrawOrder::BottomUp);
 
         // The atmosphere.
+        #[cfg(feature = "sky")]
         orchestrator.sky_pass().render_atmosphere(gpu, parameters, num_draw_groups as u32 + 1);
 
         // The frame, where it drew into the layer composite's texture, copied

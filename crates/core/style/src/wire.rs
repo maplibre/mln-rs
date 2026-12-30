@@ -54,7 +54,9 @@ impl Kind for SharedExpression {
     type Value = Expr;
 
     fn write(expression: &Expr, w: &mut Writer<'_>) {
-        expression.write(w);
+        if !crate::expression::compiled::maybe_intercept_write(expression, w) {
+            expression.write(w);
+        }
     }
 
     fn read(r: &mut Reader<'_>) -> Option<Arc<Expr>> {

@@ -301,7 +301,14 @@ pub trait StyleValueField: Any {
 
 impl<V: StyleValue> StyleValueField for V {
     fn style_property(&self) -> StyleProperty {
-        StyleValue::style_property(self)
+        #[cfg(feature = "style-json")]
+        {
+            StyleValue::style_property(self)
+        }
+        #[cfg(not(feature = "style-json"))]
+        {
+            StyleProperty::default()
+        }
     }
 
     fn differs(&self, other: &dyn Any, checks: ValueChecks) -> bool {
@@ -321,13 +328,21 @@ impl<V: StyleValue> StyleValueField for V {
         functions: &Arc<Functions>,
         error: &mut Option<Error>,
     ) -> Option<Box<dyn Any>> {
-        match V::convert(value, info, functions) {
-            Ok(parsed) if *self != parsed => Some(Box::new(parsed)),
-            Ok(_) => None,
-            Err(e) => {
-                *error = Some(e);
-                None
+        #[cfg(feature = "style-json")]
+        {
+            match V::convert(value, info, functions) {
+                Ok(parsed) if *self != parsed => Some(Box::new(parsed)),
+                Ok(_) => None,
+                Err(e) => {
+                    *error = Some(e);
+                    None
+                }
             }
+        }
+        #[cfg(not(feature = "style-json"))]
+        {
+            let _ = (value, info, functions, error);
+            None
         }
     }
 
@@ -344,7 +359,14 @@ where
     T: Clone + std::fmt::Debug + Default + crate::expression::ValueConverter + PartialEq + 'static,
 {
     fn style_property(&self) -> StyleProperty {
-        self.style_property()
+        #[cfg(feature = "style-json")]
+        {
+            self.style_property()
+        }
+        #[cfg(not(feature = "style-json"))]
+        {
+            StyleProperty::default()
+        }
     }
     fn differs(&self, other: &dyn Any, checks: ValueChecks) -> bool {
         other.downcast_ref::<Self>().is_some_and(|other| {
@@ -359,13 +381,21 @@ where
         functions: &Arc<Functions>,
         error: &mut Option<Error>,
     ) -> Option<Box<dyn Any>> {
-        match Self::convert(value, info, functions) {
-            Ok(parsed) if *self != parsed => Some(Box::new(parsed)),
-            Ok(_) => None,
-            Err(e) => {
-                *error = Some(e);
-                None
+        #[cfg(feature = "style-json")]
+        {
+            match Self::convert(value, info, functions) {
+                Ok(parsed) if *self != parsed => Some(Box::new(parsed)),
+                Ok(_) => None,
+                Err(e) => {
+                    *error = Some(e);
+                    None
+                }
             }
+        }
+        #[cfg(not(feature = "style-json"))]
+        {
+            let _ = (value, info, functions, error);
+            None
         }
     }
     fn apply(&mut self, value: Box<dyn Any>) {

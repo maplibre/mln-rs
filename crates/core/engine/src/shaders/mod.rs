@@ -109,13 +109,19 @@ use mln_gfx::shaders::program::Program;
 /// `mln_builtins::shaders::PROGRAMS`).
 pub static PROGRAMS: &[&Program] = &[
     &programs::CLIPPING_MASK,
+    #[cfg(feature = "globe")]
     &programs::GLOBE_DEPTH,
+    #[cfg(feature = "sky")]
     &programs::SKY,
+    #[cfg(feature = "sky")]
     &programs::ATMOSPHERE,
     &programs::LAYER_COMPOSITE,
     &programs::VIDEO_FRAME,
+    #[cfg(feature = "terrain")]
     &crate::render::terrain::programs::TERRAIN,
+    #[cfg(feature = "terrain")]
     &crate::render::terrain::programs::TERRAIN_DEPTH,
+    #[cfg(feature = "shadows")]
     &crate::render::shadow::programs::GROUND_SHADOW,
 ];
 
@@ -133,4 +139,120 @@ pub fn projection_variants(stands: bool) -> &'static [ProjectionVariant] {
         ProjectionVariant::GlobeTerrain,
     ];
     if stands { &ALL } else { &ALL[..2] }
+}
+
+/// Collects the deduplicated [`mln_gfx::gpu::ShaderKey`] set reachable by
+/// `style` under `caps`, across `zooms` and `(globe, terrain, allow_shadows)`.
+/// Uses each layer's real `Layer::shaders()` implementation plus the engine's
+/// own pass shaders so a style compiler precompiles the exact runtime variants.
+#[cfg(feature = "testing")]
+#[expect(clippy::too_many_arguments, reason = "style compiler query parameters")]
+#[must_use]
+pub fn collect_style_shader_keys(
+    style: &mln_style::Style,
+    registry: &crate::Registry,
+    caps: mln_gfx::gpu::Caps,
+    zooms: &[f32],
+    globe: bool,
+    terrain: bool,
+    allow_shadows: bool,
+) -> Vec<mln_gfx::gpu::ShaderKey> {
+    use mln_gfx::gpu::{ShaderKey, StencilClearMethod};
+    use mln_style::hash::HashSet;
+    use mln_style::property::transition::TransitionParameters;
+    use mln_style::time::Instant;
+    use mln_style::{PropertyEvaluationParameters, PropertyTransition};
+
+    let mut gpu = crate::draw::fake_gpu::FakeGpu::default();
+    gpu.set_caps(caps);
+    let mut cx = crate::draw::context::Context::new(caps);
+    let now = Instant::now();
+    let trans = TransitionParameters {
+        now: Some(now),
+        transition: PropertyTransition { duration: Some(std::time::Duration::ZERO), delay: None },
+        easing: None,
+        global_state_change: None,
+    };
+    let mut raw: Vec<ShaderKey> = Vec::new();
+
+    // Evaluate light to see if shadows / ground lighting can activate.
+    let mut light = crate::render::light::RenderLight::new(std::sync::Arc::clone(style.light()));
+    light.transition(&trans);
+    let first_zoom = zooms.first().copied().unwrap_or(12.0);
+    light.evaluate(&PropertyEvaluationParameters::new(f64::from(first_zoom)));
+    let evaluated_light = light.evaluated();
+    let ground_lighting = *evaluated_light.ground_lighting_mix.uniform() > 0.0;
+    let light_shadows = allow_shadows
+        && *evaluated_light.shadow_intensity.uniform() > 0.0
+        && *evaluated_light.intensity.uniform() > 0.0;
+
+    let env = crate::layer::render_layer::ShaderEnv { globe, terrain, shadows: light_shadows, ground_lighting };
+
+    for layer in style.layers() {
+        for &z in zooms {
+            let Some(layer_type) = registry.layer_type(layer.style().type_name()) else {
+                continue;
+            };
+            let Some(mut render_layer) = layer_type.create_render_layer(layer.style()) else {
+                continue;
+            };
+            render_layer.transition(&trans);
+            let mut params = PropertyEvaluationParameters::new(f64::from(z));
+            params.global_state = Some(std::sync::Arc::clone(style.global_state()));
+            render_layer.evaluate(&params);
+            render_layer.add_shaders(crate::draw::Resources::new(&mut gpu, &mut cx), env, true, &mut raw);
+        }
+    }
+
+    let uniforms = crate::draw::Uniforms::default();
+    let frame_variant = if globe { ProjectionVariant::Globe } else { ProjectionVariant::Mercator };
+
+    // Clipping mask: needed for stencil tile clipping or draw-based stencil clear.
+    if caps.stencil_clear == StencilClearMethod::Draw || !caps.shader_tile_clip || globe {
+        raw.push(cx.shader_key(&programs::CLIPPING_MASK, uniforms, ProjectionVariant::Mercator));
+        if globe {
+            raw.push(cx.shader_key(&programs::CLIPPING_MASK, uniforms, ProjectionVariant::Globe));
+        }
+    }
+    #[cfg(feature = "globe")]
+    if globe {
+        raw.push(cx.shader_key(&programs::GLOBE_DEPTH, uniforms, ProjectionVariant::Globe));
+    }
+    #[cfg(feature = "sky")]
+    if style.sky().is_some() {
+        raw.push(cx.shader_key(&programs::SKY, uniforms, ProjectionVariant::Mercator));
+        if globe {
+            raw.push(cx.shader_key(&programs::ATMOSPHERE, uniforms, ProjectionVariant::Globe));
+        }
+    }
+    #[cfg(feature = "terrain")]
+    if terrain {
+        raw.push(cx.shader_key(&crate::render::terrain::programs::TERRAIN, uniforms, frame_variant));
+        raw.push(cx.shader_key(&crate::render::terrain::programs::TERRAIN_DEPTH, uniforms, frame_variant));
+        if light_shadows || ground_lighting {
+            let mut key = cx.shader_key(&crate::render::terrain::programs::TERRAIN, uniforms, frame_variant);
+            #[cfg(feature = "shadows")]
+            if light_shadows {
+                key = key.with_define(
+                    crate::render::terrain::programs::TERRAIN.define(crate::render::shadow::SHADOWS_DEFINE),
+                );
+            }
+            if ground_lighting {
+                key = key.with_define(
+                    crate::render::terrain::programs::TERRAIN.define(crate::render::terrain::programs::LIGHTING_DEFINE),
+                );
+            }
+            raw.push(key);
+        }
+    }
+    #[cfg(feature = "shadows")]
+    if light_shadows && !terrain {
+        raw.push(cx.shader_key(&crate::render::shadow::programs::GROUND_SHADOW, uniforms, frame_variant));
+    }
+    if style.sources().iter().any(|s| s.info().name() == "video") {
+        raw.push(cx.shader_key(&programs::VIDEO_FRAME, uniforms, frame_variant));
+    }
+
+    let mut seen = HashSet::default();
+    raw.into_iter().filter(|k| seen.insert(mln_gfx::precompiled::variant_hash(k))).collect()
 }

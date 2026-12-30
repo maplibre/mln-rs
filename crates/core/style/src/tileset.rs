@@ -1,4 +1,4 @@
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, mln_wire::Wire)]
 pub enum Scheme {
     #[default]
     Xyz,
@@ -18,7 +18,7 @@ pub enum RasterEncoding {
     Custom { red_factor: f32, green_factor: f32, blue_factor: f32, base_shift: f32 },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, mln_wire::Wire)]
 pub enum VectorEncoding {
     /// Mapbox Vector Tiles (MVT)
     Mapbox,
@@ -28,7 +28,7 @@ pub enum VectorEncoding {
 
 /// A source's TileJSON. TileJSON also includes center and zoom, which the
 /// renderer doesn't use.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, mln_wire::Wire)]
 pub struct Tileset {
     pub tiles: Vec<String>,
     pub zoom_range: crate::range::Range<u8>,
@@ -71,7 +71,7 @@ impl Default for Tileset {
 
 /// A tileset's members as a TileJSON document or a style source lists them, each optional, so
 /// that a style source's members can win over those of the TileJSON at its URL.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, mln_wire::Wire)]
 pub struct PartialTileset {
     pub tiles: Option<Vec<String>>,
     pub min_zoom: Option<u8>,

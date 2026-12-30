@@ -1,0 +1,26 @@
+[package]
+name = "mln-rs-style-compiler"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Prototype ahead-of-time MapLibre style compiler for mln-rs"
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[[bin]]
+name = "mln-stylec"
+path = "src/main.rs"
+
+[dependencies]
+brotli.workspace = true
+mln_builtins = { workspace = true, default-features = true }
+mln_engine = { workspace = true, features = ["full-subsystems", "mlt", "testing"] }
+mln_gfx = { workspace = true, features = ["wgsl", "msl", "glsl", "glsl-es", "spirv"] }
+mln_glsl.workspace = true
+mln_style.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

@@ -5,15 +5,21 @@
 // whose program has a block without a buffer, whether or not the shader
 // reads it. A program without a projection declares no projection block.
 
+#[cfg(feature = "builtin-shaders")]
 use mln_gfx::gpu::ShaderKey;
 use mln_gfx::shaders::bindings::{BlockBinding, BufferBinding};
 use mln_gfx::shaders::block::UniformBlock;
+#[cfg(feature = "builtin-shaders")]
 use mln_gfx::shaders::glsl;
 use mln_gfx::shaders::layer_ubo::ProjectionUBO;
 use mln_gfx::shaders::program::{BufferKind, PROJECTION, Program, Projection};
+#[cfg(feature = "builtin-shaders")]
 use mln_gfx::shaders::source::GlslEsSource;
 
-use super::declarations::{self, Stage};
+use super::declarations;
+#[cfg(feature = "builtin-shaders")]
+use super::declarations::Stage;
+#[cfg(feature = "builtin-shaders")]
 use super::prelude;
 
 /// How a GL context passes uniform and storage blocks to shaders.
@@ -56,6 +62,7 @@ pub(crate) fn element_stride(element_size: usize, alignment: usize) -> Result<us
 /// reads of the program, and the stage. GL binds windows of storage buffers
 /// at multiples of `alignment` bytes. Fails where the program has what GL ES
 /// can't declare ([`declarations::program`]).
+#[cfg(feature = "builtin-shaders")]
 pub(crate) fn compose(
     source: &GlslEsSource,
     key: &ShaderKey,
@@ -84,6 +91,7 @@ pub(crate) fn compose(
 }
 
 /// The extension that `samplerExternalOES` is GLSL ES 3.00's with.
+#[cfg(feature = "builtin-shaders")]
 const EXTERNAL_EXTENSION: &str = "#extension GL_OES_EGL_image_external_essl3 : require\n";
 
 /// Where a uniform block of a program's GLSL binds.

@@ -16,7 +16,7 @@ use mln_gfx::types::{
 use mln_gfx::util_hash::HashMap;
 use mln_gfx::webgpu::declaration::{BindingKind, DrawIndex, LayoutEntry};
 
-use crate::shaders::declaration::{BUFFER_GROUP, Declaration, TEXTURE_GROUP};
+use crate::shaders::declaration::{BUFFER_GROUP, BindingLayout, TEXTURE_GROUP};
 
 /// Reports allocation failure first because using a resource that failed
 /// to allocate can also trigger a validation error.
@@ -220,7 +220,7 @@ impl ShaderProgram {
         vertex_source: &str,
         fragment_source: &str,
         program: &'static Program,
-        declaration: Declaration,
+        declaration: BindingLayout,
     ) -> Result<Self, GpuError> {
         let name = program.name;
         let create_module = |stage: &str, source: &str| -> Result<wgpu::ShaderModule, GpuError> {
@@ -450,6 +450,7 @@ impl ShaderProgram {
 /// Compiles the program of `key` from `source`: the common prelude, the
 /// declarations of the key's variant ([`Declaration`]), the program's own
 /// prelude and each stage, preprocessed with the key's defines.
+#[cfg(feature = "builtin-shaders")]
 pub(crate) fn compile(
     device: &wgpu::Device,
     index_layout: &wgpu::BindGroupLayout,
@@ -457,7 +458,27 @@ pub(crate) fn compile(
     source: &'static WgslSource,
 ) -> Result<ShaderProgram, GpuError> {
     let shader = mln_gfx::webgpu::specialize(key, source, false)?;
-    ShaderProgram::new(device, index_layout, &shader.vertex, &shader.fragment, key.program(), shader.declaration)
+    let layout = BindingLayout {
+        reads: shader.declaration.reads,
+        buffers: shader.declaration.buffers,
+        textures: shader.declaration.textures,
+        index: shader.declaration.index,
+    };
+    ShaderProgram::new(device, index_layout, &shader.vertex, &shader.fragment, key.program(), layout)
+}
+
+#[cfg(not(feature = "builtin-shaders"))]
+pub(crate) fn compile(
+    _device: &wgpu::Device,
+    _index_layout: &wgpu::BindGroupLayout,
+    key: &ShaderKey,
+    _source: &'static WgslSource,
+) -> Result<ShaderProgram, GpuError> {
+    Err(GpuError::Unsupported(format!(
+        "shader {} (hash {:#034x}) was not found in the precompiled WGSL table and builtin-shaders is disabled",
+        key.program().name,
+        mln_gfx::precompiled::variant_hash(key)
+    )))
 }
 
 fn layout_entry(entry: &LayoutEntry) -> wgpu::BindGroupLayoutEntry {

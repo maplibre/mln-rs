@@ -165,6 +165,11 @@ impl StyleRegistry {
         self.source_types.get(name).map(|source_type| &**source_type)
     }
 
+    #[must_use]
+    pub(crate) fn source_type_arc(&self, name: &str) -> Option<Arc<dyn ErasedStyleSourceType>> {
+        self.source_types.get(name).cloned()
+    }
+
     /// The source types, in name order.
     pub fn source_types(&self) -> impl Iterator<Item = Arc<dyn ErasedStyleSourceType>> + '_ {
         self.source_types.values().cloned()

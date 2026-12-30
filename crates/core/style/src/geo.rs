@@ -168,7 +168,7 @@ impl UnwrappedLatLng {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, mln_wire::Wire)]
 pub struct LatLngBounds {
     sw: LatLng,
     ne: LatLng,

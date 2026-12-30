@@ -979,16 +979,32 @@ impl View {
     // MARK: - Projection
 
     /// 0 is flat, 1 is the globe, in between is the transition.
+    #[inline]
     #[must_use]
     pub(crate) fn projection_transition(&self) -> f64 {
-        self.params().projection.globe_transition()
+        #[cfg(feature = "globe")]
+        {
+            self.params().projection.globe_transition()
+        }
+        #[cfg(not(feature = "globe"))]
+        {
+            0.0
+        }
     }
 
     /// Whether the view draws the globe, also while it hands over to or from
     /// Mercator.
+    #[inline]
     #[must_use]
     pub fn is_globe(&self) -> bool {
-        self.params().projection.globe_transition() > 0.0
+        #[cfg(feature = "globe")]
+        {
+            self.params().projection.globe_transition() > 0.0
+        }
+        #[cfg(not(feature = "globe"))]
+        {
+            false
+        }
     }
 
     /// The globe while [`is_globe`](Self::is_globe), Mercator otherwise.

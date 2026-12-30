@@ -4,12 +4,18 @@
 // (`declarations`). Its vertex buffers bind after those
 // (`first_vertex_buffer`), one at each index.
 
+#[cfg(feature = "builtin-shaders")]
 use mln_gfx::gpu::GpuError;
 use mln_gfx::shaders::bindings::{BufferBinding, GLOBAL_INDEX_ID};
-use mln_gfx::shaders::program::{Program, Stage};
+use mln_gfx::shaders::program::Program;
+#[cfg(feature = "builtin-shaders")]
+use mln_gfx::shaders::program::Stage;
+#[cfg(feature = "builtin-shaders")]
 use mln_gfx::shaders::source::MslSource;
 
+#[cfg(feature = "builtin-shaders")]
 use super::declarations::{self, FRAGMENT_BINDINGS, VERTEX_BINDINGS};
+#[cfg(feature = "builtin-shaders")]
 use super::prelude::{HEADER, PRELUDE};
 
 /// The MSL that `program`'s library compiles from, whose MSL `source` is:
@@ -18,6 +24,7 @@ use super::prelude::{HEADER, PRELUDE};
 /// stage reads in place of the stage's placeholder. Fails where the source
 /// doesn't name the placeholder of each of its main functions once, or where
 /// the program declares what MSL can't read.
+#[cfg(feature = "builtin-shaders")]
 pub(crate) fn compose(source: &MslSource, program: &Program) -> Result<String, GpuError> {
     let mut text = source.source.to_owned();
     let stages = [

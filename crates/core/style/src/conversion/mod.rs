@@ -11,6 +11,7 @@
 //! `property::convert::convert_property_value::<T>(value, error,
 //! options, functions)`.
 
+#[cfg(feature = "style-json")]
 pub(crate) mod borrowed;
 pub(crate) mod constant;
 mod convertible;

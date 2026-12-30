@@ -3373,6 +3373,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "mln-rs-style-compiler"
+version = "0.0.28"
+dependencies = [
+ "brotli",
+ "mln-rs-builtins",
+ "mln-rs-engine",
+ "mln-rs-gfx",
+ "mln-rs-glsl",
+ "mln-rs-style",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "mln-rs-style-derive"
 version = "0.0.28"
 dependencies = [

@@ -15,7 +15,9 @@ use mln_style::subdivision_granularity::SubdivisionGranularitySetting;
 use mln_wire::payload::Payload;
 
 use crate::layer::layer_drawing::ChangedBuckets;
-use crate::layer::tile_layout::{Dependencies, LayoutParams};
+use crate::layer::tile_layout::Dependencies;
+#[cfg(feature = "vector-layout")]
+use crate::layer::tile_layout::LayoutParams;
 use crate::log_target;
 use crate::render::orchestrator::drop_on_workers;
 use crate::source::erased::ErasedOrigin;
@@ -25,16 +27,18 @@ use crate::tile::TileData;
 use crate::tile_store::contents::{Answer, Contents, GeometryContents, release};
 use crate::tile_store::dem::DemContents;
 use crate::tile_store::loading::{LoadStatus, StandIn};
+#[cfg(feature = "vector-layout")]
+use crate::tile_store::pipeline::{AuxSnapshot, Layout};
 use crate::tile_store::pipeline::{
-    AuxSnapshot, DecodeWork, DependencyWait, InFlight, Layout, LayoutWork, LoadedGeometry, Pipeline, ResolvedAuxTile,
-    Resume, Running, Waiting, outdated_by,
+    DecodeWork, DependencyWait, InFlight, LayoutWork, LoadedGeometry, Pipeline, ResolvedAuxTile, Resume, Running,
+    Waiting, outdated_by,
 };
 use crate::tile_store::raster::RasterContents;
 use crate::tile_store::store::{SourceInfo, StoreContext};
 use crate::tile_store::tile::{Shown, Tile, TileNecessity, TileOperation};
-use crate::worker::job::{
-    AuxTileInput, DataInput, DataKey, Job, JobId, JobResult, LayoutJob, LayoutOutput, Run, SourceStyle, TileKey,
-};
+#[cfg(feature = "vector-layout")]
+use crate::worker::job::{AuxTileInput, DataInput, LayoutJob};
+use crate::worker::job::{DataKey, Job, JobId, JobResult, LayoutOutput, Run, SourceStyle, TileKey};
 use crate::worker::tile_workers::{InlineWorkers, Lane, ReplyBody};
 
 /// Upload budget weight assigned to one decoded raster or DEM tile.
@@ -613,69 +617,78 @@ impl<'a> TileMut<'a> {
         let tile = self.source.tile_key(self.tile);
         let (lane, id, job, superseded) = match &mut self.tile.pipeline {
             Pipeline::Layout(layout) => {
-                let layout: &mut Layout = layout;
-                let (Some(data), Some(style)) = (&layout.data, &layout.style) else {
-                    return None;
-                };
-                if !matches!(layout.work, LayoutWork::Queued | LayoutWork::Ready(_)) {
+                #[cfg(not(feature = "vector-layout"))]
+                {
+                    let _ = (layout, aux_tiles);
                     return None;
                 }
-                let (lane, cached) = if inline { (Lane(0), false) } else { self.store.jobs.place(data.key, false)? };
-                let shown = self.tile.shown.as_ref();
-                let (known, answer, images) = match std::mem::replace(&mut layout.work, LayoutWork::Queued) {
-                    LayoutWork::Ready(Resume { known, answer, images }) => (Some(known), answer, images),
-                    // A first try starts with the answer the tile shows,
-                    // unless it is outdated.
-                    LayoutWork::Idle
-                    | LayoutWork::Queued
-                    | LayoutWork::Running(_)
-                    | LayoutWork::Superseded { .. }
-                    | LayoutWork::Waiting(_) => {
-                        let answer = shown
-                            .filter(|shown| !shown.answer_outdated)
-                            .and_then(|shown| shown.contents.geometry())
-                            .filter(|contents| !contents.answer.atlas_overflowed)
-                            .map_or_default(|contents| contents.answer.clone());
-                        (None, answer, Arc::clone(self.store.images.available_images()))
+                #[cfg(feature = "vector-layout")]
+                {
+                    let layout: &mut Layout = layout;
+                    let (Some(data), Some(style)) = (&layout.data, &layout.style) else {
+                        return None;
+                    };
+                    if !matches!(layout.work, LayoutWork::Queued | LayoutWork::Ready(_)) {
+                        return None;
                     }
-                };
-                let input = if cached {
-                    DataInput::Cached(data.key)
-                } else {
-                    DataInput::Full { key: data.key, data: Some(data.data.clone()) }
-                };
-                layout.last_aux.clear();
-                let mut job_aux_tiles = Vec::with_capacity(aux_tiles.len());
-                let mut aux_keys = Vec::with_capacity(aux_tiles.len());
-                for aux in aux_tiles {
-                    layout.last_aux.push(AuxSnapshot {
-                        source: aux.source,
-                        data_key: aux.data.as_ref().map(|loaded| loaded.key),
-                        known_empty: aux.known_empty,
+                    let (lane, cached) =
+                        if inline { (Lane(0), false) } else { self.store.jobs.place(data.key, false)? };
+                    let shown = self.tile.shown.as_ref();
+                    let (known, answer, images) = match std::mem::replace(&mut layout.work, LayoutWork::Queued) {
+                        LayoutWork::Ready(Resume { known, answer, images }) => (Some(known), answer, images),
+                        // A first try starts with the answer the tile shows,
+                        // unless it is outdated.
+                        LayoutWork::Idle
+                        | LayoutWork::Queued
+                        | LayoutWork::Running(_)
+                        | LayoutWork::Superseded { .. }
+                        | LayoutWork::Waiting(_) => {
+                            let answer = shown
+                                .filter(|shown| !shown.answer_outdated)
+                                .and_then(|shown| shown.contents.geometry())
+                                .filter(|contents| !contents.answer.atlas_overflowed)
+                                .map_or_default(|contents| contents.answer.clone());
+                            (None, answer, Arc::clone(self.store.images.available_images()))
+                        }
+                    };
+                    let input = if cached {
+                        DataInput::Cached(data.key)
+                    } else {
+                        DataInput::Full { key: data.key, data: Some(data.data.clone()) }
+                    };
+                    layout.last_aux.clear();
+                    let mut job_aux_tiles = Vec::with_capacity(aux_tiles.len());
+                    let mut aux_keys = Vec::with_capacity(aux_tiles.len());
+                    for aux in aux_tiles {
+                        layout.last_aux.push(AuxSnapshot {
+                            source: aux.source,
+                            data_key: aux.data.as_ref().map(|loaded| loaded.key),
+                            known_empty: aux.known_empty,
+                        });
+                        if let Some(loaded) = &aux.data {
+                            aux_keys.push(loaded.key);
+                            let aux_input = if !inline && self.store.jobs.is_cached_on(loaded.key, lane) {
+                                DataInput::Cached(loaded.key)
+                            } else {
+                                DataInput::Full { key: loaded.key, data: Some(loaded.data.clone()) }
+                            };
+                            job_aux_tiles.push(AuxTileInput { source: aux.source, data: aux_input });
+                        }
+                    }
+                    let job = Job::Layout(LayoutJob {
+                        style: Arc::clone(style),
+                        available_images: Arc::clone(&images),
+                        data: input,
+                        aux_tiles: job_aux_tiles,
+                        params: LayoutParams { first_load: shown.is_none(), ..layout.params },
+                        resolved: Arc::clone(&answer.resolved),
                     });
-                    if let Some(loaded) = &aux.data {
-                        aux_keys.push(loaded.key);
-                        let aux_input = if !inline && self.store.jobs.is_cached_on(loaded.key, lane) {
-                            DataInput::Cached(loaded.key)
-                        } else {
-                            DataInput::Full { key: loaded.key, data: Some(loaded.data.clone()) }
-                        };
-                        job_aux_tiles.push(AuxTileInput { source: aux.source, data: aux_input });
-                    }
+                    let id = JobId::Tile { tile, generation: layout.generation };
+                    let superseded = Arc::new(AtomicBool::new(false));
+                    let in_flight = InFlight { id, lane, superseded: Arc::clone(&superseded) };
+                    layout.work = LayoutWork::Running(Running { job: in_flight, known, answer, images, aux_keys });
+                    (lane, id, job, superseded)
                 }
-                let job = Job::Layout(LayoutJob {
-                    style: Arc::clone(style),
-                    available_images: Arc::clone(&images),
-                    data: input,
-                    aux_tiles: job_aux_tiles,
-                    params: LayoutParams { first_load: shown.is_none(), ..layout.params },
-                    resolved: Arc::clone(&answer.resolved),
-                });
-                let id = JobId::Tile { tile, generation: layout.generation };
-                let superseded = Arc::new(AtomicBool::new(false));
-                let in_flight = InFlight { id, lane, superseded: Arc::clone(&superseded) };
-                layout.work = LayoutWork::Running(Running { job: in_flight, known, answer, images, aux_keys });
-                (lane, id, job, superseded)
             }
             Pipeline::Decode(decode) => {
                 let DecodeWork::Queued(image) = &decode.work else {

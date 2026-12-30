@@ -17,7 +17,7 @@ pub(crate) mod builtin;
 use std::borrow::Cow;
 use std::sync::{Arc, LazyLock};
 
-pub use self::builtin::register_builtin_functions;
+pub use self::builtin::{register_builtin_functions, register_builtin_functions_where};
 use crate::color::Color;
 use crate::expression::parse::is_special_form;
 use crate::expression::type_::Type;

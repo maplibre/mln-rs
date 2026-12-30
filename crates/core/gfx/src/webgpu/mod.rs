@@ -2,18 +2,27 @@
 pub mod bundles;
 pub mod declaration;
 pub mod mipmaps;
+#[cfg(feature = "wgsl")]
 mod prelude;
+#[cfg(feature = "wgsl")]
 mod wgsl_preprocessor;
 
+#[cfg(feature = "wgsl")]
 use declaration::Declaration;
+#[cfg(feature = "wgsl")]
 pub use prelude::PRELUDE;
+#[cfg(feature = "wgsl")]
 use wgsl_preprocessor::preprocess_wgsl;
 
+#[cfg(feature = "wgsl")]
 use crate::gpu::{GpuError, ShaderKey};
+#[cfg(feature = "wgsl")]
 use crate::shaders::source::WgslSource;
+#[cfg(feature = "wgsl")]
 use crate::util_hash::HashMap;
 
 /// Both stages and their bind group layouts, specialized for a shader variant.
+#[cfg(feature = "wgsl")]
 pub struct Shader {
     pub vertex: String,
     pub fragment: String,
@@ -21,6 +30,7 @@ pub struct Shader {
 }
 
 /// Expands the program's WGSL with the variant's declarations and defines.
+#[cfg(feature = "wgsl")]
 pub fn specialize(key: &ShaderKey, source: &WgslSource, immediates: bool) -> Result<Shader, GpuError> {
     let declaration = Declaration::new(key, immediates)?;
     // The common prelude goes through the preprocessor with the program, so

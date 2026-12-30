@@ -43,7 +43,7 @@ pub type RasterSourceType = TilesetSourceType<RasterKind>;
 pub type RasterDemSourceType = TilesetSourceType<RasterDemKind>;
 
 /// A tileset source's options.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, mln_wire::Wire)]
 pub struct TilesetSourceOptions {
     /// The URL of the source's TileJSON.
     pub url: Option<String>,
@@ -166,6 +166,14 @@ impl<K: TilesetKind> StyleSourceType for TilesetSourceType<K> {
                 None
             }
         }
+    }
+
+    fn write_options(options: &Self::Options, w: &mut mln_wire::Writer<'_>) {
+        mln_wire::Wire::write(options, w);
+    }
+
+    fn read_options(r: &mut mln_wire::Reader<'_>) -> Option<Self::Options> {
+        mln_wire::Wire::read(r)
     }
 
     fn serialize(options: &TilesetSourceOptions, out: &mut JsonObject) {

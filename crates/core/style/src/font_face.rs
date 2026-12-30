@@ -100,7 +100,7 @@ fn color_to_srgba8(color: Color) -> [u8; 4] {
 /// A font file that draws a `text-font` name's characters in `ranges`, from
 /// a style's `font-faces` or an app's fallback faces. A fallback face has no
 /// name: every font stack uses it after the faces that name one of its fonts.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, mln_wire::Wire)]
 pub struct FontFace {
     /// The `text-font` name it draws, or "" for a fallback.
     pub name: String,

@@ -425,14 +425,22 @@ impl ViewProjection {
 
     /// 0 on a flat map, 1 on the globe, and in between during the transition
     /// between them.
+    #[inline]
     #[must_use]
     pub(crate) fn globe_transition(&self) -> f64 {
-        let share = || self.transition.clamp(0.0, 1.0);
-        match (self.from.is_spherical(), self.to.is_spherical()) {
-            (true, false) => 1.0 - share(),
-            (false, true) => share(),
-            (true, true) => 1.0,
-            (false, false) => 0.0,
+        #[cfg(feature = "globe")]
+        {
+            let share = || self.transition.clamp(0.0, 1.0);
+            match (self.from.is_spherical(), self.to.is_spherical()) {
+                (true, false) => 1.0 - share(),
+                (false, true) => share(),
+                (true, true) => 1.0,
+                (false, false) => 0.0,
+            }
+        }
+        #[cfg(not(feature = "globe"))]
+        {
+            0.0
         }
     }
 }

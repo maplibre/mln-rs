@@ -227,12 +227,12 @@ fn default_pool_threads(parallelism: NonZeroUsize) -> usize {
     n - (n / 2).min(2)
 }
 
-#[cfg(not(target_family = "wasm"))]
+#[cfg(not(all(feature = "text", target_family = "wasm")))]
 fn default_font_face_engine() -> Arc<dyn FontFaceEngine> {
     crate::text::font_face_engine::default_engine()
 }
 
-#[cfg(target_family = "wasm")]
+#[cfg(all(feature = "text", target_family = "wasm"))]
 fn default_font_face_engine() -> Arc<dyn FontFaceEngine> {
     Arc::new(crate::web::shaper::ShaperModuleEngine)
 }

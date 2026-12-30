@@ -39,8 +39,11 @@ use crate::render::orchestrator::drop_on_workers;
 use crate::render::tile::ViewPlace;
 use crate::source::source_state::SourceFeatureState;
 use crate::text::atlas::ImagePositions;
-use crate::text::glyph::{GlyphID, GlyphPositions, color_scales};
+#[cfg(feature = "text")]
+use crate::text::glyph::{GlyphID, color_scales};
+use crate::text::glyph::GlyphPositions;
 use crate::text::glyph_store::{GlyphRanges, ShapeResults};
+#[cfg(feature = "text")]
 use crate::text::tagged_string::font_stack_hash;
 use crate::tile::feature::Feature;
 use crate::tile::{DataTileID, OverscaledTileID};
@@ -327,47 +330,53 @@ impl Answer {
         let resolved = &*self.resolved;
         let atlases = self.atlases.as_ref()?;
 
-        let mut shaping = ShapeResults::new();
-        let mut glyphs = GlyphPositions::new();
-        let mut keep = |stack, id: GlyphID, mask| {
-            if let Some(&pos) = resolved.glyphs.glyphs.get(&stack).and_then(|map| map.get(&id)) {
-                glyphs.glyphs.entry(stack).or_default().insert(id, pos);
-            } else if let Some(positions) = resolved.glyphs.color.get(&stack) {
-                for scale in color_scales(mask) {
-                    if let Some(&pos) = positions.get(&(id, scale)) {
-                        glyphs.color.entry(stack).or_default().insert((id, scale), pos);
+        #[cfg(feature = "text")]
+        let (glyphs, shaping) = {
+            let mut shaping = ShapeResults::new();
+            let mut glyphs = GlyphPositions::new();
+            let mut keep = |stack, id: GlyphID, mask| {
+                if let Some(&pos) = resolved.glyphs.glyphs.get(&stack).and_then(|map| map.get(&id)) {
+                    glyphs.glyphs.entry(stack).or_default().insert(id, pos);
+                } else if let Some(positions) = resolved.glyphs.color.get(&stack) {
+                    for scale in color_scales(mask) {
+                        if let Some(&pos) = positions.get(&(id, scale)) {
+                            glyphs.color.entry(stack).or_default().insert((id, scale), pos);
+                        }
                     }
                 }
-            }
-        };
-        for (&stack, request) in &deps.glyphs.glyphs {
-            for (&id, &mask) in &request.ids {
-                keep(stack, id, mask);
-            }
-        }
-        for (font_stack, types) in &deps.glyphs.shapes {
-            let Some(shaped) = resolved.shaping.get(font_stack) else {
-                continue;
             };
-            let stack_hash = font_stack_hash(font_stack);
-            for (key, texts) in types {
-                let Some(shaped) = shaped.get(key) else {
+            for (&stack, request) in &deps.glyphs.glyphs {
+                for (&id, &mask) in &request.ids {
+                    keep(stack, id, mask);
+                }
+            }
+            for (font_stack, types) in &deps.glyphs.shapes {
+                let Some(shaped) = resolved.shaping.get(font_stack) else {
                     continue;
                 };
-                for (text, demand) in texts {
-                    if let Some(result) = shaped.get(text) {
-                        let kept = shaping.entry(font_stack.clone()).or_default().entry(key.clone()).or_default();
-                        kept.insert(text.clone(), Arc::clone(result));
-                        for &(palette, scale_mask) in demand.requests() {
-                            let stack = palette.stack(stack_hash);
-                            for glyph in &result.glyphs {
-                                keep(stack, glyph.id, scale_mask);
+                let stack_hash = font_stack_hash(font_stack);
+                for (key, texts) in types {
+                    let Some(shaped) = shaped.get(key) else {
+                        continue;
+                    };
+                    for (text, demand) in texts {
+                        if let Some(result) = shaped.get(text) {
+                            let kept = shaping.entry(font_stack.clone()).or_default().entry(key.clone()).or_default();
+                            kept.insert(text.clone(), Arc::clone(result));
+                            for &(palette, scale_mask) in demand.requests() {
+                                let stack = palette.stack(stack_hash);
+                                for glyph in &result.glyphs {
+                                    keep(stack, glyph.id, scale_mask);
+                                }
                             }
                         }
                     }
                 }
             }
-        }
+            (glyphs, shaping)
+        };
+        #[cfg(not(feature = "text"))]
+        let (glyphs, shaping) = (GlyphPositions::new(), ShapeResults::new());
         let images_of = |positions: &ImagePositions, kind: ImageType| -> ImagePositions {
             positions
                 .iter()
@@ -398,11 +407,17 @@ impl Answer {
             positions.glyphs.values().map(BTreeMap::len).sum::<usize>()
                 + positions.color.values().map(BTreeMap::len).sum::<usize>()
         };
-        let shaping_count = |shaping: &ShapeResults| {
-            shaping.values().flat_map(|types| types.values()).map(BTreeMap::len).sum::<usize>()
+        #[cfg(feature = "text")]
+        let shaping_unchanged = {
+            let shaping_count = |shaping: &ShapeResults| {
+                shaping.values().flat_map(|types| types.values()).map(BTreeMap::len).sum::<usize>()
+            };
+            shaping_count(&shaping) == shaping_count(&resolved.shaping)
         };
+        #[cfg(not(feature = "text"))]
+        let shaping_unchanged = true;
         if glyph_count(&glyphs) == glyph_count(&resolved.glyphs)
-            && shaping_count(&shaping) == shaping_count(&resolved.shaping)
+            && shaping_unchanged
             && icons.len() == resolved.icons.len()
             && patterns.len() == resolved.patterns.len()
             && missing_images.len() == resolved.missing_images.len()

@@ -123,7 +123,7 @@ impl MapProjection {
 /// `identity` and custom namespaced projections (`EPSG:3413`,
 /// `org.maplibre.mlnrs.plugin.planar`, ...) are accepted as plain constant names only,
 /// never inside transitions or expressions.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, mln_wire::Wire)]
 pub struct Projection {
     kind: PropertyValue<ProjectionDefinition>,
 }

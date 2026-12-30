@@ -24,6 +24,7 @@ layers = [
   "layer-color-relief",
   "layer-fill",
   "layer-fill-extrusion",
+  "fill-extrusion-roof",
   "layer-heatmap",
   "layer-hillshade",
   "layer-line",
@@ -35,11 +36,12 @@ layer-circle = []
 layer-color-relief = ["dep:half"]
 layer-fill = ["dep:earcut"]
 layer-fill-extrusion = ["dep:earcut"]
+fill-extrusion-roof = []
 layer-heatmap = ["dep:earcut"]
 layer-hillshade = []
 layer-line = []
 layer-raster = []
-layer-symbol = []
+layer-symbol = ["mln_engine/text"]
 # The style specification's `video` source type and its platform media players
 # (AVFoundation, Media Foundation, GStreamer, Android MediaCodec, OpenHarmony
 # AVCodec, and browser HTMLVideoElement).
@@ -82,9 +84,9 @@ geojson.workspace = true
 glam.workspace = true
 half = { workspace = true, optional = true }
 tracing.workspace = true
-mln_engine.workspace = true
+mln_engine = { package = "mln-rs-engine", path = "../engine", version = "=0.0.28", default-features = false }
 mln_gfx.workspace = true
-mln_style.workspace = true
+mln_style = { package = "mln-rs-style", path = "../style", version = "=0.0.28", default-features = false }
 mln_wire = { workspace = true, features = ["geo-types", "glam", "parking_lot"] }
 parking_lot.workspace = true
 serde_json.workspace = true

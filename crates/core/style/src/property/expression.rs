@@ -72,6 +72,18 @@ impl PropertyExpressionBase {
         );
         let zoom_interpolator = if is_zoom_constant {
             ZoomInterpolator::None
+        } else if let crate::expression::Node::Compiled(id) = expression.node() {
+            match crate::expression::compiled::get(*id).map(|e| e.zoom_curve) {
+                Some(crate::expression::compiled::CompiledZoomCurve::Step(_)) => ZoomInterpolator::Step,
+                Some(c @ crate::expression::compiled::CompiledZoomCurve::Exponential { .. }) => {
+                    c.exponential_interpolator().map_or(ZoomInterpolator::None, ZoomInterpolator::Exponential)
+                }
+                Some(c @ crate::expression::compiled::CompiledZoomCurve::CubicBezier { .. }) => {
+                    c.cubic_bezier_interpolator()
+                        .map_or(ZoomInterpolator::None, |i| ZoomInterpolator::CubicBezier(Arc::new(i)))
+                }
+                _ => ZoomInterpolator::None,
+            }
         } else {
             match find_zoom_curve_checked(expression.as_ref()) {
                 None => ZoomInterpolator::None,
@@ -127,6 +139,11 @@ impl PropertyExpressionBase {
 
     #[must_use]
     pub fn covering_stops(&self, lower: f64, upper: f64) -> Range<f64> {
+        if let crate::expression::Node::Compiled(id) = self.expression.node() {
+            if let Some(entry) = crate::expression::compiled::get(*id) {
+                return entry.zoom_curve.covering_stops(lower, upper);
+            }
+        }
         match self.zoom_curve() {
             None => {
                 debug_assert!(false);
@@ -142,6 +159,11 @@ impl PropertyExpressionBase {
     /// next's. Empty if it has no zoom curve.
     #[must_use]
     pub fn zoom_stops(&self) -> Vec<f64> {
+        if let crate::expression::Node::Compiled(id) = self.expression.node() {
+            if let Some(entry) = crate::expression::compiled::get(*id) {
+                return entry.zoom_curve.stops().to_vec();
+            }
+        }
         match self.zoom_curve() {
             None => Vec::new(),
             Some(ZoomCurve::Interpolate(curve)) => curve.stop_inputs().collect(),

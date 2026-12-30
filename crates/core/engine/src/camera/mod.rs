@@ -51,6 +51,10 @@ pub(crate) mod tile_coordinate;
 mod tile_projector;
 pub mod transform;
 mod transform_state;
+#[cfg(feature = "globe")]
+mod vertical_perspective_projection;
+#[cfg(not(feature = "globe"))]
+#[path = "no_vertical_perspective_projection.rs"]
 mod vertical_perspective_projection;
 mod view;
 

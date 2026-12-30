@@ -248,6 +248,111 @@ impl StyleSourceType for GeoJsonSourceType {
         crate::conversion::source::convert_geojson_source(value, functions, error)
     }
 
+    fn write_options(source: &Self::Options, w: &mut mln_wire::Writer<'_>) {
+        use mln_wire::Wire as _;
+        let o = &source.options;
+        o.minzoom.write(w);
+        o.maxzoom.write(w);
+        o.tile_size.write(w);
+        o.buffer.write(w);
+        o.tolerance.write(w);
+        o.line_metrics.write(w);
+        o.height_mode.write(w);
+        o.cluster.write(w);
+        o.cluster_radius.write(w);
+        o.cluster_max_zoom.write(w);
+        o.cluster_min_points.write(w);
+        (o.cluster_properties.len() as u32).write(w);
+        for (k, (map_expr, reduce_expr)) in &o.cluster_properties {
+            mln_wire::write_str(w, k);
+            mln_wire::shared::write::<crate::wire::SharedExpression>(map_expr, w);
+            mln_wire::shared::write::<crate::wire::SharedExpression>(reduce_expr, w);
+        }
+        o.generate_id.write(w);
+        o.promote_id.write(w);
+        o.filter.write(w);
+        o.synchronous_update.write(w);
+        o.attribution.write(w);
+        source.synchronous_update.write(w);
+        match &source.input {
+            None => 0u8.write(w),
+            Some(GeoJsonInput::Url(url)) => {
+                1u8.write(w);
+                mln_wire::write_str(w, url);
+            }
+            Some(GeoJsonInput::Inline(inline)) => match inline.as_ref() {
+                Ok(gj) => {
+                    2u8.write(w);
+                    mln_wire::write_str(w, &gj.to_string());
+                }
+                Err(msg) => {
+                    3u8.write(w);
+                    mln_wire::write_str(w, msg);
+                }
+            },
+        }
+    }
+
+    fn read_options(r: &mut mln_wire::Reader<'_>) -> Option<Self::Options> {
+        use mln_wire::Wire as _;
+        let minzoom = u8::read(r)?;
+        let maxzoom = u8::read(r)?;
+        let tile_size = u16::read(r)?;
+        let buffer = u16::read(r)?;
+        let tolerance = f64::read(r)?;
+        let line_metrics = bool::read(r)?;
+        let height_mode = Option::<HeightMode>::read(r)?;
+        let cluster = bool::read(r)?;
+        let cluster_radius = u16::read(r)?;
+        let cluster_max_zoom = u8::read(r)?;
+        let cluster_min_points = usize::read(r)?;
+        let prop_len = u32::read(r)? as usize;
+        let mut cluster_properties = ClusterProperties::new();
+        for _ in 0..prop_len {
+            let k = mln_wire::read_str(r)?.to_owned();
+            let map_expr = mln_wire::shared::read::<crate::wire::SharedExpression>(r)?;
+            let reduce_expr = mln_wire::shared::read::<crate::wire::SharedExpression>(r)?;
+            cluster_properties.insert(k, (map_expr, reduce_expr));
+        }
+        let generate_id = bool::read(r)?;
+        let promote_id = Option::<String>::read(r)?;
+        let filter = Option::<Filter>::read(r)?;
+        let opts_sync = bool::read(r)?;
+        let attribution = Option::<String>::read(r)?;
+        let synchronous_update = bool::read(r)?;
+        let input = match u8::read(r)? {
+            0 => None,
+            1 => Some(GeoJsonInput::Url(mln_wire::read_str(r)?.to_owned())),
+            2 => {
+                let s = mln_wire::read_str(r)?;
+                let parsed = s.parse::<GeoJson>().map_err(|e| e.to_string());
+                Some(GeoJsonInput::Inline(Arc::new(parsed)))
+            }
+            3 => Some(GeoJsonInput::Inline(Arc::new(Err(mln_wire::read_str(r)?.to_owned())))),
+            _ => return r.fail("invalid geojson input tag"),
+        };
+        let options = Arc::new(GeoJSONOptions {
+            minzoom,
+            maxzoom,
+            tile_size,
+            buffer,
+            tolerance,
+            line_metrics,
+            height_mode,
+            cluster,
+            cluster_radius,
+            cluster_max_zoom,
+            cluster_min_points,
+            cluster_properties,
+            generate_id,
+            promote_id,
+            filter,
+            synchronous_update: opts_sync,
+            attribution,
+        });
+        Some(GeoJsonSourceOptions { options, input, synchronous_update })
+    }
+
     /// Writes every option, and as `data` the source's URL. A source without
     /// a URL has no `data`, whether its GeoJSON came from its style JSON or
     /// the API, so that reading a source never copies its GeoJSON; adding

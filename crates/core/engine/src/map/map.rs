@@ -1312,6 +1312,36 @@ impl Map {
         let _ = self.set_style_json(json);
     }
 
+    /// Loads a pre-constructed [`Style`] directly, replacing the style and
+    /// cancelling any URL load without JSON parsing.
+    pub fn set_style(&mut self, style: Style) -> Result<(), StyleLoadError> {
+        let events = self.loader.load_style(Arc::new(style));
+        let failure = events.iter().find_map(|event| match event {
+            LoadEvent::Failed(error) => Some(error.clone()),
+            _ => None,
+        });
+        self.handle_load_events(events);
+        match failure {
+            Some(error) => Err(error),
+            None => Ok(()),
+        }
+    }
+
+    /// Decodes and loads a pre-parsed binary `mln_wire` style (produced by
+    /// [`Style::to_wire`]) without JSON or expression parsing.
+    pub fn load_style_wire(&mut self, bytes: &[u8]) -> Result<(), StyleLoadError> {
+        let events = self.loader.load_wire(self.style.registry(), bytes);
+        let failure = events.iter().find_map(|event| match event {
+            LoadEvent::Failed(error) => Some(error.clone()),
+            _ => None,
+        });
+        self.handle_load_events(events);
+        match failure {
+            Some(error) => Err(error),
+            None => Ok(()),
+        }
+    }
+
     /// Fetches and loads the map's style from `url`.
     pub fn set_style_url(&mut self, url: &str) {
         self.load_style_url(url);

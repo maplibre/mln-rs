@@ -18,13 +18,16 @@ use crate::sky::Sky;
 use crate::source::{Source, SourceList};
 use crate::sprite::Sprite;
 use crate::style::edit::Edit;
+#[cfg(feature = "style-json")]
 use crate::style::parse::Parser;
 use crate::terrain::Terrain;
 use crate::{image, log_target, sort};
 
 pub mod diff;
 pub(crate) mod edit;
+#[cfg(feature = "style-json")]
 pub(crate) mod json;
+#[cfg(feature = "style-json")]
 pub(crate) mod parse;
 #[cfg(test)]
 mod tests;
@@ -33,7 +36,7 @@ mod tests;
 /// `zoom`, `bearing`, `pitch` and `roll`. A parsed style sets every member,
 /// to the style spec's default where the document leaves it out; an empty
 /// style sets none.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, mln_wire::Wire)]
 pub struct StyleCamera {
     pub center: Option<LatLng>,
     /// In meters above sea level.
@@ -156,6 +159,14 @@ impl Style {
 
     /// The style that the style document `json` describes, parsed against
     /// `registry`. Fails with why `json` isn't a style.
+    #[cfg(not(feature = "style-json"))]
+    pub fn from_json(_registry: &Arc<StyleRegistry>, _json: &str) -> Result<Style, Error> {
+        Err(Error::unsupported("style-json feature disabled"))
+    }
+
+    /// The style that the style document `json` describes, parsed against
+    /// `registry`. Fails with why `json` isn't a style.
+    #[cfg(feature = "style-json")]
     pub fn from_json(registry: &Arc<StyleRegistry>, json: &str) -> Result<Style, Error> {
         let mut parser = Parser::new(registry);
         parser.parse(json)?;
@@ -224,6 +235,100 @@ impl Style {
         style.glyph_url = Arc::from(parser.glyph_url.as_str());
         style.font_faces = parser.font_faces.take();
         Ok(style)
+    }
+
+    /// Encodes this parsed style into a compact binary `mln_wire` payload so
+    /// a compiled app can load it via [`Style::from_wire`] without JSON or
+    /// expression parsing at runtime.
+    pub fn to_wire(&self) -> Result<Vec<u8>, Error> {
+        let payload = StyleWire {
+            name: self.name.to_string(),
+            default_camera: self.default_camera,
+            sources: self.sources.iter().cloned().collect(),
+            layers: self.layers.iter().map(|l| WireLayer(Arc::clone(l.style()))).collect(),
+            light: (*self.light).clone(),
+            sky: self.sky.as_deref().cloned(),
+            terrain: self.terrain.as_deref().cloned(),
+            projection: (*self.projection).clone(),
+            transition: self.transition,
+            host_transition_settings: self.host_transition_settings,
+            global_state_defaults: (*self.global_state_defaults).clone(),
+            sprites: self.sprites.to_vec(),
+            glyph_url: self.glyph_url.to_string(),
+            font_faces: self.font_faces.as_deref().cloned(),
+        };
+        mln_wire::to_vec(&payload).map_err(|e| Error::invalid_argument(format!("style wire encode: {e}")))
+    }
+
+    /// Decodes a pre-parsed binary style produced by [`Style::to_wire`]
+    /// against `registry`, bypassing JSON and expression parsing.
+    pub fn from_wire(registry: &Arc<StyleRegistry>, bytes: &[u8]) -> Result<Style, Error> {
+        let payload: StyleWire = mln_wire::from_slice_in(bytes, registry.as_ref())
+            .map_err(|e| Error::invalid_argument(format!("style wire decode: {e}")))?;
+        let mut style = Style::new(Arc::clone(registry));
+        style.name = Arc::from(payload.name.as_str());
+        style.default_camera = payload.default_camera;
+        style.transition = payload.transition;
+        style.host_transition_settings = payload.host_transition_settings;
+        style.global_state_defaults = Arc::new(payload.global_state_defaults);
+        style.global_state = Arc::clone(&style.global_state_defaults);
+        let mut sources = SourceList::default();
+        for source in payload.sources {
+            sources.set(source);
+        }
+        style.sources = Arc::new(sources);
+        let global_state = Arc::clone(&style.global_state);
+        let mut layers = LayerList::default();
+        layers.extend(payload.layers.into_iter().map(|WireLayer(erased)| {
+            let mut layer = Layer::from_style(erased, registry);
+            layer.reevaluate_visibility(&global_state);
+            layer
+        }));
+        style.layers = Arc::new(layers);
+        style.light = Arc::new(payload.light);
+        style.sky = payload.sky.map(Arc::new);
+        style.terrain = payload.terrain.map(Arc::new);
+        style.projection = Arc::new(payload.projection);
+        style.capture_projection_global_state(None);
+        style.sprites = Arc::from(payload.sprites);
+        style.glyph_url = Arc::from(payload.glyph_url.as_str());
+        style.font_faces = payload.font_faces.map(Arc::new);
+        Ok(style)
+    }
+
+    #[cfg(not(feature = "style-json"))]
+    pub fn add_layer(&mut self, layer: Layer, before_layer_id: Option<&str>) -> Result<(), Error> {
+        self.apply(Edit::AddLayer { layer, before: before_layer_id.map(str::to_owned) })
+    }
+
+    #[cfg(not(feature = "style-json"))]
+    pub fn move_layer(&mut self, id: &str, before_layer_id: Option<&str>) -> Result<(), Error> {
+        self.apply(Edit::MoveLayer { id: id.to_owned(), before: before_layer_id.map(str::to_owned) })
+    }
+
+    #[cfg(not(feature = "style-json"))]
+    pub fn add_layer_json(&mut self, _json: &str, _before_layer_id: Option<&str>) -> Result<(), Error> {
+        Err(Error::unsupported("style-json feature disabled"))
+    }
+
+    #[cfg(not(feature = "style-json"))]
+    pub fn set_layer_property_json(&mut self, _layer_id: &str, _name: &str, _json: &str) -> Result<(), Error> {
+        Err(Error::unsupported("style-json feature disabled"))
+    }
+
+    #[cfg(not(feature = "style-json"))]
+    pub fn set_root_property_json(&mut self, _name: &str, _json: &str) -> Result<(), Error> {
+        Err(Error::unsupported("style-json feature disabled"))
+    }
+
+    #[cfg(not(feature = "style-json"))]
+    pub fn root_property_json(&self, _name: &str) -> Result<Option<String>, Error> {
+        Err(Error::unsupported("style-json feature disabled"))
+    }
+
+    #[cfg(not(feature = "style-json"))]
+    pub fn set_global_state_property_json(&mut self, _name: &str, _json: &str) -> Result<(), Error> {
+        Err(Error::unsupported("style-json feature disabled"))
     }
 
     #[must_use]
@@ -759,4 +864,25 @@ fn state_values_equal(a: &Value, b: &Value) -> bool {
         }
         _ => a == b,
     }
+}
+
+#[derive(mln_wire::Wire)]
+struct WireLayer(#[wire(with = "mln_wire::shared::ByKey::<crate::wire::SharedLayer>")] Arc<dyn crate::layer::ErasedLayerStyle>);
+
+#[derive(mln_wire::Wire)]
+struct StyleWire {
+    name: String,
+    default_camera: StyleCamera,
+    sources: Vec<Source>,
+    layers: Vec<WireLayer>,
+    light: Light,
+    sky: Option<Sky>,
+    terrain: Option<Terrain>,
+    projection: Projection,
+    transition: PropertyTransition,
+    host_transition_settings: HostTransitionSettings,
+    global_state_defaults: GlobalStateMap,
+    sprites: Vec<Sprite>,
+    glyph_url: String,
+    font_faces: Option<FontFaces>,
 }

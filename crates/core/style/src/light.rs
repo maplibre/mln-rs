@@ -61,7 +61,7 @@ impl LightProperties<PossiblyEvaluated> {
 }
 
 /// The style's light.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, mln_wire::Wire)]
 pub struct Light {
     pub properties: LightProperties,
 }

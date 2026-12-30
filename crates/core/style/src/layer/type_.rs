@@ -654,11 +654,22 @@ impl<T: StyleLayerType> ErasedLayerStyle for LayerStyle<T> {
     }
 
     fn property(&self, name: &str) -> StyleProperty {
-        table::property(self, name)
+        #[cfg(feature = "style-json")]
+        {
+            table::property(self, name)
+        }
+        #[cfg(not(feature = "style-json"))]
+        {
+            let _ = name;
+            StyleProperty::default()
+        }
     }
 
     fn serialize_properties(&self, out: &mut ValueObject) {
+        #[cfg(feature = "style-json")]
         table::serialize_properties(self, out);
+        #[cfg(not(feature = "style-json"))]
+        let _ = out;
     }
 
     fn copy_without_paint(&self, id: &str) -> Arc<dyn ErasedLayerStyle> {
@@ -783,11 +794,19 @@ impl<T: StyleLayerType> ErasedStyleLayerType for LayerTypeEntry<T> {
         value: &Convertible<'_>,
         functions: &Arc<Functions>,
     ) -> Result<(), SetPropertyError> {
-        let mut slot = LayerStyle::<T>::slot(style);
-        if slot.get().is_none() {
-            return Err(SetPropertyError::Unknown);
+        #[cfg(feature = "style-json")]
+        {
+            let mut slot = LayerStyle::<T>::slot(style);
+            if slot.get().is_none() {
+                return Err(SetPropertyError::Unknown);
+            }
+            table::set_property(&mut slot, name, scope, value, functions)
         }
-        table::set_property(&mut slot, name, scope, value, functions)
+        #[cfg(not(feature = "style-json"))]
+        {
+            let _ = (style, name, scope, value, functions);
+            Err(SetPropertyError::Unknown)
+        }
     }
 
     fn mutate_base(&self, style: &mut Arc<dyn ErasedLayerStyle>, f: &mut dyn FnMut(&mut LayerBase)) {

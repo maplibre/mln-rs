@@ -16,13 +16,15 @@ name = "mln_wgpu"
 doctest = false
 
 [features]
+default = ["builtin-shaders"]
+builtin-shaders = ["mln_gfx/wgsl"]
 # `bench`, how much work the GPU's pipeline ran, which the benchmarks
 # (tools/bench) count. Not API: hidden from the documentation.
 bench = []
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 tracing.workspace = true
-mln_gfx = { workspace = true, features = ["wgsl"] }
+mln_gfx = { workspace = true, features = ["webgpu-runtime"] }
 parking_lot.workspace = true
 pollster.workspace = true
 wgpu = { workspace = true, features = ["naga-ir"] }

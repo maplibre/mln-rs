@@ -52,7 +52,7 @@ impl SkyProperties<PossiblyEvaluated> {
 }
 
 /// The style's sky.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, mln_wire::Wire)]
 pub struct Sky {
     pub properties: SkyProperties,
 }

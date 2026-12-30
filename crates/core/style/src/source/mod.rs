@@ -85,6 +85,16 @@ pub trait StyleSourceType: Sized + Send + Sync + 'static {
     /// source of the same options from them. A type that style JSON can't
     /// create writes nothing.
     fn serialize(_options: &Self::Options, _out: &mut JsonObject) {}
+
+    /// Writes `options` to `w` for pre-parsed binary style loading.
+    fn write_options(_options: &Self::Options, w: &mut mln_wire::Writer<'_>) {
+        w.fail(format!("source type '{}' has no wire encoding", Self::INFO.name()));
+    }
+
+    /// Reads options written by [`write_options`](Self::write_options).
+    fn read_options(r: &mut mln_wire::Reader<'_>) -> Option<Self::Options> {
+        r.fail("source type has no wire encoding")
+    }
 }
 
 /// A JSON object, as [`Source::serialize`] writes one.
@@ -104,7 +114,7 @@ fn warn_if_overscale_factor_caps_prefetch_delta(overscale: Option<u8>, prefetch:
 }
 
 /// The members every source has, which tune how its tiles load.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, mln_wire::Wire)]
 pub struct SourceCommon {
     /// How many zoom levels below the ideal ones to load tiles of first;
     /// `None` uses the map's.
@@ -178,6 +188,9 @@ pub trait ErasedSource: Any + Send + Sync {
 
     /// Writes the source's style JSON members to `out`, `type` included.
     fn serialize(&self, out: &mut JsonObject);
+
+    /// Writes this source's options to `w`.
+    fn write_wire(&self, w: &mut mln_wire::Writer<'_>);
 }
 
 impl<T: StyleSourceType> ErasedSource for SourceData<T> {
@@ -198,8 +211,17 @@ impl<T: StyleSourceType> ErasedSource for SourceData<T> {
     }
 
     fn serialize(&self, out: &mut JsonObject) {
-        out.insert("type".to_owned(), T::INFO.name().into());
-        T::serialize(&self.options, out);
+        #[cfg(feature = "style-json")]
+        {
+            out.insert("type".to_owned(), T::INFO.name().into());
+            T::serialize(&self.options, out);
+        }
+        #[cfg(not(feature = "style-json"))]
+        let _ = out;
+    }
+
+    fn write_wire(&self, w: &mut mln_wire::Writer<'_>) {
+        T::write_options(&self.options, w);
     }
 }
 
@@ -307,6 +329,10 @@ impl ErasedSource for CustomSourceData {
         }
         out.entry("type").or_insert_with(|| self.source_type.info().name().into());
     }
+
+    fn write_wire(&self, w: &mut mln_wire::Writer<'_>) {
+        mln_wire::write_str(w, &self.options_json);
+    }
 }
 
 impl ErasedStyleSourceType for CustomStyleSourceType {
@@ -330,6 +356,18 @@ impl ErasedStyleSourceType for CustomStyleSourceType {
                     error.message = message;
                     return None;
                 }
+            }
+        }
+        Some(Source::from_erased(id, Arc::new(data)))
+    }
+
+    fn read_wire(&self, id: &str, r: &mut mln_wire::Reader<'_>) -> Option<Source> {
+        let json = mln_wire::read_str(r)?.to_owned();
+        let mut data = CustomSourceData::new(self.clone(), json);
+        if let Some(parser) = &self.0.parser {
+            match parser(id, data.options_json()) {
+                Ok(description) => data.description = Some(description),
+                Err(_) => return r.fail("custom source parser failed"),
             }
         }
         Some(Source::from_erased(id, Arc::new(data)))
@@ -479,6 +517,12 @@ pub trait ErasedStyleSourceType: Send + Sync + 'static {
         functions: &Arc<Functions>,
         error: &mut Error,
     ) -> Option<Source>;
+
+    /// Reads a source `id` written by [`ErasedSource::write_wire`].
+    fn read_wire(&self, id: &str, r: &mut mln_wire::Reader<'_>) -> Option<Source> {
+        let _ = id;
+        r.fail("source type has no wire encoding")
+    }
 }
 
 /// The [`ErasedStyleSourceType`] of `T`, which [`style_source_entry`] returns.
@@ -500,7 +544,44 @@ impl<T: StyleSourceType> ErasedStyleSourceType for SourceTypeEntry<T> {
         functions: &Arc<Functions>,
         error: &mut Error,
     ) -> Option<Source> {
-        T::from_json(value, functions, error).map(|data| Source::new(id, data))
+        #[cfg(feature = "style-json")]
+        {
+            T::from_json(value, functions, error).map(|data| Source::new(id, data))
+        }
+        #[cfg(not(feature = "style-json"))]
+        {
+            let _ = (id, value, functions);
+            error.message = "style-json feature disabled".to_owned();
+            None
+        }
+    }
+
+    fn read_wire(&self, id: &str, r: &mut mln_wire::Reader<'_>) -> Option<Source> {
+        T::read_options(r).map(|options| Source::new(id, SourceData::<T>::new(options)))
+    }
+}
+
+impl mln_wire::Wire for Source {
+    fn write(&self, w: &mut mln_wire::Writer<'_>) {
+        mln_wire::write_str(w, &self.id);
+        mln_wire::write_str(w, self.info().name());
+        self.common.write(w);
+        self.data.write_wire(w);
+    }
+
+    fn read(r: &mut mln_wire::Reader<'_>) -> Option<Self> {
+        let id = mln_wire::read_str(r)?.to_owned();
+        let kind = mln_wire::read_str(r)?.to_owned();
+        let common = SourceCommon::read(r)?;
+        let source_type = match r.context::<crate::StyleRegistry>() {
+            None => return r.fail("a source without a registry to resolve its type against"),
+            Some(registry) => match registry.source_type_arc(&kind) {
+                Some(t) => t,
+                None => return r.fail("unknown source type"),
+            },
+        };
+        let source = source_type.read_wire(&id, r)?;
+        Some(source.with_common(common))
     }
 }
 

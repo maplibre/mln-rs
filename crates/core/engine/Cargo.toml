@@ -21,12 +21,68 @@ doctest = false
 
 [features]
 default = [
+  "full-subsystems",
   "font-face-shaper",
   "mlt",
   "sqlite-cache",
   "system-fonts",
   "web-exports",
 ]
+# Every optional engine/style subsystem enabled together (used by default builds
+# and workspace crates; style-compiled builds turn on only the subset needed).
+full-subsystems = [
+  "builtin-shaders",
+  "pmtiles",
+  "mvt",
+  "style-json",
+  "expr-interpreter",
+  "spatial-expressions",
+  "locale",
+  "text",
+  "terrain",
+  "globe",
+  "sky",
+  "shadows",
+  "vector-layout",
+]
+# Full AST expression interpreter (`mln_style/expr-interpreter`).
+expr-interpreter = ["mln_style/expr-interpreter"]
+# Text shaping, glyph PBF decoding, bidi/Arabic shaping, and glyph store/cache.
+text = [
+  "dep:buffa",
+  "dep:unicode-bidi",
+  "dep:unicode-linebreak",
+  "dep:unicode-properties",
+]
+# 3D terrain surface, DEM elevation sampling, drapes, and standing ground depth.
+terrain = []
+# Spherical globe projection, tile meshes, and globe depth prepass.
+globe = []
+# Sky, atmosphere, and horizon fog passes.
+sky = []
+# Directional shadow map fitting, shadow caster pass, and ground shadow pass.
+shadows = []
+# Vector tile layout jobs (`discover`/`build` on workers).
+vector-layout = []
+# Embed the engine's and backends' built-in shader sources/packs. Leave off when
+# supplying pre-specialized shaders through `mln_gfx::precompiled`.
+builtin-shaders = [
+  "mln_webgpu?/builtin-shaders",
+  "mln_wgpu?/builtin-shaders",
+  "mln_mtl?/builtin-shaders",
+  "mln_gl?/builtin-shaders",
+  "mln_vulkan?/builtin-shaders",
+]
+# PMTiles archive file source (`pmtiles://` URLs).
+pmtiles = ["dep:pmtiles"]
+# Mapbox Vector Tiles (MVT) decoding and polygon repair (`fast-mvt`, `i_overlay`).
+mvt = ["dep:fast-mvt", "dep:i_overlay"]
+# Style JSON parsing (`Style::from_json`, `Map::set_style_json`).
+style-json = ["mln_style/style-json"]
+# Spatial expressions (`within`, `distance`).
+spatial-expressions = ["mln_style/spatial-expressions"]
+# Locale-sensitive expressions (`collator`, `number-format`, `resolved-locale`).
+locale = ["mln_style/locale"]
 # Exports the browser host's `mlnWeb*` `wasm-bindgen` entry points
 # (`mlnWebConfigureTileWorkers`, `mlnWebEnsureTileWorkers`,
 # `mlnWebTileWorkerMessage`, `mlnWebSetPanicHook`, `mlnWebSetShaperLoader`,
@@ -55,6 +111,7 @@ gl = ["dep:mln_gl", "mln_gl?/macos"]
 # off: HarfRust, skrifa and the glyph rasterizer go into its second module,
 # ffi/web-shaper, which its map loads only for styles with font faces.
 font-face-shaper = [
+  "text",
   "dep:ab_glyph_rasterizer",
   "dep:harfrust",
   "dep:png",
@@ -115,10 +172,10 @@ stub-file-source = []
 [dependencies]
 ab_glyph_rasterizer = { workspace = true, optional = true }
 bytemuck = { workspace = true, features = ["extern_crate_alloc"] }
-buffa.workspace = true
+buffa = { workspace = true, optional = true }
 bytes.workspace = true
 etagere.workspace = true
-fast-mvt.workspace = true
+fast-mvt = { workspace = true, optional = true }
 flate2.workspace = true
 geo-types.workspace = true
 geo-index.workspace = true
@@ -127,11 +184,11 @@ glam.workspace = true
 hashlink.workspace = true
 httpdate.workspace = true
 harfrust = { workspace = true, optional = true }
-i_overlay.workspace = true
+i_overlay = { workspace = true, optional = true }
 tracing.workspace = true
 mln_gfx.workspace = true
 mln_plugin.workspace = true
-mln_style.workspace = true
+mln_style = { package = "mln-rs-style", path = "../style", version = "=0.0.28", default-features = false }
 mln_wire = { workspace = true, features = [
   "geo-types",
   "glam",
@@ -141,15 +198,15 @@ mln_wire = { workspace = true, features = [
 mlt-core = { workspace = true, optional = true }
 parking_lot.workspace = true
 percent-encoding.workspace = true
-pmtiles.workspace = true
+pmtiles = { workspace = true, optional = true }
 png = { workspace = true, optional = true }
 serde_json.workspace = true
 skrifa = { workspace = true, optional = true }
 smallvec.workspace = true
 thiserror.workspace = true
-unicode-bidi.workspace = true
-unicode-linebreak.workspace = true
-unicode-properties.workspace = true
+unicode-bidi = { workspace = true, optional = true }
+unicode-linebreak = { workspace = true, optional = true }
+unicode-properties = { workspace = true, optional = true }
 unicode-segmentation = { workspace = true, optional = true }
 vello_common = { workspace = true, optional = true }
 wuff = { workspace = true, optional = true }
@@ -162,16 +219,16 @@ wuff = { workspace = true, optional = true }
 rusqlite = { workspace = true, optional = true, features = ["bundled"] }
 
 [target.'cfg(not(any(all(target_vendor = "apple", not(target_os = "macos")), target_family = "wasm")))'.dependencies]
-mln_vulkan = { workspace = true, optional = true }
+mln_vulkan = { package = "mln-rs-vulkan", path = "../../backends/vulkan", version = "=0.0.28", default-features = false, optional = true }
 
 [target.'cfg(any(windows, all(unix, not(all(target_vendor = "apple", not(target_os = "macos")))), target_family = "wasm"))'.dependencies]
-mln_gl = { workspace = true, optional = true }
+mln_gl = { package = "mln-rs-gl", path = "../../backends/gl", version = "=0.0.28", default-features = false, optional = true }
 
 # The HTTP transport (NSURLSession), the frame pacer's display links and run
 # loop, optional Metal backend, and optional system fonts through CoreText.
 [target.'cfg(target_vendor = "apple")'.dependencies]
 block2.workspace = true
-mln_mtl = { workspace = true, optional = true }
+mln_mtl = { package = "mln-rs-mtl", path = "../../backends/metal", version = "=0.0.28", default-features = false, optional = true }
 objc2.workspace = true
 rusqlite = { workspace = true, optional = true }
 objc2-core-foundation = { workspace = true, features = [
@@ -238,7 +295,7 @@ ureq = { workspace = true, features = [
 # fonts' files and the device's languages.
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 # The host's WebGPU devices and surfaces.
-mln_wgpu = { workspace = true, optional = true }
+mln_wgpu = { workspace = true, default-features = false, optional = true }
 wgpu = { workspace = true, optional = true }
 image-webp.workspace = true
 memmap2 = { workspace = true, optional = true }
@@ -269,7 +326,7 @@ roxmltree = { workspace = true, optional = true }
 # The browser's fetch, online/offline events, pump, tile workers in Web Workers,
 # shaper module, and canvases.
 [target.'cfg(target_family = "wasm")'.dependencies]
-mln_webgpu = { workspace = true, optional = true }
+mln_webgpu = { package = "mln-rs-webgpu", path = "../../backends/webgpu", version = "=0.0.28", default-features = false, optional = true }
 js-sys.workspace = true
 wasm-bindgen.workspace = true
 wasm-bindgen-futures.workspace = true
