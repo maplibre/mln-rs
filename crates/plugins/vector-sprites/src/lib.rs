@@ -67,11 +67,11 @@ fn render(xml: &str, density: f32, target_size: Option<f32>) -> Result<PreparedS
     };
     let tree = usvg::Tree::from_str(xml, &options).map_err(invalid)?;
     let svg = tree.size();
-    let (w, h) = if let Some(target) = target_size {
-        let fit = target / svg.width().max(svg.height());
-        ((svg.width() * fit).round().max(1.0) as u32, (svg.height() * fit).round().max(1.0) as u32)
-    } else {
-        (svg.width().ceil() as u32, svg.height().ceil() as u32)
+    let fit = target_size.map_or(1.0, |target| target / svg.width().max(svg.height()));
+    let (w, h) = match target_size {
+        Some(target) if svg.width() >= svg.height() => (target.ceil() as u32, (svg.height() * fit).ceil() as u32),
+        Some(target) => ((svg.width() * fit).ceil() as u32, target.ceil() as u32),
+        None => (svg.width().ceil() as u32, svg.height().ceil() as u32),
     };
     if w == 0 || h == 0 || w > 1024 || h > 1024 {
         return Err(invalid("SVG dimensions outside 1..=1024 pixels"));
@@ -80,13 +80,13 @@ fn render(xml: &str, density: f32, target_size: Option<f32>) -> Result<PreparedS
     let ratio = (density.ceil().clamp(1., 8.) as u32).min(1024 / w.max(h));
     let (width, height) = (w * ratio, h * ratio);
     let pixel_ratio = ratio as f32;
+    let scale = fit * pixel_ratio;
     let transform = if target_size.is_some() {
-        let scale = (width as f32 / svg.width()).min(height as f32 / svg.height());
-        let tx = (width as f32 - svg.width() * scale) * 0.5;
-        let ty = (height as f32 - svg.height() * scale) * 0.5;
+        let tx = ((width as f32 - svg.width() * scale) * 0.5).max(0.0);
+        let ty = ((height as f32 - svg.height() * scale) * 0.5).max(0.0);
         tiny_skia::Transform::from_scale(scale, scale).post_translate(tx, ty)
     } else {
-        tiny_skia::Transform::from_scale(pixel_ratio, pixel_ratio)
+        tiny_skia::Transform::from_scale(scale, scale)
     };
     let mut pixmap = tiny_skia::Pixmap::new(width, height).ok_or_else(|| invalid("invalid SVG size"))?;
     resvg::render(&tree, transform, &mut pixmap.as_mut());
@@ -129,6 +129,27 @@ mod tests {
         );
         let info = prepare_info(HUGE_SVG, r#"{"size":32}"#, 3.0);
         assert_eq!((info.width, info.height, info.pixel_ratio), (96, 96, 3.0));
+    }
+
+    #[test]
+    fn size_option_preserves_requested_scale_for_thin_aspect_ratios() {
+        let thin = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 4"><rect width="100" height="4" fill="#ef4444"/></svg>"##;
+        let PreparedSprite::Pixels { info, rgba } = Svg
+            .prepare(SpriteRequest {
+                name: "thin",
+                options: r#"{"size":36}"#,
+                data: Some(thin.as_bytes()),
+                density: 1.0,
+            })
+            .unwrap()
+        else {
+            unreachable!("expected pixels");
+        };
+        assert_eq!((info.width, info.height, info.pixel_ratio), (36, 2, 1.0));
+        // Both leftmost and rightmost columns carry ink (drawn at full 36px width).
+        let pixels = rgba.as_chunks::<4>().0;
+        assert!((0..2).any(|y| pixels[y * 36][3] > 0));
+        assert!((0..2).any(|y| pixels[y * 36 + 35][3] > 0));
     }
 
     #[test]
