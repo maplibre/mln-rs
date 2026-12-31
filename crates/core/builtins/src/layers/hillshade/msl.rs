@@ -329,8 +329,10 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
     float2 sample_pos = (in.pos * (dim - 2.0) + 1.0) / dim;
     float4 pixel = image.sample(image_sampler, sample_pos);
     // Without lights, the slopes as they were prepared, which the terrain's
-    // surface shades.
+    // surface shades, with flat ground moved to 514/1023, which the 10 bits
+    // of its drape hold exactly, so that it still reads back as no slope.
     if (props.num_lights == 0) {
+        pixel.rg += 514.0 / 1023.0 - 128.0 / 255.0;
         return half4(mln_fog_at(float4(pixel), in.position.w, in.position.xy, paintParams));
     }
 
@@ -403,7 +405,7 @@ pub(crate) const TERRAIN_HILLSHADE: MslSource = mln_engine::shaders::terrain::ms
     }
     float4 shaded = color;
     if (props.num_lights != 0 && color.a != 0.0) {
-        const float2 grid_slope = color.rg * (8.0 / color.a) - 1024.0 / 255.0;
+        const float2 grid_slope = color.rg * (8.0 / color.a) - 4112.0 / 1023.0;
         const float2 deriv = in.stretch_cap.z > 0.0 ? float2(0.0) : grid_slope * in.stretch_cap.xy;
         shaded = float4(hillshade_color(deriv, props)) * color.a;
     }

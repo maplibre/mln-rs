@@ -244,8 +244,10 @@ void main() {
     highp vec2 sample_pos = (v_pos * (dim - 2.0) + 1.0) / dim;
     vec4 pixel = texture(u_image, sample_pos);
     // Without lights, the slopes as they were prepared, which the terrain's
-    // surface shades.
+    // surface shades, with flat ground moved to 514/1023, which the 10 bits
+    // of its drape hold exactly, so that it still reads back as no slope.
     if (props.num_lights == 0) {
+        pixel.rg += 514.0 / 1023.0 - 128.0 / 255.0;
         fragColor = mln_fog(pixel, gl_FragCoord.w);
         return;
     }
@@ -425,7 +427,7 @@ MLN_LOC(4) in highp vec4 v_neighbors;
     }
     vec4 shaded = color;
     if (props.num_lights != 0 && color.a != 0.0) {
-        vec2 grid_slope = color.rg * (8.0 / color.a) - 1024.0 / 255.0;
+        vec2 grid_slope = color.rg * (8.0 / color.a) - 4112.0 / 1023.0;
         vec2 deriv = v_stretch_cap.z > 0.0 ? vec2(0.0) : grid_slope * v_stretch_cap.xy;
         shaded = hillshade_color(deriv) * color.a;
     }
