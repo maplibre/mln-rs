@@ -82,8 +82,8 @@ use crate::tile::OverscaledTileID;
 const COLOR: TextureFormat = TextureFormat::Rgba8Unorm;
 /// The format of the texture of a drape that the surface shades, which holds
 /// slopes: shading amplifies their rounding, so 8 bits show as terraces where
-/// the DEM is magnified. Of [`COLOR`]'s bytes a texel. Its 2-bit alpha tells
-/// covered texels from empty ones.
+/// the DEM is magnified. Of [`COLOR`]'s bytes a texel. Its alpha has only 2
+/// bits, so the surface doesn't read coverage from it.
 const LIT_COLOR: TextureFormat = TextureFormat::Rgb10a2Unorm;
 /// The format of the depth and stencil the drapes draw with.
 const DEPTH_STENCIL: TextureFormat = TextureFormat::Depth24PlusStencil8;
