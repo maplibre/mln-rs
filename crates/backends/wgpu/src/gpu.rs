@@ -541,7 +541,7 @@ impl WebGpu {
         let pass = encoder
             .begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some(desc.label),
-                color_attachments: &[color_attachment],
+                color_attachments: color_slots(&[color_attachment]),
                 depth_stencil_attachment,
                 timestamp_writes,
                 occlusion_query_set: None,
@@ -908,6 +908,13 @@ fn encode_direct_draws(
     result
 }
 
+/// The color slots of a pass, a pipeline or a bundle, which wgpu compares:
+/// its one slot, or none without a color attachment. An empty slot would mean
+/// the same, but on iOS a pass with one aborts in `free`.
+pub(crate) fn color_slots<T>(slot: &[Option<T>; 1]) -> &[Option<T>] {
+    if slot[0].is_some() { slot } else { &[] }
+}
+
 /// Records `draws` into a reusable `wgpu::RenderBundle`, deduplicating state
 /// transitions across consecutive draws within the bundle.
 #[expect(clippy::too_many_arguments, reason = "disjoint field borrows of WebGpu")]
@@ -929,7 +936,7 @@ fn record_bundle(
     });
     let mut encoder = device.create_render_bundle_encoder(&wgpu::RenderBundleEncoderDescriptor {
         label: Some("draw run"),
-        color_formats: &color_formats,
+        color_formats: color_slots(&color_formats),
         depth_stencil,
         sample_count: u32::from(sample_count.max(1)),
         multiview: None,
