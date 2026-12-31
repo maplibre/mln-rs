@@ -143,7 +143,8 @@ Android's tests run in a Java VM's process, as an app's code does
 Farm, and iOS's on a real iPhone, in an app (tools/ios-test-host/README.md): CI
 runs them for `main`'s commits, and `mise run device-farm:run <platform>` from
 your machine (tools/device-farm/README.md). Pull requests run them on the
-emulator and the simulator.
+emulator and the simulator; for a change that needs the real phones, start `ci`
+by hand on its branch ("On a pull request" there).
 
 A test that reads files of its package finds them through the
 `CARGO_MANIFEST_DIR` that Cargo sets when it runs the test, not
