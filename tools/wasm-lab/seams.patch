@@ -1,0 +1,286 @@
+diff --git a/crates/core/engine/src/web/capability.rs b/crates/core/engine/src/web/capability.rs
+new file mode 100644
+index 000000000..de1040299
+--- /dev/null
++++ b/crates/core/engine/src/web/capability.rs
+@@ -0,0 +1,50 @@
++//! The host resolves a request after installing the module in every required instance.
++
++use std::cell::{Cell, RefCell};
++use wasm_bindgen::prelude::*;
++use wasm_bindgen_futures::JsFuture;
++
++pub const FONT: u32 = 1;
++pub const MLT: u32 = 2;
++pub const GEOJSON: u32 = 4;
++
++thread_local! {
++    static READY: Cell<u32> = const { Cell::new(0) };
++    #[expect(clippy::disallowed_types, reason = "host functions belong to this wasm instance")]
++    static LOADER: RefCell<Option<js_sys::Function>> = const { RefCell::new(None) };
++}
++
++#[wasm_bindgen(js_name = mlnSetCapabilityLoader)]
++pub fn set_loader(loader: js_sys::Function) {
++    LOADER.with(|slot| slot.replace(Some(loader)));
++}
++
++#[wasm_bindgen(js_name = mlnCapabilityLinked)]
++pub fn linked(capability: u32) {
++    READY.with(|flags| flags.set(flags.get() | capability));
++}
++
++pub fn ready(capability: u32) -> bool {
++    READY.with(|flags| flags.get() & capability != 0)
++}
++
++pub fn prepare(capability: u32, resume: impl FnOnce(Result<(), String>) + 'static) {
++    if ready(capability) {
++        resume(Ok(()));
++        return;
++    }
++    let loader = LOADER.with(|slot| slot.borrow().clone());
++    wasm_bindgen_futures::spawn_local(async move {
++        let result = async {
++            let loader = loader.ok_or_else(|| JsValue::from_str("missing capability loader"))?;
++            let promise = loader.call1(&JsValue::NULL, &JsValue::from(capability))?.dyn_into::<js_sys::Promise>()?;
++            JsFuture::from(promise).await?;
++            if !ready(capability) {
++                return Err(JsValue::from_str("module did not link"));
++            }
++            Ok(())
++        }
++        .await;
++        resume(result.map_err(|e| format!("Loading capability {capability} failed: {e:?}")));
++    });
++}
+diff --git a/crates/core/engine/src/context/mod.rs b/crates/core/engine/src/context/mod.rs
+index 1e4ab6b74..7fbca3832 100644
+--- a/crates/core/engine/src/context/mod.rs
++++ b/crates/core/engine/src/context/mod.rs
+@@ -234,7 +234,7 @@ fn default_font_face_engine() -> Arc<dyn FontFaceEngine> {
+
+ #[cfg(target_family = "wasm")]
+ fn default_font_face_engine() -> Arc<dyn FontFaceEngine> {
+-    Arc::new(crate::web::shaper::ShaperModuleEngine)
++    crate::text::font_face_engine::default_engine()
+ }
+
+ /// The error of a call that needs the cache database on a build without one.
+diff --git a/crates/core/engine/src/text/font_face_engine.rs b/crates/core/engine/src/text/font_face_engine.rs
+index c20c95ce3..5e2ff5313 100644
+--- a/crates/core/engine/src/text/font_face_engine.rs
++++ b/crates/core/engine/src/text/font_face_engine.rs
+@@ -187,17 +187,30 @@ mod in_process {
+     use crate::text::glyph::{DEFAULT_COLOR_SCALE, FontData, Glyph, GlyphFont, GlyphID, PaletteIndices};
+     use crate::text::{ShapeDirection, ShapedText, Shaper};
+
++    use crate::web::capability::{self, FONT};
++
++    /// Constructed only after the module is linked. Its methods cannot run earlier.
++    struct LoadedFace(Shaper);
++
+     /// `Shaper` in this thread.
+     pub(super) struct ShaperEngine;
+
+-    fn open(font: GlyphFont, data: FontData, options: &FontFaceLoadOptions) -> Option<Shaper> {
++    fn open(font: GlyphFont, data: FontData, options: &FontFaceLoadOptions) -> Option<LoadedFace> {
++        if !capability::ready(FONT) {
++            return None;
++        }
++        split_font_open(font, data, options).map(LoadedFace)
++    }
++
++    #[inline(never)]
++    fn split_font_open(font: GlyphFont, data: FontData, options: &FontFaceLoadOptions) -> Option<Shaper> {
+         let shaper = Shaper::with_options(font, data, options);
+         shaper.valid().then_some(shaper)
+     }
+
+     impl FontFaceEngine for ShaperEngine {
+         fn prepare(&self, ready: Box<dyn FnOnce(Result<(), String>) + Send>) {
+-            ready(Ok(()));
++            capability::prepare(FONT, ready);
+         }
+
+         fn load(&self, font: GlyphFont, data: FontData, weight: u16, italic: bool) -> Option<Box<dyn FontFaceShaper>> {
+@@ -214,7 +227,7 @@ mod in_process {
+         }
+
+         fn supports_background_load(&self) -> bool {
+-            true
++            capability::ready(FONT)
+         }
+
+         fn load_background(
+@@ -237,29 +250,29 @@ mod in_process {
+         }
+     }
+
+-    impl FontFaceShaper for Shaper {
++    impl FontFaceShaper for LoadedFace {
+         fn shape(&self, text: &[char], direction: ShapeDirection, language: Option<&str>, shaped: &mut ShapedText) {
+-            Shaper::shape(self, text, direction, language, shaped);
++            Shaper::shape(&self.0, text, direction, language, shaped);
+         }
+
+         fn glyph_of(&self, c: char) -> Option<GlyphID> {
+-            Shaper::glyph_of(self, c)
++            Shaper::glyph_of(&self.0, c)
+         }
+
+         fn is_color_glyph(&self, glyph: GlyphID) -> bool {
+-            Shaper::is_color_glyph(self, glyph)
++            Shaper::is_color_glyph(&self.0, glyph)
+         }
+
+         fn rasterize_sdf_batch(&self, glyphs: &[GlyphID]) -> Vec<Glyph> {
+-            glyphs.iter().map(|&id| self.atlas_glyph(id, DEFAULT_COLOR_SCALE)).collect()
++            glyphs.iter().map(|&id| self.0.atlas_glyph(id, DEFAULT_COLOR_SCALE)).collect()
+         }
+
+         fn rasterize_color_batch(&self, requests: &[(GlyphID, u8)]) -> Vec<Glyph> {
+-            requests.iter().map(|&(id, scale)| self.atlas_glyph(id, scale)).collect()
++            requests.iter().map(|&(id, scale)| self.0.atlas_glyph(id, scale)).collect()
+         }
+
+         fn rasterize_palette_batch(&self, requests: &[(GlyphID, u8, PaletteIndices)]) -> Vec<Glyph> {
+-            requests.iter().map(|&(id, scale, palette)| self.palette_glyph(id, scale, palette)).collect()
++            requests.iter().map(|&(id, scale, palette)| self.0.palette_glyph(id, scale, palette)).collect()
+         }
+     }
+ }
+diff --git a/crates/core/engine/src/tile/mlt.rs b/crates/core/engine/src/tile/mlt.rs
+index 923ddfd66..8e3c82647 100644
+--- a/crates/core/engine/src/tile/mlt.rs
++++ b/crates/core/engine/src/tile/mlt.rs
+@@ -179,6 +179,15 @@ thread_local! {
+ /// Decodes a single framed layer. Geometry, ids and ordinary properties
+ /// are shared across versions. Skip v2 nested and measure columns.
+ fn decode_layer(bytes: &[u8]) -> Result<Layer, String> {
++    use crate::web::capability::{MLT, ready};
++    if !ready(MLT) {
++        return Err("MLT decoder not linked".to_owned());
++    }
++    split_mlt_decode(bytes)
++}
++
++#[inline(never)]
++fn split_mlt_decode(bytes: &[u8]) -> Result<Layer, String> {
+     let error = |e: mlt_core::MltError| e.to_string();
+     let mut parser = mlt_core::Parser::default();
+     let mut layers = parser.parse_layers(bytes).map_err(error)?;
+diff --git a/crates/core/builtins/src/sources/tileset.rs b/crates/core/builtins/src/sources/tileset.rs
+index b42110244..675b4cd6e 100644
+--- a/crates/core/builtins/src/sources/tileset.rs
++++ b/crates/core/builtins/src/sources/tileset.rs
+@@ -108,6 +108,7 @@ tileset_source_type!(RasterDemKind);
+ fn load<K: TilesetKind>(source: &SourceData<TilesetSourceType<K>>) -> Load<Tileset> {
+     match &source.options.url {
+         Some(url) => Load::Fetch(mln_engine::source::Fetch::Source(url.clone())),
++        None if source.options.tileset.vector_encoding == Some(VectorEncoding::Mlt) => Load::Describe,
+         None => Load::Ready(source.options.tileset.clone().into()),
+     }
+ }
+@@ -115,10 +116,18 @@ fn load<K: TilesetKind>(source: &SourceData<TilesetSourceType<K>>) -> Load<Tiles
+ /// The tileset of the TileJSON `data`, with the style's members over its.
+ fn describe<K: TilesetKind>(options: &TilesetSourceOptions, data: Option<Data>, respond: Respond<Described<Tileset>>) {
+     let tileset = match data {
++        None if options.url.is_none() => Ok(options.tileset.clone().into()),
+         None => Err("unexpectedly empty TileJSON".to_owned()),
+         Some(data) => options.tileset_with_tilejson(&data, K::INFO.layer_kind),
+     };
+-    respond(tileset.map(Some).map_err(Error::failed));
++    if matches!(&tileset, Ok(t) if t.vector_encoding == Some(VectorEncoding::Mlt)) {
++        use mln_engine::web::capability::{MLT, prepare};
++        prepare(MLT, move |result| {
++            respond(result.and_then(|()| tileset.map(Some)).map_err(Error::failed));
++        });
++    } else {
++        respond(tileset.map(Some).map_err(Error::failed));
++    }
+ }
+
+ fn offline<K: TilesetTilesKind>(source: &SourceData<TilesetSourceType<K>>) -> OfflineResources {
+diff --git a/crates/core/builtins/src/sources/custom.rs b/crates/core/builtins/src/sources/custom.rs
+index f8e823297..e302b8c16 100644
+--- a/crates/core/builtins/src/sources/custom.rs
++++ b/crates/core/builtins/src/sources/custom.rs
+@@ -201,8 +201,19 @@ pub fn deliver(
+         }
+         (SourceKind::Geometry, Response::Mvt(bytes)) => TileData::from_mvt(Arc::new(bytes.to_vec()), None)
+             .map_or(TileReply::Empty, |data| TileReply::Data(TilePayload::Geometry(data))),
+-        (SourceKind::Geometry, Response::Mlt(bytes)) => TileData::from_mlt(Arc::new(bytes.to_vec()), None)
+-            .map_or(TileReply::Empty, |data| TileReply::Data(TilePayload::Geometry(data))),
++        (SourceKind::Geometry, Response::Mlt(bytes)) => {
++            use mln_engine::web::capability::{MLT, prepare};
++            let bytes = Arc::new(bytes.to_vec());
++            prepare(MLT, move |result| match result {
++                Ok(()) => {
++                    let reply = TileData::from_mlt(bytes, None)
++                        .map_or(TileReply::Empty, |data| TileReply::Data(TilePayload::Geometry(data)));
++                    request.deliver(reply, times);
++                }
++                Err(error) => request.respond(Err(Error::failed(error))),
++            });
++            return Ok(());
++        }
+         (_, Response::Image([])) => return Err(Error::invalid_argument("image bytes must not be empty")),
+         (SourceKind::Raster | SourceKind::RasterDem, Response::Image(bytes)) => {
+             TileReply::Data(TilePayload::Image(Arc::new(bytes.to_vec())))
+diff --git a/crates/core/builtins/src/sources/geojson/mod.rs b/crates/core/builtins/src/sources/geojson/mod.rs
+index bf91871ab..906c33db4 100644
+--- a/crates/core/builtins/src/sources/geojson/mod.rs
++++ b/crates/core/builtins/src/sources/geojson/mod.rs
+@@ -51,6 +51,19 @@ pub(super) const GENERAL: &str = "mln_builtins::general";
+ /// `mln_style`'s [`GeoJsonSourceType`].
+ pub struct GeoJsonSource;
+
++#[inline(never)]
++fn split_geojson_describe(
++    options: &GeoJsonSourceOptions,
++    world: &WorldMapping,
++    data: Option<Data>,
++) -> Described<Arc<dyn GeoJSONData>> {
++    match (data, &options.input) {
++        (Some(data), _) => Ok(build_geojson(&data, options, world)),
++        (None, Some(GeoJsonInput::Inline(inline))) => Ok(build_inline(inline, options, world)),
++        (None, _) => Err(Error::failed("unexpectedly empty GeoJSON")),
++    }
++}
++
+ impl SourceType for GeoJsonSource {
+     type Style = GeoJsonSourceType;
+     type Description = Arc<dyn GeoJSONData>;
+@@ -78,10 +91,15 @@ impl SourceType for GeoJsonSource {
+         data: Option<Data>,
+         respond: Respond<Described<Arc<dyn GeoJSONData>>>,
+     ) {
+-        respond(match (data, &options.input) {
+-            (Some(data), _) => Ok(build_geojson(&data, options, world)),
+-            (None, Some(GeoJsonInput::Inline(inline))) => Ok(build_inline(inline, options, world)),
+-            (None, _) => Err(Error::failed("unexpectedly empty GeoJSON")),
++        use mln_engine::web::capability::{GEOJSON, prepare, ready};
++        if ready(GEOJSON) {
++            respond(split_geojson_describe(options, world, data));
++            return;
++        }
++        let options = options.clone();
++        let world = world.clone();
++        prepare(GEOJSON, move |result| {
++            respond(result.map_err(Error::failed).and_then(|()| split_geojson_describe(&options, &world, data)));
+         });
+     }
+
+diff --git a/crates/core/engine/src/web/mod.rs b/crates/core/engine/src/web/mod.rs
+index 500133564..e511e66dc 100644
+--- a/crates/core/engine/src/web/mod.rs
++++ b/crates/core/engine/src/web/mod.rs
+@@ -16,6 +16,7 @@
+ //! - [`shaper`]: the font-face shaper as a second module, which the map's
+ //!   instance loads the first time a style declares font faces.
+
++pub mod capability;
+ mod frames;
+ pub mod pump;
+ pub mod shaper;
