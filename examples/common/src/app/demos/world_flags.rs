@@ -301,6 +301,7 @@ impl Demo for WorldFlags {
 mod tests {
     use mln_engine::{Context, ContextOptions, MapOptions};
 
+    use super::*;
     use crate::app::{App, ControlValue, HostRequest, StyleLoad};
 
     #[test]
@@ -319,19 +320,31 @@ mod tests {
             .expect("loads world-flags style");
         map.set_style_json(style_json).unwrap();
 
-        let reader = map.update_reader();
-        let mut generation = reader.latest().unwrap().generation;
+        let prop = |map: &mln_engine::Map, name: &str| {
+            let raw = map.style().layer_property_json(FLAGS_LAYER, name).unwrap().expect("property is set");
+            serde_json::from_str::<Value>(&raw).unwrap()
+        };
 
-        for (control, value) in [
-            ("style", ControlValue::String("circle".to_owned())),
-            ("scale", ControlValue::Number(3.0)),
-            ("zoom-scale", ControlValue::Bool(false)),
-        ] {
-            let effects = app.set_control(control, value, &mut map);
-            assert!(effects.is_empty(), "{control} edits layer properties without reloading");
-            let next = reader.latest().unwrap().generation;
-            assert_ne!(generation, next, "{control} updated the style");
-            generation = next;
-        }
+        let initial_offset = prop(&map, "text-radial-offset");
+        assert_eq!(prop(&map, "icon-image")[1], json!("flags-rect:"));
+
+        // Switching flag style updates icon-image and text-radial-offset without reloading.
+        assert!(app.set_control("style", ControlValue::String("circle".to_owned()), &mut map).is_empty());
+        assert_eq!(prop(&map, "icon-image")[1], json!("flags-circle:"));
+        let circle_offset = prop(&map, "text-radial-offset");
+        assert_ne!(circle_offset, initial_offset, "circular flags are taller and shift text-radial-offset");
+
+        // Adjusting scale updates icon-size and text-radial-offset without reloading.
+        assert!(app.set_control("scale", ControlValue::Number(3.0), &mut map).is_empty());
+        let scaled_size = prop(&map, "icon-size");
+        assert_eq!(scaled_size[0], json!("interpolate"));
+        assert!((scaled_size[8].as_f64().unwrap() - 9.0).abs() < 1e-4);
+        assert_ne!(prop(&map, "text-radial-offset"), circle_offset);
+
+        // Disabling zoom scaling switches icon-size and text-radial-offset to constants.
+        assert!(app.set_control("zoom-scale", ControlValue::Bool(false), &mut map).is_empty());
+        assert_eq!(prop(&map, "icon-size"), json!(3.0));
+        let expected_offset = 3.0 * (f64::from(LOGICAL_SIZE_PX) * 0.5 / LABEL_TEXT_SIZE) + 0.55;
+        assert!((prop(&map, "text-radial-offset").as_f64().unwrap() - expected_offset).abs() < 1e-4);
     }
 }
