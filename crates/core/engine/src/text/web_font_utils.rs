@@ -12,6 +12,7 @@ use crate::text::ShapeDirection;
 
 /// Logical advance (in `em` units) of glyph 1 in [`SENTINEL_TTF`].
 /// At 48 px/em this measures as `1536 px`, far above any normal glyph.
+#[cfg_attr(not(any(target_family = "wasm", feature = "font-face-shaper")), expect(dead_code))]
 pub(crate) const SENTINEL_ADVANCE_EM: f64 = 32.0;
 
 /// Whether shaping `text` in `direction` and `language` (on a font with or
