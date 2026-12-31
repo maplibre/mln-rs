@@ -227,7 +227,7 @@ impl GlyphPaint {
     // with transparent text, just like a plane of fixed color.
     const PALETTE: u32 = 1 << 31;
 
-    #[cfg(feature = "font-face-shaper")]
+    #[cfg(feature = "font-face-color")]
     pub(crate) fn with_palette(planes: u32) -> Self {
         Self::from_planes(planes | Self::PALETTE)
     }
@@ -414,7 +414,7 @@ impl Glyph {
     pub(crate) const MAX_DIMENSION: u32 = 255;
 
     /// Largest width or height of a color glyph bitmap in pixels.
-    #[cfg(feature = "font-face-shaper")]
+    #[cfg(feature = "font-face-color")]
     pub(crate) const MAX_COLOR_DIMENSION: u32 = 512;
 
     /// The SDF border around each glyph bitmap. We're using this value
@@ -698,7 +698,7 @@ pub struct FontData {
     /// Explicit variation coordinates for this font instance,
     /// applied instead of clamping a CSS weight onto `wght` when they set
     /// `wght`.
-    #[cfg(feature = "font-face-shaper")]
+    #[cfg(feature = "font-face-outline")]
     variations: Vec<crate::text::weight::Variation>,
     /// The CoreText font that draws the glyph outlines, for a system font
     /// whose outlines are in a format the map doesn't read.
@@ -712,7 +712,7 @@ impl FontData {
         FontData {
             bytes,
             face_index: 0,
-            #[cfg(feature = "font-face-shaper")]
+            #[cfg(feature = "font-face-outline")]
             variations: Vec::new(),
             #[cfg(all(target_vendor = "apple", feature = "system-fonts"))]
             core_text_outlines: None,
@@ -720,14 +720,14 @@ impl FontData {
     }
 
     /// The font with explicit variation coordinates.
-    #[cfg(feature = "font-face-shaper")]
+    #[cfg(feature = "font-face-outline")]
     #[must_use]
     pub(crate) fn with_variations(self, variations: Vec<crate::text::weight::Variation>) -> Self {
         FontData { variations, ..self }
     }
 
     /// The explicit variation coordinates, if any.
-    #[cfg(feature = "font-face-shaper")]
+    #[cfg(feature = "font-face-outline")]
     pub(crate) fn variations(&self) -> &[crate::text::weight::Variation] {
         &self.variations
     }
@@ -765,7 +765,7 @@ impl FontData {
 
     /// The same bytes, for readers that take any shared bytes.
     #[must_use]
-    #[cfg(feature = "font-face-shaper")]
+    #[cfg(feature = "font-face-outline")]
     pub(crate) fn shared(&self) -> Arc<dyn AsRef<[u8]> + Send + Sync> {
         Arc::clone(&self.bytes)
     }
@@ -799,9 +799,9 @@ impl std::fmt::Debug for FontData {
 /// Equal when both share the same bytes and use the same face and variations.
 impl PartialEq for FontData {
     fn eq(&self, other: &Self) -> bool {
-        #[cfg(feature = "font-face-shaper")]
+        #[cfg(feature = "font-face-outline")]
         let variations_eq = self.variations == other.variations;
-        #[cfg(not(feature = "font-face-shaper"))]
+        #[cfg(not(feature = "font-face-outline"))]
         let variations_eq = true;
         Arc::ptr_eq(&self.bytes, &other.bytes) && self.face_index == other.face_index && variations_eq
     }

@@ -37,6 +37,10 @@ impl Default for FontFaceLoadOptions {
     }
 }
 
+/// Completion callback delivering an asynchronously loaded or upgraded shaper
+/// on the render thread.
+pub type ShaperCallback = Box<dyn FnOnce(Option<Box<dyn FontFaceShaper>>)>;
+
 /// A font file loaded for shaping: what `Shaper` does for `GlyphStore`.
 pub trait FontFaceShaper {
     /// Appends the glyphs of `text`, one run of one direction in logical
@@ -87,6 +91,20 @@ pub trait FontFaceShaper {
     /// Returns one atlas-ready [`Glyph`] per entry in order. Monochrome
     /// glyphs are signed distance fields. Color glyphs use their default scale.
     fn rasterize_sdf_batch(&self, glyphs: &[GlyphID]) -> Vec<Glyph>;
+
+    /// Whether this face should be upgraded to a fuller shaper before shaping
+    /// `text` in `direction` and `language` (for example when a browser canvas
+    /// fast-path face meets RTL, vertical text, complex scripts, combining
+    /// marks, or language-dependent `GSUB` forms).
+    fn needs_upgrade(&self, _text: &[char], _direction: ShapeDirection, _language: Option<&str>) -> bool {
+        false
+    }
+
+    /// Asynchronously upgrades this face to a fuller shaper and delivers the
+    /// replacement (or `None` on failure) to `done` on the render thread.
+    fn upgrade_async(&self, done: ShaperCallback) {
+        done(None);
+    }
 }
 
 /// Loads font files as `FontFaceShaper`s.
@@ -141,12 +159,26 @@ pub trait FontFaceEngine: Send + Sync {
     ) -> Option<Arc<dyn FontFaceShaper + Send + Sync>> {
         self.load_background(font, data, options.weight, options.italic)
     }
+
+    /// Whether this engine loads individual font faces asynchronously via
+    /// [`load_async`](Self::load_async) rather than requiring a global upfront
+    /// [`prepare`](Self::prepare) step.
+    fn supports_async_load(&self) -> bool {
+        false
+    }
+
+    /// Asynchronously opens a font file and delivers the shaper (or `None` if
+    /// unreadable) to `done` on the render thread. Only called when
+    /// [`supports_async_load`](Self::supports_async_load) is `true`.
+    fn load_async(&self, _font: GlyphFont, _data: FontData, _options: FontFaceLoadOptions, done: ShaperCallback) {
+        done(None);
+    }
 }
 
 /// The engine of a renderer that wasn't given one
 /// (`Renderer::set_font_face_engine`): `Shaper` with the
 /// `font-face-shaper` feature, else one that loads nothing.
-#[cfg(feature = "font-face-shaper")]
+#[cfg(feature = "font-face-harfrust")]
 #[must_use]
 pub fn default_engine() -> Arc<dyn FontFaceEngine> {
     Arc::new(in_process::ShaperEngine)
@@ -155,7 +187,7 @@ pub fn default_engine() -> Arc<dyn FontFaceEngine> {
 /// Without the shaper, a style's font faces load nothing until a host sets
 /// an engine: their text is left out, as for a font file that fails to
 /// parse.
-#[cfg(not(feature = "font-face-shaper"))]
+#[cfg(not(feature = "font-face-harfrust"))]
 #[must_use]
 pub(crate) fn default_engine() -> Arc<dyn FontFaceEngine> {
     struct NoEngine;
@@ -179,7 +211,7 @@ pub(crate) fn default_engine() -> Arc<dyn FontFaceEngine> {
     Arc::new(NoEngine)
 }
 
-#[cfg(feature = "font-face-shaper")]
+#[cfg(feature = "font-face-harfrust")]
 mod in_process {
     use std::sync::Arc;
 

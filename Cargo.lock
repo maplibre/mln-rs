@@ -3446,6 +3446,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "mln-rs-web-shaper-color"
+version = "0.0.28"
+dependencies = [
+ "js-sys",
+ "mln-rs-engine",
+ "mln-rs-wire",
+ "wasm-bindgen",
+]
+
+[[package]]
+name = "mln-rs-web-woff2"
+version = "0.0.28"
+dependencies = [
+ "wasm-bindgen",
+ "wuff",
+]
+
+[[package]]
 name = "mln-rs-webgpu"
 version = "0.0.28"
 dependencies = [

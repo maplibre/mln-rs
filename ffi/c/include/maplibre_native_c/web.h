@@ -26,9 +26,12 @@
  *   recovering from silent background worker preemption. On window scopes this
  *   runs automatically when `document` returns to `visible`; worker-hosted maps
  *   and WebView hosts can call it directly on foreground resume.
- * - `mlnWebSetShaperLoader(loader)` supplies an async function returning the
- *   initialized font-face shaper module bindings when a style declares font
- *   faces.
+ * - `mlnWebSetShaperLoader(loader)` supplies lazy helper loaders
+ *   (`{ complex, color, woff1, woff2 }`, each an async function returning the
+ *   initialized module bindings, or a single async function for `complex`).
+ *   Simple monochrome LTR font faces render via browser `FontFace` +
+ *   `OffscreenCanvas` with zero Wasm; `mln_web_shaper`, `mln_web_shaper_color`,
+ *   `woff1.js`, and `mln_web_woff2` load on demand only when needed.
  *
  * In Firefox, a Web Worker draws each system font family in a fallback font
  * until the main thread has used it

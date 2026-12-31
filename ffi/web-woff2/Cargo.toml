@@ -1,0 +1,24 @@
+[package]
+name = "mln-rs-web-woff2"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description.workspace = true
+license.workspace = true
+repository.workspace = true
+include.workspace = true
+# Lazy WOFF 2.0 decompressor loaded only when a browser map needs a Wasm
+# font-face shaper or color font rasterizer to read a `.woff2` file.
+publish = false
+autotests = false
+
+[lib]
+name = "mln_web_woff2"
+crate-type = ["cdylib"]
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen.workspace = true
+wuff.workspace = true
+
+[lints]
+workspace = true

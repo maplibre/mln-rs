@@ -1,6 +1,6 @@
 // Decodes WOFF and WOFF2 font files to the SFNT (TrueType or OpenType) font
-// they hold, before a face reads it. The wuff crate decodes both; WOFF's zlib streams inflate through flate2, which
-// the rest of the workspace uses too.
+// they hold, before a face reads it. The wuff crate decodes both; WOFF's zlib
+// streams inflate through flate2, which the rest of the workspace uses too.
 
 use std::error::Error;
 
@@ -35,7 +35,10 @@ pub(crate) fn to_sfnt(data: FontData) -> Result<FontData, WoffError> {
         Some(b"wOF2") => decode_woff2(data.as_bytes())?,
         _ => return Ok(data),
     };
-    Ok(FontData::from(decoded).with_face_index(data.face_index()).with_variations(data.variations().to_vec()))
+    let font = FontData::from(decoded).with_face_index(data.face_index());
+    #[cfg(feature = "font-face-outline")]
+    let font = font.with_variations(data.variations().to_vec());
+    Ok(font)
 }
 
 /// Decodes a WOFF2 file. A collection decodes to a TrueType collection.

@@ -26,5 +26,10 @@ web_build . "$target" "$profile" demo-webgl ${extra[@]+"${extra[@]}"}
 web_bind "$target" "$profile" mln_web "$pkg/webgl" --strip-debug
 web_build . "$target" "$profile" demo-shaper
 web_bind "$target" "$profile" mln_web_shaper "$pkg" --strip-debug
+web_build . "$target" "$profile" web-shaper-color
+web_bind "$target" "$profile" mln_web_shaper_color "$pkg" --strip-debug
+web_build . "$target" "$profile" web-woff2
+web_bind "$target" "$profile" mln_web_woff2 "$pkg" --strip-debug
+cp ffi/c/web-package/woff1.js ffi/c/web-package/woff1.d.ts "$pkg/"
 pnpm -C examples/web install --frozen-lockfile
 pnpm -C examples/web build

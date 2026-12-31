@@ -54,7 +54,9 @@
 // (while PBF range loads leave the cache intact). The cache also empties when
 // it is full.
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 use std::sync::{Arc, Weak};
 
 use hashlink::LinkedHashMap;
@@ -82,6 +84,22 @@ use crate::text::tagged_string::{FontStackHash, font_stack_hash};
 use crate::text::tiny_sdf::{SdfScratch, to_sdf_with};
 use crate::text::{BiDiRun, ShapeDirection, ShapedText, visual_runs};
 use crate::tile_store::inbox::{InboxSender, TileEvent, Waker};
+
+/// Completed per-face async load waiting for [`GlyphStore::update`].
+struct AsyncLoadResult {
+    epoch: u64,
+    font_stack: FontStack,
+    range: GlyphRange,
+    id: u64,
+    shaper: Option<Box<dyn FontFaceShaper>>,
+}
+
+/// Completed non-blocking face upgrade waiting for [`GlyphStore::update`].
+struct AsyncUpgradeResult {
+    epoch: u64,
+    font: GlyphFont,
+    shaper: Option<Box<dyn FontFaceShaper>>,
+}
 
 /// What a glyph range's response brought.
 pub(crate) enum GlyphData {
@@ -497,6 +515,18 @@ pub(crate) struct GlyphStore {
     /// Font files that arrived before the engine was ready, with the
     /// request each answers.
     deferred_responses: Vec<(FontData, FontStack, GlyphRange, u64)>,
+    /// Incremented whenever the style's font faces change, invalidating
+    /// in-flight async loads and upgrades from the previous style.
+    style_epoch: u64,
+    /// Per-face async loads completed since the last `update`.
+    pending_async_loads: Rc<Cell<Vec<AsyncLoadResult>>>,
+    /// Face upgrades completed since the last `update`.
+    pending_upgrades: Rc<Cell<Vec<AsyncUpgradeResult>>>,
+    /// Faces currently upgrading to a fuller shaper.
+    upgrading_faces: VecSet<GlyphFont>,
+    /// Faces whose upgrade failed, kept so shaping falls back to the current
+    /// face instead of retrying indefinitely.
+    upgrade_failed: VecSet<GlyphFont>,
     shapers: Shapers,
     /// Shaped glyphs are shared across font stacks and languages.
     face_glyphs: HashMap<GlyphID, GlyphSource>,
@@ -544,6 +574,11 @@ impl GlyphStore {
             engine_prepared: false,
             engine_readiness: Arc::default(),
             deferred_responses: Vec::new(),
+            style_epoch: 0,
+            pending_async_loads: Rc::new(Cell::new(Vec::new())),
+            pending_upgrades: Rc::new(Cell::new(Vec::new())),
+            upgrading_faces: VecSet::default(),
+            upgrade_failed: VecSet::default(),
             shapers: VecMap::new(),
             face_glyphs: HashMap::default(),
             monochrome: BitmapCache::new(MAX_MONOCHROME_BYTES),
@@ -632,14 +667,41 @@ impl GlyphStore {
         }
     }
 
-    /// Takes in the font files that waited for the engine once it reported
-    /// back.
+    /// Takes in font files that waited for the engine, async per-face loads,
+    /// and completed shaper upgrades.
     pub(crate) fn update(&mut self) {
         if !self.deferred_responses.is_empty() && self.engine_readiness.lock().result.is_some() {
             for (data, font_stack, range, id) in std::mem::take(&mut self.deferred_responses) {
                 if self.is_loading(&font_stack, range, id) {
                     self.process_data(Ok(Some(GlyphData::Font(data))), &font_stack, range, id);
                 }
+            }
+        }
+        let async_loads = self.pending_async_loads.take();
+        for AsyncLoadResult { epoch, font_stack, range, id, shaper } in async_loads {
+            if epoch == self.style_epoch && self.is_loading(&font_stack, range, id) {
+                let shaper = shaper.map(Arc::<dyn FontFaceShaper>::from);
+                self.finish_font_loaded(&font_stack, range, shaper);
+            }
+        }
+        let upgrades = self.pending_upgrades.take();
+        for AsyncUpgradeResult { epoch, font, shaper } in upgrades {
+            if epoch != self.style_epoch {
+                continue;
+            }
+            self.upgrading_faces.remove(&font);
+            if let Some(shaper) = shaper {
+                self.shapers.insert(font, Arc::from(shaper));
+                // Upgraded faces may use different glyph IDs (e.g. OpenType
+                // glyph IDs replacing Canvas local IDs).
+                self.face_glyphs.retain(|id, _| id.font != font);
+                self.color_glyphs.retain(|(id, _, _), _| id.font != font);
+                self.revision += 1;
+                self.shaping_revision += 1;
+                self.shape_cache.clear(self.shaping_revision);
+            } else {
+                self.upgrade_failed.insert(font);
+                self.revision += 1;
             }
         }
     }
@@ -1031,13 +1093,16 @@ impl GlyphStore {
             // the glyphs of one stack and language rasterize in one batch.
             return Source::Rasterize { failed, fallback_to_pbf: false };
         }
-        let entry = self.entries.entry(font_stack.clone()).or_default();
         if let Some((font, mut face_gid)) = found_face
-            && let Some(shaper) = self.shapers.get(&font)
+            && let Some(shaper) = self.shapers.get(&font).cloned()
         {
-            if let Some(language) = stack.language.as_deref().or(self.language.as_deref())
+            let language = stack.language.clone().or_else(|| self.language.clone());
+            if let Some(language) = language.as_deref()
                 && let Some(c) = glyph_id.char()
             {
+                if self.maybe_upgrade(font, &shaper, &[c], ShapeDirection::LeftToRight, Some(language)) {
+                    return Source::Waits;
+                }
                 // One code point has one atlas slot. Keep the nominal glyph
                 // when shaping would require a sequence of glyphs.
                 let mut shaped = ShapedText::default();
@@ -1048,6 +1113,7 @@ impl GlyphStore {
                     face_gid = form.id;
                 }
             }
+            let entry = self.entries.entry(font_stack.clone()).or_default();
             let source = if shaper.is_color_glyph(face_gid) {
                 GlyphSource::Color(face_gid)
             } else {
@@ -1060,6 +1126,7 @@ impl GlyphStore {
             cache.glyphs.insert(glyph_id, LocalGlyph { source, stand_in: false });
             return Source::Has { failed };
         }
+        let entry = self.entries.entry(font_stack.clone()).or_default();
         // A face that failed may have the glyph: a later wait requests
         // its file again.
         if failed.is_empty() {
@@ -1205,6 +1272,13 @@ impl GlyphStore {
                     if !missed_texts.is_empty() {
                         let run_slices: Vec<(&[char], ShapeDirection)> =
                             all_runs.iter().map(|(text, _, direction)| (text.as_slice(), *direction)).collect();
+                        if run_slices
+                            .iter()
+                            .any(|&(text, direction)| self.maybe_upgrade(font, &shaper, text, direction, language))
+                        {
+                            waits = true;
+                            continue;
+                        }
                         let mut batch_out = shaper.shape_batch(&run_slices, language).into_iter();
                         let mut run_iter = all_runs.iter();
                         for (str_, count) in missed_texts.into_iter().zip(run_counts) {
@@ -1486,7 +1560,12 @@ impl GlyphStore {
                         continue;
                     };
 
-                    if let Some(fb_shaper) = self.shapers.get(&candidate) {
+                    if let Some(fb_shaper) = self.shapers.get(&candidate).cloned() {
+                        if self.maybe_upgrade(candidate, &fb_shaper, cluster, direction, language) {
+                            *waits = true;
+                            pending = true;
+                            break;
+                        }
                         let mut trial = ShapedText::default();
                         fb_shaper.shape(cluster, direction, language, &mut trial);
                         if !trial.is_empty() && !trial.has_missing_glyph() {
@@ -1665,15 +1744,21 @@ impl GlyphStore {
         match data {
             Some(GlyphData::Glyphs(glyphs)) => range_glyphs = Some(glyphs),
             Some(GlyphData::Font(data)) => {
+                if self.engine.supports_async_load() {
+                    self.start_async_load(font_stack, range, id, data);
+                    return;
+                }
                 if self.defer_until_engine_ready(&data, font_stack, range, id) {
                     return;
                 }
                 self.load_shaper(range.font, data);
             }
-            Some(GlyphData::Shaper(Some(shaper))) => {
-                self.shapers.insert(range.font, shaper);
+            Some(GlyphData::Shaper(shaper)) => {
+                let shaper = shaper.map(|s| -> Arc<dyn FontFaceShaper> { s });
+                self.finish_font_loaded(font_stack, range, shaper);
+                return;
             }
-            Some(GlyphData::Shaper(None)) | None => {}
+            None => {}
         }
 
         self.revision += 1;
@@ -1738,6 +1823,85 @@ impl GlyphStore {
         }
     }
 
+    /// Completes a font-face load whose shaper was opened off the render
+    /// thread or asynchronously.
+    fn finish_font_loaded(
+        &mut self,
+        font_stack: &FontStack,
+        range: GlyphRange,
+        shaper: Option<Arc<dyn FontFaceShaper>>,
+    ) {
+        if let Some(shaper) = shaper {
+            self.shapers.insert(range.font, shaper);
+        }
+        self.revision += 1;
+        self.shaping_revision += 1;
+        for (stack, entry) in &mut self.entries {
+            let failed_before = matches!(
+                entry.ranges.get(&range),
+                Some(RangeState::Failed { .. } | RangeState::Loading { retry: true, .. })
+            );
+            if failed_before {
+                self.recovered.insert((stack.clone(), range));
+                entry.clear_stand_ins();
+                if stack != font_stack {
+                    entry.ranges.insert(range, RangeState::Loaded(None));
+                }
+            }
+        }
+        self.set_range(font_stack, range, RangeState::Loaded(None));
+        self.events.push(RendererEvent::GlyphsLoaded { font_stack: font_stack.clone(), range });
+    }
+
+    /// Starts an async per-face load for `range`, delivering the result in a
+    /// future [`update`](Self::update).
+    fn start_async_load(&mut self, font_stack: &FontStack, range: GlyphRange, id: u64, data: FontData) {
+        let options = self.load_options(range.font);
+        let pending = Rc::clone(&self.pending_async_loads);
+        let wake = Arc::clone(&self.wake);
+        let epoch = self.style_epoch;
+        let font_stack = font_stack.clone();
+        self.engine.load_async(
+            range.font,
+            data,
+            options,
+            Box::new(move |shaper| {
+                let mut queue = pending.take();
+                queue.push(AsyncLoadResult { epoch, font_stack, range, id, shaper });
+                pending.set(queue);
+                wake();
+            }),
+        );
+    }
+
+    /// If `shaper` needs a fuller shaper for `(text, direction, language)` and
+    /// hasn't already failed to upgrade, triggers an async upgrade (once per
+    /// face) and returns `true` so the caller waits non-blockingly.
+    fn maybe_upgrade(
+        &mut self,
+        font: GlyphFont,
+        shaper: &Arc<dyn FontFaceShaper>,
+        text: &[char],
+        direction: ShapeDirection,
+        language: Option<&str>,
+    ) -> bool {
+        if self.upgrade_failed.contains(&font) || !shaper.needs_upgrade(text, direction, language) {
+            return false;
+        }
+        if self.upgrading_faces.insert(font) {
+            let pending = Rc::clone(&self.pending_upgrades);
+            let wake = Arc::clone(&self.wake);
+            let epoch = self.style_epoch;
+            shaper.upgrade_async(Box::new(move |upgraded| {
+                let mut queue = pending.take();
+                queue.push(AsyncUpgradeResult { epoch, font, shaper: upgraded });
+                pending.set(queue);
+                wake();
+            }));
+        }
+        true
+    }
+
     /// Drops the glyphs and pending requests of the font stacks not in
     /// `keep`. A tile still waiting for them requests them again.
     pub(crate) fn evict(&mut self, keep: &VecSet<FontStack>) {
@@ -1778,13 +1942,18 @@ impl GlyphStore {
             // A style's face types can be other faces' in the next style.
             let device_faces = &self.device_faces;
             let is_device = |font: GlyphFont| device_faces.iter().any(|face| face.font == font);
+            self.style_epoch += 1;
+            self.pending_async_loads.take();
+            self.pending_upgrades.take();
+            self.upgrading_faces.clear();
+            self.upgrade_failed.clear();
             self.shapers.retain(|font, _| is_device(*font));
             self.face_glyphs.retain(|id, _| is_device(id.font));
             self.color_glyphs.retain(|(id, _, _), _| is_device(id.font));
             self.forget_resolved();
         }
         self.font_faces = faces;
-        if has_faces {
+        if has_faces && !self.engine.supports_async_load() {
             self.prepare_engine();
         }
         changed

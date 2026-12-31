@@ -15,6 +15,7 @@ mod archive_tilejson;
 mod asset_file_source;
 pub mod cache_policy;
 pub mod chrono;
+#[cfg(any(not(target_family = "wasm"), feature = "pmtiles"))]
 pub mod compression;
 pub mod constants;
 #[cfg(has_cache_database)]

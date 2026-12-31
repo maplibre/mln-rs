@@ -219,14 +219,14 @@ impl WebMap {
         width: u32,
         height: u32,
         pixel_ratio: f64,
-        load_shaper: js_sys::Function,
+        load_shaper: JsValue,
         fallback_font_faces: Option<String>,
         local_ideographs: bool,
         style: String,
         cap_drape_memory: Option<bool>,
         video_host: Option<VideoHost>,
     ) -> Result<WebMap, JsValue> {
-        shaper::set_loader(load_shaper);
+        shaper::set_loader(&load_shaper);
         let options = ContextOptions {
             fetch_preloads: PRELOADS.with(|preloads| preloads.borrow().clone()),
             ..ContextOptions::default()

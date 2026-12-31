@@ -18,11 +18,13 @@ mod bidi;
 mod bidi_mirroring;
 #[cfg(target_family = "wasm")]
 pub mod browser_glyph_rasterizer;
-#[cfg(feature = "font-face-shaper")]
-mod colr;
+#[cfg(feature = "font-face-color")]
+mod color_shaper;
+#[cfg(feature = "font-face-color")]
+pub mod colr;
 pub mod constants;
-#[cfg(feature = "font-face-shaper")]
-mod face;
+#[cfg(feature = "font-face-outline")]
+pub mod face;
 pub mod font_face_engine;
 pub mod font_face_wire;
 #[cfg(any(feature = "system-fonts", target_family = "wasm"))]
@@ -34,8 +36,10 @@ pub mod glyph_pbf;
 pub(crate) mod glyph_store;
 mod line_breaks;
 pub mod local_fonts;
-#[cfg(feature = "font-face-shaper")]
-mod rasterize;
+#[cfg(feature = "font-face-outline")]
+pub mod rasterize;
+#[cfg(any(target_family = "wasm", test))]
+pub(crate) mod sfnt_probe;
 mod shaper;
 pub mod shaping;
 #[cfg(test)]
@@ -44,12 +48,16 @@ mod shaping_test;
 pub mod system_fonts;
 pub mod tagged_string;
 pub mod tiny_sdf;
+#[cfg(any(target_family = "wasm", test))]
+pub(crate) mod web_font_utils;
 pub(crate) mod weight;
-#[cfg(feature = "font-face-shaper")]
+#[cfg(feature = "font-face-woff")]
 mod woff;
 
 pub use arabic::shape_arabic;
 pub use bidi::{BiDiRun, starts_right_to_left, visual_runs};
+#[cfg(feature = "font-face-color")]
+pub use color_shaper::ColorShaper;
 #[cfg(all(feature = "system-fonts", not(target_family = "wasm")))]
 pub(crate) use face::FontFile;
 pub use glyph::{
@@ -57,7 +65,7 @@ pub use glyph::{
     GlyphRange, PositionedContent, PositionedGlyph, PositionedLine, ShapeResults, Shaping, TextOrientation,
 };
 pub use glyph_cache::GlyphCache;
-#[cfg(feature = "font-face-shaper")]
+#[cfg(feature = "font-face-harfrust")]
 pub use shaper::Shaper;
 pub use shaper::{GlyphAdjust, GlyphFlags, ShapeDirection, ShapedGlyph, ShapedText};
 pub use shaping::{

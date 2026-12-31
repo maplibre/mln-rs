@@ -36,7 +36,7 @@ locale = ["mln_style/locale"]
 # Spatial expressions (`within`, `distance`).
 spatial-expressions = ["mln_style/spatial-expressions"]
 # PMTiles archive file source (`pmtiles://` URLs).
-pmtiles = ["dep:bytes", "dep:pmtiles"]
+pmtiles = ["dep:bytes", "dep:flate2", "dep:pmtiles"]
 # Mapbox Vector Tiles (MVT), decoded with fast-mvt. Without it, MVT sources
 # draw nothing.
 mvt = ["dep:fast-mvt"]
@@ -60,21 +60,28 @@ metal = ["dep:mln_mtl"]
 vulkan = ["dep:mln_vulkan", "mln_vulkan?/macos"]
 d3d12 = ["dep:mln_d3d12"]
 gl = ["dep:mln_gl", "mln_gl?/macos"]
+# Granular sub-features of `font-face-shaper` used by the browser's lazy
+# shaper modules (`ffi/web-shaper`, `ffi/web-shaper-color`) so each module
+# links only the crates it needs. Native builds turn on `font-face-shaper`.
+font-face-outline = ["dep:ab_glyph_rasterizer", "dep:skrifa"]
+font-face-harfrust = [
+  "font-face-outline",
+  "dep:harfrust",
+  "dep:unicode-segmentation",
+]
+font-face-color = ["font-face-outline", "dep:png", "dep:vello_common"]
+font-face-woff = ["dep:wuff"]
 # The style's font faces shaped in-process with `text::Shaper`
 # (HarfRust), the default FontFaceEngine (src/text/font_face_engine.rs). The
 # workspace's packages depend on this crate without its default features,
 # and those that render natively (mln-rs-runtime, and mln-rs,
 # examples/desktop, tools/render-test and tools/bench) turn this one on. The browser build (examples/web) leaves it
-# off: HarfRust, skrifa and the glyph rasterizer go into its second module,
-# ffi/web-shaper, which its map loads only for styles with font faces.
+# off and loads the granular shaper modules on demand.
 font-face-shaper = [
-  "dep:ab_glyph_rasterizer",
-  "dep:harfrust",
-  "dep:png",
-  "dep:skrifa",
-  "dep:unicode-segmentation",
-  "dep:vello_common",
-  "dep:wuff",
+  "font-face-outline",
+  "font-face-harfrust",
+  "font-face-color",
+  "font-face-woff",
 ]
 # MapLibre Tiles (MLT), decoded with mlt-core. Without it, MLT sources draw
 # nothing: their tiles load, keep their bytes and read as tiles without
@@ -132,7 +139,7 @@ buffa.workspace = true
 bytes = { workspace = true, optional = true }
 etagere.workspace = true
 fast-mvt = { workspace = true, optional = true }
-flate2.workspace = true
+flate2 = { workspace = true, optional = true }
 geo-types.workspace = true
 geo-index.workspace = true
 geojson.workspace = true
@@ -253,6 +260,7 @@ ureq = { workspace = true, features = [
 # The host's WebGPU devices and surfaces.
 mln_wgpu = { workspace = true, optional = true }
 wgpu = { workspace = true, optional = true }
+flate2.workspace = true
 image-webp.workspace = true
 memmap2 = { workspace = true, optional = true }
 png.workspace = true

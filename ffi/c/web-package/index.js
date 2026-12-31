@@ -32,10 +32,23 @@ function configure() {
         type: "module",
       }),
   );
-  mlnWebSetShaperLoader(async () => {
-    const shaper = await import("./mln_web_shaper.js");
-    await shaper.default();
-    return shaper;
+  mlnWebSetShaperLoader({
+    complex: async () => {
+      const shaper = await import("./mln_web_shaper.js");
+      await shaper.default();
+      return shaper;
+    },
+    color: async () => {
+      const shaper = await import("./mln_web_shaper_color.js");
+      await shaper.default();
+      return shaper;
+    },
+    woff1: () => import("./woff1.js"),
+    woff2: async () => {
+      const woff2 = await import("./mln_web_woff2.js");
+      await woff2.default();
+      return woff2;
+    },
   });
 }
 

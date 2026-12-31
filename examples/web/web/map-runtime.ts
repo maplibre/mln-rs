@@ -392,10 +392,23 @@ export function createMapRuntime({ webgl2, post }: MapRuntimeHost): MapRuntime {
     };
     mlnWebConfigureTileWorkers(tileWorkerCount, spawnTileWorker);
 
-    const loadShaper = async () => {
-      const shaper = await import("./pkg/mln_web_shaper.js");
-      await shaper.default();
-      return shaper;
+    const loadShaper = {
+      complex: async () => {
+        const shaper = await import("./pkg/mln_web_shaper.js");
+        await shaper.default();
+        return shaper;
+      },
+      color: async () => {
+        const shaper = await import("./pkg/mln_web_shaper_color.js");
+        await shaper.default();
+        return shaper;
+      },
+      woff1: () => import("./pkg/woff1.js"),
+      woff2: async () => {
+        const woff2 = await import("./pkg/mln_web_woff2.js");
+        await woff2.default();
+        return woff2;
+      },
     };
 
     let frameRequest: number | null = null;

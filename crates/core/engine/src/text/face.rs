@@ -1,7 +1,9 @@
 //! A font face that the map shapes text with and draws glyphs from.
 
+#[cfg(feature = "font-face-color")]
 use std::sync::Arc;
 
+#[cfg(feature = "font-face-color")]
 use skrifa::font::glyph::color::PaletteType;
 use skrifa::font::glyph::outline::{DrawOptions, OutlineGlyph, PathContourStart};
 use skrifa::raw::types::Fixed;
@@ -18,10 +20,12 @@ pub(crate) struct Face {
     /// made at another weight), or `None` when the data
     /// holds no font this can read or the font maps no characters.
     font: Option<Font>,
+    #[cfg(feature = "font-face-color")]
     has_bitmap_strikes: bool,
     /// Resolved OpenType `CPAL` palette (unpremultiplied sRGBA) after applying
     /// `FontPalette` selection and any per-index overrides. Empty if the font
     /// has no `CPAL` table.
+    #[cfg(feature = "font-face-color")]
     resolved_palette: Arc<[[u8; 4]]>,
     #[cfg(all(target_vendor = "apple", feature = "system-fonts"))]
     core_text_outlines: Option<crate::text::system_fonts::apple::Outlines>,
@@ -29,6 +33,7 @@ pub(crate) struct Face {
 
 /// Resolves `palette` and `overrides` against `font`'s `CPAL` table into a
 /// contiguous slice of unpremultiplied sRGBA `[r, g, b, a]` colors.
+#[cfg(feature = "font-face-color")]
 fn resolve_cpal_palette(font: &Font, palette: FontPalette, overrides: &[(u16, [u8; 4])]) -> Arc<[[u8; 4]]> {
     let palettes = font.palettes();
     let selected = match palette {
@@ -69,7 +74,12 @@ impl Face {
         palette: FontPalette,
         palette_overrides: &[(u16, [u8; 4])],
     ) -> Self {
+        #[cfg(not(feature = "font-face-color"))]
+        let _ = (palette, palette_overrides);
+        #[cfg(feature = "font-face-woff")]
         let data = crate::text::woff::to_sfnt(font_data.into()).ok();
+        #[cfg(not(feature = "font-face-woff"))]
+        let data = Some(font_data.into());
         let font = data
             .as_ref()
             .and_then(|data| Font::new(data.shared(), data.face_index()))
@@ -81,11 +91,14 @@ impl Face {
             });
         let variations = data.as_ref().map_or(&[][..], FontData::variations);
         let font = font.map(|font| crate::text::weight::with_variations(font, weight, italic, variations));
+        #[cfg(feature = "font-face-color")]
         let resolved_palette =
             font.as_ref().map_or_else(|| Arc::from([]), |font| resolve_cpal_palette(font, palette, palette_overrides));
         Face {
+            #[cfg(feature = "font-face-color")]
             has_bitmap_strikes: font.as_ref().is_some_and(|font| font.bitmap_strikes().source().is_some()),
             font,
+            #[cfg(feature = "font-face-color")]
             resolved_palette,
             #[cfg(all(target_vendor = "apple", feature = "system-fonts"))]
             core_text_outlines,
@@ -105,12 +118,14 @@ impl Face {
 
     /// Resolved `CPAL` palette colors (unpremultiplied sRGBA) with any
     /// face-level overrides applied.
+    #[cfg(feature = "font-face-color")]
     #[must_use]
     pub(crate) fn resolved_palette(&self) -> &[[u8; 4]] {
         &self.resolved_palette
     }
 
     /// Linear horizontal advance at `SDF_FONT_SIZE`.
+    #[cfg(any(feature = "font-face-color", all(target_vendor = "apple", feature = "system-fonts")))]
     #[must_use]
     pub(crate) fn h_advance(&self, id: GlyphId) -> Option<f32> {
         let font = self.font.as_ref()?;
@@ -140,16 +155,28 @@ impl Face {
 
     /// Whether `index` is a color glyph (`COLRv0`, `COLRv1`, `sbix`, or
     /// `CBDT`/`CBLC`).
+    #[cfg_attr(
+        not(feature = "font-face-color"),
+        expect(clippy::unused_self, reason = "reads self under font-face-color")
+    )]
     #[must_use]
     pub(crate) fn is_color_glyph(&self, index: u16) -> bool {
-        let Some(font) = self.font() else {
-            return false;
-        };
-        let id = GlyphId::new(u32::from(index));
-        if !self.resolved_palette.is_empty() && font.color_glyphs().get(id).is_some() {
-            return true;
+        #[cfg(feature = "font-face-color")]
+        {
+            let Some(font) = self.font() else {
+                return false;
+            };
+            let id = GlyphId::new(u32::from(index));
+            if !self.resolved_palette.is_empty() && font.color_glyphs().get(id).is_some() {
+                return true;
+            }
+            self.has_bitmap_strikes && crate::text::colr::select_color_bitmap(font, id, None).is_some()
         }
-        self.has_bitmap_strikes && crate::text::colr::select_color_bitmap(font, id, None).is_some()
+        #[cfg(not(feature = "font-face-color"))]
+        {
+            let _ = index;
+            false
+        }
     }
 
     /// The index of the glyph the font maps `c` to, if the map can draw it:

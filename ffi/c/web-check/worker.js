@@ -1570,6 +1570,325 @@ async function showPluginSourceAndLayer() {
     throw new Error("plugin source release_user_data did not run on teardown");
 }
 
+/**
+ * Verifies all four browser font-face tiers and their exact lazy Wasm module
+ * loading boundaries on real OffscreenCanvases:
+ * 1. Simple monochrome LTR (`fraction.ttf`): renders via browser FontFace +
+ *    OffscreenCanvas with ZERO helper Wasm modules downloaded.
+ * 2. Color font (`colr-mvg.ttf`): lazy-loads `mln_web_shaper_color` only (no
+ *    HarfRust, no WOFF2).
+ * 3. WOFF 1.0 complex script (`khmer.woff`): unpacks via `DecompressionStream`
+ *    and lazy-loads `mln_web_shaper` (HarfRust) without WOFF2 Wasm.
+ * 4. WOFF 2.0 complex script (`khmer.woff2`): lazy-loads `mln_web_woff2`.
+ */
+async function showTieredFontFaces() {
+  const origin = new URL(self.location.href).origin;
+  const fetches = async () => (await fetch(`${origin}/__wasm_fetches`)).json();
+
+  const cases = [
+    {
+      name: "tier0-canvas-monochrome",
+      fontName: "Tier0Face",
+      url: `${origin}/fonts/fraction.ttf`,
+      bg: "#000000",
+      text: "12",
+      checkPixels: (data) => {
+        if (data[0] > 10 || data[1] > 10 || data[2] > 10) return false;
+        let white = 0;
+        for (let i = 0; i < data.length; i += 4)
+          if (data[i] > 180 && data[i + 1] > 180 && data[i + 2] > 180) white++;
+        return white > 20;
+      },
+      assertFetches: (list) => {
+        if (list.length !== 0)
+          throw new Error(
+            `tier0-canvas expected 0 Wasm shaper modules, got: ${list.join(", ")}`,
+          );
+      },
+    },
+    {
+      name: "lazy-color-only",
+      fontName: "ColorFace",
+      url: `${origin}/fonts/colr-mvg.ttf`,
+      bg: "#001830",
+      text: "V",
+      checkPixels: (data) => {
+        if (data[0] > 10 || data[1] < 15 || data[1] > 35 || data[2] < 35)
+          return false;
+        let colored = 0;
+        for (let i = 0; i < data.length; i += 4) {
+          const r = data[i],
+            g = data[i + 1],
+            b = data[i + 2];
+          if (r > 80 && (Math.abs(r - g) > 40 || Math.abs(r - b) > 40))
+            colored++;
+        }
+        return colored > 20;
+      },
+      assertFetches: (list) => {
+        if (!list.includes("mln_web_shaper_color_bg.wasm"))
+          throw new Error(
+            `lazy-color expected mln_web_shaper_color_bg.wasm, got: ${list.join(", ")}`,
+          );
+        if (list.includes("mln_web_shaper_bg.wasm"))
+          throw new Error(
+            `lazy-color must not load HarfRust (mln_web_shaper_bg.wasm), got: ${list.join(", ")}`,
+          );
+        if (list.includes("mln_web_woff2_bg.wasm"))
+          throw new Error(
+            `lazy-color TTF must not load WOFF2, got: ${list.join(", ")}`,
+          );
+      },
+    },
+    {
+      name: "lazy-woff1-harfrust",
+      fontName: "KhmerWoff1",
+      url: `${origin}/fonts/khmer.woff`,
+      bg: "#200020",
+      text: "ខ្មែរ",
+      checkPixels: (data) => {
+        if (data[0] < 20 || data[1] > 10 || data[2] < 20) return false;
+        let white = 0;
+        for (let i = 0; i < data.length; i += 4)
+          if (data[i] > 180 && data[i + 1] > 180 && data[i + 2] > 180) white++;
+        return white > 20;
+      },
+      assertFetches: (list) => {
+        if (!list.includes("mln_web_shaper_bg.wasm"))
+          throw new Error(
+            `lazy-woff1-harfrust expected mln_web_shaper_bg.wasm, got: ${list.join(", ")}`,
+          );
+        if (list.includes("mln_web_woff2_bg.wasm"))
+          throw new Error(
+            `lazy-woff1-harfrust must not load WOFF2, got: ${list.join(", ")}`,
+          );
+      },
+    },
+    {
+      name: "lazy-woff2-harfrust",
+      fontName: "KhmerWoff2",
+      url: `${origin}/fonts/khmer.woff2`,
+      bg: "#002010",
+      text: "ខ្មែរ",
+      checkPixels: (data) => {
+        if (data[0] > 10 || data[1] < 20 || data[2] < 10) return false;
+        let white = 0;
+        for (let i = 0; i < data.length; i += 4)
+          if (data[i] > 180 && data[i + 1] > 180 && data[i + 2] > 180) white++;
+        return white > 20;
+      },
+      assertFetches: (list) => {
+        if (!list.includes("mln_web_woff2_bg.wasm"))
+          throw new Error(
+            `lazy-woff2-harfrust expected mln_web_woff2_bg.wasm, got: ${list.join(", ")}`,
+          );
+      },
+    },
+  ];
+
+  const canvas = new OffscreenCanvas(SIZE, SIZE);
+  const handle = glue.mlnWebObjectInsert(canvas);
+  const target = alloc(64);
+  view().setUint32(target, 64, true);
+  view().setUint32(target + 4, 17, true);
+  view().setUint32(target + 8, SIZE, true);
+  view().setUint32(target + 12, SIZE, true);
+  view().setUint32(target + 16, handle, true);
+
+  let detaching = false;
+  let released = false;
+  let checkPixels = () => false;
+  let activeLabel = "font-faces";
+  let seen = "no frame";
+  const demandFrame = () => {
+    if (!released && !detaching)
+      check(
+        wasm.mln_map_demand_frame(map, demand, prepare()),
+        `${activeLabel}: demand`,
+      );
+  };
+
+  const attach = alloc(96);
+  view().setUint32(attach, 96, true);
+  view().setUint32(attach + 4, driver === "caller" ? 2 : 1, true);
+  view().setUint32(attach + 16, wake, true);
+  view().setUint32(
+    attach + 20,
+    callback(() => {
+      if (released || detaching) return;
+      view().setBigUint64(batch, 0n, true);
+      view().setUint32(results, 16, true);
+      check(
+        wasm.mln_map_drain_frame_results(map, batch, results, prepare()),
+        `${activeLabel}: drain`,
+      );
+      const count = view().getUint32(results + 12, true);
+      const stride = view().getUint32(results + 4, true);
+      const first = view().getUint32(results + 8, true);
+      let rendered = false;
+      let failed = false;
+      for (let i = 0; i < count; i++) {
+        const disposition = view().getUint32(first + i * stride + 4, true);
+        rendered ||= disposition === 0;
+        failed ||= disposition === 4;
+      }
+      wasm.mln_handle_dispose(view().getBigUint64(batch, true), 0);
+      if (failed)
+        settled?.reject(new Error(`${activeLabel} failed: ${failureOf(map)}`));
+      if (!rendered) return;
+      frames++;
+      scratch.clearRect(0, 0, SIZE, SIZE);
+      scratch.drawImage(canvas, 0, 0);
+      const data = scratch.getImageData(0, 0, SIZE, SIZE).data;
+      let nonBg = 0;
+      const [br, bg, bb] = [data[0], data[1], data[2]];
+      for (let i = 0; i < data.length; i += 4)
+        if (
+          Math.abs(data[i] - br) > 20 ||
+          Math.abs(data[i + 1] - bg) > 20 ||
+          Math.abs(data[i + 2] - bb) > 20
+        )
+          nonBg++;
+      if (checkPixels(data)) settled?.resolve();
+      seen = `${activeLabel}: bg=${[br, bg, bb]} nonBg=${nonBg}`;
+    }),
+    true,
+  );
+  view().setUint32(attach + 40, wake, true);
+  view().setUint32(attach + 44, callback(demandFrame), true);
+  if (driver === "caller") {
+    let queued = false;
+    view().setUint32(attach + 64, wake, true);
+    view().setUint32(
+      attach + 68,
+      callback(() => {
+        if (queued) return;
+        queued = true;
+        queueMicrotask(() => {
+          queued = false;
+          if (!released)
+            check(
+              wasm.mln_map_service_driver_work(map, prepare()),
+              `${activeLabel}: service`,
+            );
+        });
+      }),
+      true,
+    );
+  }
+
+  const attached = completion();
+  check(
+    wasm.mln_map_attach_target(
+      map,
+      target,
+      0n,
+      attach,
+      attached.pointer,
+      prepare(),
+    ),
+    "font-faces: attach",
+  );
+  check(await attached.done, "font-faces: the attach");
+
+  try {
+    for (const c of cases) {
+      activeLabel = c.name;
+      checkPixels = c.checkPixels;
+      seen = "no frame";
+      const outcome = new Promise(
+        (resolve, reject) => (settled = { resolve, reject }),
+      );
+      const timer = setTimeout(async () => {
+        const fetched = await fetches().catch(() => ({ wasm: [], fonts: [] }));
+        settled.reject(
+          new Error(
+            `${c.name}: timed out (${seen}, wasm=${fetched.wasm.join(",") || "none"}, fonts=${fetched.fonts.join(",") || "none"})`,
+          ),
+        );
+      }, 15000);
+      const fontStyle = {
+        version: 8,
+        "font-faces": {
+          [c.fontName]: c.url,
+        },
+        sources: {
+          pt: {
+            type: "geojson",
+            data: { type: "Point", coordinates: [0, 0] },
+          },
+        },
+        layers: [
+          {
+            id: "bg",
+            type: "background",
+            paint: { "background-color": c.bg },
+          },
+          {
+            id: "lbl",
+            type: "symbol",
+            source: "pt",
+            layout: {
+              "text-field": c.text,
+              "text-font": [c.fontName],
+              "text-size": 48,
+            },
+            paint: { "text-color": "#ffffff" },
+          },
+        ],
+      };
+      const doneStyle = completion();
+      check(
+        wasm.mln_map_set_style(
+          map,
+          jsonText(JSON.stringify(fontStyle)),
+          doneStyle.pointer,
+          prepare(),
+        ),
+        `${c.name}: set_style`,
+      );
+      check(await doneStyle.done, `${c.name}: style`);
+      demandFrame();
+      await outcome.finally(() => clearTimeout(timer));
+      const { wasm: wasmList, fonts: fontList } = await fetches();
+      const fontFile = c.url.split("/").pop();
+      if (!fontList.includes(fontFile))
+        throw new Error(
+          `${c.name}: font ${fontFile} was never fetched (fonts=${fontList.join(", ")})`,
+        );
+      c.assertFetches(wasmList);
+      log(
+        c.name,
+        "passed; font:",
+        fontFile,
+        "wasm fetches:",
+        wasmList.join(", ") || "(none)",
+      );
+    }
+  } finally {
+    detaching = true;
+    const detached = completion();
+    check(
+      wasm.mln_map_detach_target(map, detached.pointer, prepare()),
+      "font-faces: detach",
+    );
+    check(await detached.done, "font-faces: the detach");
+    released = true;
+    wasm.mln_web_object_release(handle);
+    const restored = completion();
+    check(
+      wasm.mln_map_set_style(
+        map,
+        jsonText(JSON.stringify(style)),
+        restored.pointer,
+        prepare(),
+      ),
+      "font-faces: restore",
+    );
+    check(await restored.done, "font-faces: restore style");
+  }
+}
+
 try {
   await show("the first session", "detach");
   if (liveWorkers.size !== 0)
@@ -1589,6 +1908,7 @@ try {
   }
   await show("after silent worker preemption", "preempt");
   await show("after closed MessagePorts", "closed-ports");
+  await showTieredFontFaces();
   await showPluginSourceAndLayer();
   if (liveWorkers.size !== 0)
     throw new Error(

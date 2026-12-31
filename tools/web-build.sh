@@ -71,8 +71,16 @@ web_build() {
             mir_move_elimination=true
             cold_crates=(mln-rs-c mln-rs-runtime mln-rs-plugin-abi)
             ;;
-        c-shaper-webgpu | c-shaper-gl)
+        c-shaper-webgpu | c-shaper-gl | demo-shaper)
             packages=(-p mln-rs-web-shaper)
+            immediate_abort=true
+            ;;
+        web-shaper-color)
+            packages=(-p mln-rs-web-shaper-color)
+            immediate_abort=true
+            ;;
+        web-woff2)
+            packages=(-p mln-rs-web-woff2)
             immediate_abort=true
             ;;
         demo)
@@ -86,10 +94,6 @@ web_build() {
             hint_unused+=(hotpath naga object)
             mir_move_elimination=true
             cold_crates=(mln-rs-web mln-rs-example-common)
-            ;;
-        demo-shaper)
-            packages=(-p mln-rs-web-shaper)
-            immediate_abort=true
             ;;
         *)
             echo "error: unknown browser build $build" >&2

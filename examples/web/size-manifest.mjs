@@ -7,12 +7,16 @@ const ORDER = [
   "maplibre_native_c_bg.json",
   "maplibre_native_c_gl_bg.json",
   "mln_web_shaper_bg.json",
+  "mln_web_shaper_color_bg.json",
+  "mln_web_woff2_bg.json",
 ];
 
 const LABELS = {
   "maplibre_native_c_bg.json": "maplibre_native_c (WebGPU)",
   "maplibre_native_c_gl_bg.json": "maplibre_native_c (WebGL 2)",
-  "mln_web_shaper_bg.json": "mln_web_shaper",
+  "mln_web_shaper_bg.json": "mln_web_shaper (HarfRust)",
+  "mln_web_shaper_color_bg.json": "mln_web_shaper_color (COLR/bitmap)",
+  "mln_web_woff2_bg.json": "mln_web_woff2 (WOFF2)",
 };
 
 const dir = process.argv[2];

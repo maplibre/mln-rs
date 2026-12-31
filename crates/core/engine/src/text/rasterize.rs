@@ -283,12 +283,17 @@ pub(super) fn atlas_glyph(
     scale: u8,
     palette: crate::text::glyph::PaletteIndices,
 ) -> Glyph {
-    if let Some(color) = crate::text::colr::rasterize_color_glyph(face, glyph, scale, palette) {
-        return color;
+    #[cfg(feature = "font-face-color")]
+    {
+        if let Some(color) = crate::text::colr::rasterize_color_glyph(face, glyph, scale, palette) {
+            return color;
+        }
+        if let Some(bitmap) = crate::text::colr::rasterize_bitmap_glyph(face, glyph, scale) {
+            return bitmap;
+        }
     }
-    if let Some(bitmap) = crate::text::colr::rasterize_bitmap_glyph(face, glyph, scale) {
-        return bitmap;
-    }
+    #[cfg(not(feature = "font-face-color"))]
+    let _ = (scale, palette);
     RASTER_SCRATCH.with(|cell| {
         let mut scratch = cell.take();
         let result = outline_glyph(face, glyph, &mut scratch);

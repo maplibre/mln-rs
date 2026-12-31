@@ -2313,3 +2313,169 @@ fn missing_mark_in_primary_face_falls_back_whole_cluster_per_font_stack() {
         ]
     );
 }
+
+#[test]
+fn async_engine_loads_faces_and_upgrades_without_global_prepare() {
+    use crate::text::font_face_engine::FontFaceLoadOptions;
+
+    struct TieredShaper {
+        font: GlyphFont,
+        upgraded: bool,
+        upgrade_succeeds: bool,
+        upgrades_started: Arc<AtomicUsize>,
+    }
+
+    impl FontFaceShaper for TieredShaper {
+        fn shape(&self, text: &[char], _: ShapeDirection, _: Option<&str>, shaped: &mut ShapedText) {
+            let base = if self.upgraded { 200u16 } else { 100u16 };
+            for (i, &c) in text.iter().enumerate() {
+                shaped.glyphs.push(ShapedGlyph {
+                    id: GlyphID::with_type(base + (c as u16 % 50), self.font),
+                    cluster: i as u16,
+                    flags: GlyphFlags::NONE,
+                    adjust: GlyphAdjust::new(0.0, 0.0, 12.0),
+                });
+            }
+        }
+        fn glyph_of(&self, c: char) -> Option<GlyphID> {
+            let base = if self.upgraded { 200u16 } else { 100u16 };
+            Some(GlyphID::with_type(base + (c as u16 % 50), self.font))
+        }
+        fn rasterize_sdf_batch(&self, ids: &[GlyphID]) -> Vec<Glyph> {
+            ids.iter().copied().map(stub_glyph).collect()
+        }
+        fn needs_upgrade(&self, text: &[char], direction: ShapeDirection, _: Option<&str>) -> bool {
+            !self.upgraded && (direction != ShapeDirection::LeftToRight || text.contains(&'\u{0627}'))
+        }
+        fn upgrade_async(&self, done: Box<dyn FnOnce(Option<Box<dyn FontFaceShaper>>)>) {
+            self.upgrades_started.fetch_add(1, Ordering::Relaxed);
+            if self.upgrade_succeeds {
+                done(Some(Box::new(TieredShaper {
+                    font: self.font,
+                    upgraded: true,
+                    upgrade_succeeds: true,
+                    upgrades_started: Arc::clone(&self.upgrades_started),
+                })));
+            } else {
+                done(None);
+            }
+        }
+    }
+
+    struct AsyncEngine {
+        prepare_calls: AtomicUsize,
+        load_calls: AtomicUsize,
+        upgrades_started: Arc<AtomicUsize>,
+        upgrade_succeeds: bool,
+    }
+
+    impl FontFaceEngine for AsyncEngine {
+        fn prepare(&self, ready: Box<dyn FnOnce(Result<(), String>) + Send>) {
+            self.prepare_calls.fetch_add(1, Ordering::Relaxed);
+            ready(Ok(()));
+        }
+        fn load(&self, _: GlyphFont, _: FontData, _: u16, _: bool) -> Option<Box<dyn FontFaceShaper>> {
+            None
+        }
+        fn supports_async_load(&self) -> bool {
+            true
+        }
+        fn load_async(
+            &self,
+            font: GlyphFont,
+            _: FontData,
+            _: FontFaceLoadOptions,
+            done: Box<dyn FnOnce(Option<Box<dyn FontFaceShaper>>)>,
+        ) {
+            self.load_calls.fetch_add(1, Ordering::Relaxed);
+            done(Some(Box::new(TieredShaper {
+                font,
+                upgraded: false,
+                upgrade_succeeds: self.upgrade_succeeds,
+                upgrades_started: Arc::clone(&self.upgrades_started),
+            })));
+        }
+    }
+
+    // 1. Successful async load (no global prepare) + upgrade replacing glyph IDs.
+    let upgrades = Arc::new(AtomicUsize::new(0));
+    let engine = Arc::new(AsyncEngine {
+        prepare_calls: AtomicUsize::new(0),
+        load_calls: AtomicUsize::new(0),
+        upgrades_started: Arc::clone(&upgrades),
+        upgrade_succeeds: true,
+    });
+    let face = FontFace::new("Tiered", "local://tiered.woff2", vec![(0, 0x10_FFFF)]);
+    let font = face.font;
+    let fixture = Fixture::with_all(
+        LocalGlyphs::default(),
+        ResponseType::Synchronous,
+        Arc::default(),
+        Arc::<AsyncEngine>::clone(&engine),
+    );
+    fixture.glyphs().set_font_faces(Some(Arc::new(vec![face])));
+    fixture.glyphs().set_url("");
+    fixture.respond(|_| Some(data(Arc::new(b"font".to_vec()))));
+    assert_eq!(engine.prepare_calls.load(Ordering::Relaxed), 0, "async engine skips global prepare");
+
+    let stack = vec!["Tiered".to_owned()];
+    let make_deps = |text: &str| {
+        let mut deps = GlyphDependencies::default();
+        deps.record_pbf_glyphs(&stack, 0, [GlyphID::with_type(0, font)]);
+        deps.shapes
+            .entry(stack.clone())
+            .or_default()
+            .entry(horizontal(font))
+            .or_default()
+            .insert(text.chars().collect(), 0.into());
+        deps
+    };
+
+    // Simple Latin stays on Tier 0 (glyph IDs 100..150, zero upgrades).
+    let latin = fixture.answered(make_deps("A"));
+    let latin_id = latin.shaping[&stack][&horizontal(font)][&vec!['A']].glyphs[0].id;
+    assert_eq!(latin_id.code, 100 + ('A' as u16 % 50));
+    assert_eq!(engine.load_calls.load(Ordering::Relaxed), 1);
+    assert_eq!(upgrades.load(Ordering::Relaxed), 0);
+
+    // Arabic triggers an async upgrade and re-shapes with upgraded glyph IDs (200..250).
+    let arabic = fixture.answered(make_deps("\u{0627}"));
+    let arabic_id = arabic.shaping[&stack][&horizontal(font)][&vec!['\u{0627}']].glyphs[0].id;
+    assert_eq!(arabic_id.code, 200 + (0x0627 % 50));
+    assert_eq!(upgrades.load(Ordering::Relaxed), 1);
+
+    // Subsequent Latin uses the upgraded shaper's IDs and freshly rasterized bitmaps.
+    let latin_after = fixture.answered(make_deps("A"));
+    let latin_after_id = latin_after.shaping[&stack][&horizontal(font)][&vec!['A']].glyphs[0].id;
+    assert_eq!(latin_after_id.code, 200 + ('A' as u16 % 50));
+    assert!(latin_after.glyphs[&font_stack_hash(&stack)][&latin_after_id].is_some());
+
+    // 2. Failed upgrade falls back to the existing shaper without hanging or looping.
+    let failed_upgrades = Arc::new(AtomicUsize::new(0));
+    let failing_engine = Arc::new(AsyncEngine {
+        prepare_calls: AtomicUsize::new(0),
+        load_calls: AtomicUsize::new(0),
+        upgrades_started: Arc::clone(&failed_upgrades),
+        upgrade_succeeds: false,
+    });
+    let held_face = FontFace::new("Held", "local://held.woff2", vec![(0, 0x10_FFFF)])
+        .with_data(FontData::from(b"held-bytes".to_vec()));
+    let held_font = held_face.font;
+    let fixture2 = Fixture::with_all(LocalGlyphs::default(), ResponseType::Synchronous, Arc::default(), failing_engine);
+    fixture2.glyphs().set_font_faces(Some(Arc::new(vec![held_face])));
+    fixture2.glyphs().set_url("");
+    let held_stack = vec!["Held".to_owned()];
+    let mut deps = GlyphDependencies::default();
+    deps.record_pbf_glyphs(&held_stack, 0, [GlyphID::with_type(0, held_font)]);
+    deps.shapes
+        .entry(held_stack.clone())
+        .or_default()
+        .entry(horizontal(held_font))
+        .or_default()
+        .insert(vec!['\u{0627}'], 0.into());
+
+    let fallback = fixture2.answered(deps);
+    let fallback_id = fallback.shaping[&held_stack][&horizontal(held_font)][&vec!['\u{0627}']].glyphs[0].id;
+    assert_eq!(fallback_id.code, 100 + (0x0627 % 50));
+    assert_eq!(failed_upgrades.load(Ordering::Relaxed), 1);
+}

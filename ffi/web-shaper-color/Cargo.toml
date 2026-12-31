@@ -1,0 +1,27 @@
+[package]
+name = "mln-rs-web-shaper-color"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description.workspace = true
+license.workspace = true
+repository.workspace = true
+include.workspace = true
+# Lazy color-font (`COLR`/`sbix`/`CBDT`) rasterizer and basic LTR shaper
+# without HarfRust or WOFF1/WOFF2 decompression. Loaded only when a style
+# references a font file whose header contains color glyph tables.
+publish = false
+autotests = false
+
+[lib]
+name = "mln_web_shaper_color"
+crate-type = ["cdylib"]
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys.workspace = true
+mln_engine = { workspace = true, features = ["font-face-color"] }
+mln_wire.workspace = true
+wasm-bindgen.workspace = true
+
+[lints]
+workspace = true

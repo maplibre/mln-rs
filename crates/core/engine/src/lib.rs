@@ -18,7 +18,7 @@ pub mod geo;
 pub mod gestures;
 pub mod image;
 pub mod layer;
-#[cfg(any(has_ambient_cache, feature = "pmtiles", feature = "font-face-shaper", test))]
+#[cfg(any(has_ambient_cache, feature = "pmtiles", feature = "font-face-harfrust", test))]
 pub(crate) mod lru;
 pub mod map;
 mod map_mode;

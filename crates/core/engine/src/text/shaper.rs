@@ -8,30 +8,30 @@
 //   positioning of its own stacks its marks around their bases with.
 // Shaping and drawing use the same variable font instance.
 
-#[cfg(feature = "font-face-shaper")]
+#[cfg(feature = "font-face-harfrust")]
 use std::cell::Cell;
-#[cfg(feature = "font-face-shaper")]
+#[cfg(feature = "font-face-harfrust")]
 use std::ops::Range;
-#[cfg(feature = "font-face-shaper")]
+#[cfg(feature = "font-face-harfrust")]
 use std::sync::Arc;
 
-#[cfg(feature = "font-face-shaper")]
+#[cfg(feature = "font-face-harfrust")]
 use harfrust::{Buffer, Direction, Feature, Language, Script, ShapeOptions, ShapePlan, ShaperFont, Tag};
-#[cfg(feature = "font-face-shaper")]
+#[cfg(feature = "font-face-harfrust")]
 use parking_lot::Mutex;
-#[cfg(feature = "font-face-shaper")]
+#[cfg(feature = "font-face-harfrust")]
 use smallvec::SmallVec;
-#[cfg(feature = "font-face-shaper")]
+#[cfg(feature = "font-face-harfrust")]
 use unicode_segmentation::UnicodeSegmentation;
 
-#[cfg(feature = "font-face-shaper")]
+#[cfg(feature = "font-face-harfrust")]
 use crate::lru::Lru;
-#[cfg(feature = "font-face-shaper")]
+#[cfg(feature = "font-face-harfrust")]
 use crate::text::face::{Face, SDF_FONT_SIZE};
-#[cfg(feature = "font-face-shaper")]
+#[cfg(feature = "font-face-harfrust")]
 use crate::text::font_face_engine::FontFaceLoadOptions;
 use crate::text::glyph::GlyphID;
-#[cfg(feature = "font-face-shaper")]
+#[cfg(feature = "font-face-harfrust")]
 use crate::text::glyph::{FontData, FontPalette, Glyph, GlyphFont, PaletteIndices};
 
 /// Where a shaped glyph goes, in pixels at 24 px: its offset from the pen,
@@ -116,7 +116,7 @@ impl GlyphFlags {
         (self.0 & Self::UNSAFE_TO_BREAK.0) != 0
     }
 
-    #[cfg(feature = "font-face-shaper")]
+    #[cfg(feature = "font-face-harfrust")]
     #[must_use]
     fn from_harfrust(flags: harfrust::GlyphFlags) -> Self {
         if flags.is_unsafe_to_break() { Self::UNSAFE_TO_BREAK } else { Self::NONE }
@@ -174,7 +174,7 @@ impl ShapedText {
     }
 }
 
-#[cfg(feature = "font-face-shaper")]
+#[cfg(feature = "font-face-harfrust")]
 thread_local! {
     /// Reusable HarfRust buffer so shaping avoids per-run allocations.
     static SHAPE_BUFFER: Cell<(Buffer, String)> = Cell::new((Buffer::new(), String::new()));
@@ -183,7 +183,7 @@ thread_local! {
 /// The script of `c`, as an ISO 15924 tag. Combining marks inherit the
 /// script of their bases, regardless of their own script. Uses the Unicode
 /// version of HarfRust's own tables.
-#[cfg(feature = "font-face-shaper")]
+#[cfg(feature = "font-face-harfrust")]
 #[must_use]
 pub(crate) fn unicode_script(c: char) -> [u8; 4] {
     if is_nonspacing_mark(c) {
@@ -195,7 +195,7 @@ pub(crate) fn unicode_script(c: char) -> [u8; 4] {
 /// Unicode 18.0.0 `General_Category=Nonspacing_Mark` (`Mn`) ranges packed as
 /// `(start << 8) | (len - 1)` so `mln_web_shaper` avoids linking the full
 /// 40 KiB `unicode-properties` table for a single category check.
-#[cfg(feature = "font-face-shaper")]
+#[cfg(any(feature = "font-face-harfrust", target_family = "wasm"))]
 const NONSPACING_MARKS: &[u32] = &[
     0x0003_006F,
     0x0004_8304,
@@ -567,8 +567,8 @@ const NONSPACING_MARKS: &[u32] = &[
     0x0E01_00EF,
 ];
 
-#[cfg(feature = "font-face-shaper")]
-fn is_nonspacing_mark(c: char) -> bool {
+#[cfg(any(feature = "font-face-harfrust", target_family = "wasm"))]
+pub(crate) fn is_nonspacing_mark(c: char) -> bool {
     let cp = u32::from(c);
     if cp < 0x0300 {
         return false;
@@ -589,11 +589,11 @@ fn is_nonspacing_mark(c: char) -> bool {
 }
 
 /// Shape plans by script tag, direction and language.
-#[cfg(feature = "font-face-shaper")]
+#[cfg(feature = "font-face-harfrust")]
 type ShapePlans = Lru<([u8; 4], ShapeDirection, Option<Language>), Arc<ShapePlan>>;
 
 /// A font file that shapes text with HarfRust and draws its glyphs.
-#[cfg(feature = "font-face-shaper")]
+#[cfg(feature = "font-face-harfrust")]
 pub struct Shaper {
     font: GlyphFont,
     face: Face,
@@ -603,7 +603,7 @@ pub struct Shaper {
     plans: Mutex<ShapePlans>,
 }
 
-#[cfg(feature = "font-face-shaper")]
+#[cfg(feature = "font-face-harfrust")]
 impl Shaper {
     /// A shaper for the font in `data`, whose glyphs are of `font`. It
     /// keeps `data` instead of copying it.
@@ -835,14 +835,14 @@ impl Shaper {
 /// Whether `c` has `Grapheme_Cluster_Break=Other`, `InCB=None`, and
 /// `Extended_Pictographic=No` so a run made solely of such characters has one
 /// UAX #29 grapheme cluster per `char`.
-#[cfg(feature = "font-face-shaper")]
+#[cfg(feature = "font-face-harfrust")]
 fn is_standalone_grapheme(c: char) -> bool {
     (c.is_ascii() && c != '\r')
         || matches!(c, '\u{3041}'..='\u{3096}' | '\u{30A0}'..='\u{30FF}' | '\u{4E00}'..='\u{9FFF}')
 }
 
 /// A direction as HarfRust's.
-#[cfg(feature = "font-face-shaper")]
+#[cfg(feature = "font-face-harfrust")]
 fn to_direction(direction: ShapeDirection) -> Direction {
     match direction {
         ShapeDirection::LeftToRight => Direction::LeftToRight,
@@ -852,13 +852,13 @@ fn to_direction(direction: ShapeDirection) -> Direction {
 }
 
 /// A script tag as a HarfRust script.
-#[cfg(feature = "font-face-shaper")]
+#[cfg(feature = "font-face-harfrust")]
 fn to_script(tag: [u8; 4]) -> Script {
     Script::from_iso15924_tag(Tag::new(&tag)).unwrap_or(Script::UNKNOWN)
 }
 
 #[cfg(test)]
-#[cfg(feature = "font-face-shaper")]
+#[cfg(feature = "font-face-harfrust")]
 mod tests {
     use super::*;
 

@@ -36,6 +36,11 @@ dev_shell cargo clippy --target wasm32-unknown-unknown -p mln-rs -p mln-rs-runti
 lacks '^rusqlite ' -p mln-rs -p mln-rs-runtime --edges normal
 cargo clippy --target wasm32-unknown-unknown -p mln-rs-web
 cargo clippy --target wasm32-unknown-unknown -p mln-rs-web-shaper
+lacks '^(wuff|png|vello_common|flate2) ' -p mln-rs-web-shaper --edges normal
+cargo clippy --target wasm32-unknown-unknown -p mln-rs-web-shaper-color
+lacks '^(harfrust|wuff) ' -p mln-rs-web-shaper-color --edges normal
+cargo clippy --target wasm32-unknown-unknown -p mln-rs-web-woff2
+lacks '^(harfrust|skrifa|png|flate2) ' -p mln-rs-web-woff2 --edges normal
 cargo clippy --target wasm32-unknown-unknown -p mln-rs-web --no-default-features --features webgl
 cargo clippy --target wasm32-unknown-unknown -p mln-rs-web --features gpu-check
 cargo clippy --target wasm32-unknown-unknown -p mln-rs-web --no-default-features --features webgl,gpu-check

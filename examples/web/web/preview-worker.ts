@@ -223,12 +223,26 @@ async function run(start: StartPreviews) {
     1 << 20, // Each preview has its own cache in each shared worker.
   );
 
-  // A style's font faces are shaped by a second module, which the instance
-  // loads the first time a style declares them.
-  const loadShaper = async () => {
-    const shaper = await import("./pkg/mln_web_shaper.js");
-    await shaper.default();
-    return shaper;
+  // Granular lazy Wasm helpers: simple monochrome LTR font faces render via
+  // browser FontFace + OffscreenCanvas; complex shaping, color fonts, and
+  // WOFF2 decompression load on demand.
+  const loadShaper = {
+    complex: async () => {
+      const shaper = await import("./pkg/mln_web_shaper.js");
+      await shaper.default();
+      return shaper;
+    },
+    color: async () => {
+      const shaper = await import("./pkg/mln_web_shaper_color.js");
+      await shaper.default();
+      return shaper;
+    },
+    woff1: () => import("./pkg/woff1.js"),
+    woff2: async () => {
+      const woff2 = await import("./pkg/mln_web_woff2.js");
+      await woff2.default();
+      return woff2;
+    },
   };
 
   size = [start.width, start.height];

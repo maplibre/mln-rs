@@ -17,6 +17,8 @@ SIZE_ORDER = (
     "mln_web_bg.wasm",
     "mln_web_webgl_bg.wasm",
     "mln_web_shaper_bg.wasm",
+    "mln_web_shaper_color_bg.wasm",
+    "mln_web_woff2_bg.wasm",
 )
 
 # Short human-readable labels for the summary line.
