@@ -26,11 +26,14 @@ use crate::text::web_font_utils::{SENTINEL_ADVANCE_EM, SENTINEL_TTF, run_needs_h
 use crate::text::{GlyphAdjust, GlyphFlags, ShapeDirection, ShapedGlyph, ShapedText};
 
 // Rasterize at 2x (48 px/em) so TinySDF produces crisp 24 px/em SDFs.
+// Match `rasterize.rs`'s `GlyphPaint::OUTLINE` contract: 6 logical units of
+// halo margin (`OUTLINE_PAD` texels inside the bitmap + 1 texel atlas border).
 const TEXTURE_SCALE: u32 = 2;
 const SCALE_F64: f64 = TEXTURE_SCALE as f64;
 const FONT_SIZE_PX: f64 = ONE_EM as f64 * SCALE_F64;
 const BORDER: u32 = Glyph::BORDER_SIZE as u32;
-const BORDER_TEX: f64 = BORDER as f64 * SCALE_F64;
+const OUTLINE_PAD: u32 = (GlyphPaint::OUTLINE_MARGIN as u32) * TEXTURE_SCALE - 1;
+const OUTLINE_PAD_F64: f64 = OUTLINE_PAD as f64;
 
 /// Unique CSS family name for the thread's missing-glyph sentinel font.
 const SENTINEL_FAMILY: &str = "__mln_missing";
@@ -394,10 +397,10 @@ fn rasterize_canvas_batch(canvas: &mut SharedCanvas, glyphs: &[GlyphID], chars: 
             top: (top - ONE_EM as i32 - BORDER as i32) as f32,
             advance: (measured.width() / SCALE_F64).round().max(0.0) as u32,
             texture_scale: [TEXTURE_SCALE as f32, TEXTURE_SCALE as f32],
-            paint: GlyphPaint::SDF,
+            paint: GlyphPaint::OUTLINE,
         };
-        let tex_w = metrics.width * TEXTURE_SCALE;
-        let tex_h = metrics.height * TEXTURE_SCALE;
+        let tex_w = width * TEXTURE_SCALE + 2 * OUTLINE_PAD;
+        let tex_h = rows * TEXTURE_SCALE + 2 * OUTLINE_PAD;
         if width == 0
             || rows == 0
             || width > Glyph::MAX_DIMENSION
@@ -423,8 +426,8 @@ fn rasterize_canvas_batch(canvas: &mut SharedCanvas, glyphs: &[GlyphID], chars: 
             canvas.context.clear_rect(0.0, 0.0, f64::from(SHARED_CANVAS_WIDTH), f64::from(SHARED_CANVAS_HEIGHT));
         }
 
-        let draw_x = f64::from(cur_x) + BORDER_TEX - f64::from(left) * SCALE_F64;
-        let draw_y = f64::from(cur_y) + BORDER_TEX + f64::from(top) * SCALE_F64;
+        let draw_x = f64::from(cur_x) + OUTLINE_PAD_F64 - f64::from(left) * SCALE_F64;
+        let draw_y = f64::from(cur_y) + OUTLINE_PAD_F64 + f64::from(top) * SCALE_F64;
         canvas.context.save();
         canvas.context.begin_path();
         canvas.context.rect(f64::from(cur_x), f64::from(cur_y), f64::from(tex_w), f64::from(tex_h));

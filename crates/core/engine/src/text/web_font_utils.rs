@@ -16,6 +16,12 @@ pub(crate) const SENTINEL_ADVANCE_EM: f64 = 32.0;
 
 /// Whether shaping `text` in `direction` and `language` (on a font with or
 /// without a `GSUB` table) requires full HarfRust OpenType shaping.
+///
+/// Simple left-to-right runs without a language tag stay on the browser canvas
+/// fast path even when the font contains `GSUB` (trading optional default
+/// Latin ligatures like `fi`/`fl` for zero Wasm shaper download; styles can
+/// opt in to full OpenType shaping by declaring explicit `features` such as
+/// `{"liga": 1}`).
 #[must_use]
 pub(crate) fn run_needs_harfrust(
     text: &[char],
@@ -40,8 +46,9 @@ fn char_needs_harfrust(c: char) -> bool {
         return true;
     }
     match c {
-        // Format controls, joiners, soft hyphen, bidi overrides/isolates.
-        '\u{00AD}' | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{206F}' => true,
+        // Format controls, joiners, soft hyphen, bidi overrides/isolates, and
+        // fraction slash (which triggers OpenType `frac` substitutions).
+        '\u{00AD}' | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2044}' | '\u{2060}'..='\u{206F}' => true,
         // Simple LTR scripts that shape 1-char-to-1-glyph without GSUB
         // reordering: Latin, Greek, Cyrillic, general punctuation/symbols,
         // CJK, Kana, Hangul Syllables, Private Use icons, half/fullwidth.
@@ -116,7 +123,7 @@ mod tests {
         assert!(!run_needs_harfrust(&to_chars("Москва"), ShapeDirection::LeftToRight, Some("sr"), false));
         assert!(run_needs_harfrust(&to_chars("abc"), ShapeDirection::RightToLeft, None, false));
         assert!(run_needs_harfrust(&to_chars("東京"), ShapeDirection::TopToBottom, None, false));
-        for s in ["مرحبا", "שלום", "हिन्दी", "ខ្មែរ", "กรุงเทพ", "e\u{0301}", "a\u{200D}b", "😀"]
+        for s in ["مرحبا", "שלום", "हिन्दी", "ខ្មែរ", "กรุงเทพ", "e\u{0301}", "a\u{200D}b", "1\u{2044}2", "😀"]
         {
             assert!(
                 run_needs_harfrust(&to_chars(s), ShapeDirection::LeftToRight, None, false),
