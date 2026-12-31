@@ -910,7 +910,9 @@ fn encode_direct_draws(
 
 /// The color slots of a pass, a pipeline or a bundle, which wgpu compares:
 /// its one slot, or none without a color attachment. An empty slot would mean
-/// the same, but on iOS a pass with one aborts in `free`.
+/// the same, but wgpu copies a pass's slots to the heap, an empty one with
+/// whatever the registers held. On iOS that can be the mark that `malloc` left
+/// there of the block having been free, which makes its `free` abort.
 pub(crate) fn color_slots<T>(slot: &[Option<T>; 1]) -> &[Option<T>] {
     if slot[0].is_some() { slot } else { &[] }
 }
