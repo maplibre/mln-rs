@@ -73,7 +73,9 @@ pub(crate) fn decompress(raw: &[u8]) -> Result<Vec<u8>, String> {
 ///
 /// Natively this runs inline via `flate2`/`zlib-rs`. On WebAssembly it runs
 /// asynchronously through the browser's `DecompressionStream` so `zlib-rs`
-/// does not need to be linked into the browser bundle.
+/// does not need to be linked into the browser bundle; `DecompressionStream`
+/// rejects trailing bytes after the compressed stream, which matches PMTiles v3
+/// exact byte ranges.
 #[cfg(feature = "pmtiles")]
 pub(crate) fn decompress_async(raw: &[u8], then: impl FnOnce(Result<Vec<u8>, String>) + 'static) {
     #[cfg(not(target_family = "wasm"))]

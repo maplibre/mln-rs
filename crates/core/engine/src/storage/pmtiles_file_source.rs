@@ -178,7 +178,7 @@ enum DecompressStep {
     RootDirectory { header: Arc<Header>, offset: u64, length: u64 },
     Metadata(Arc<Header>),
     Directory(DirectoryWalk),
-    Tile { response: Response },
+    Tile { response: Response, tile_gen: u64 },
 }
 
 enum Next {
@@ -202,6 +202,7 @@ impl Next {
 struct RunnerInner {
     step: Step,
     seq: u64,
+    tile_gen: u64,
     active: Option<Request>,
     cancelled: bool,
 }
@@ -223,7 +224,7 @@ impl Runner {
             url: extract_url(&resource.url),
             resource,
             responder: responder.clone(),
-            inner: Mutex::new(RunnerInner { step: Step::Done, seq: 0, active: None, cancelled: false }),
+            inner: Mutex::new(RunnerInner { step: Step::Done, seq: 0, tile_gen: 0, active: None, cancelled: false }),
         });
         let cancel_runner = Arc::downgrade(&runner);
         responder.on_cancel(move || {
@@ -348,6 +349,11 @@ impl Runner {
             if inner.cancelled || inner.seq != seq || self.responder.is_cancelled() {
                 return;
             }
+            if let DecompressStep::Tile { tile_gen, .. } = &step
+                && inner.tile_gen != *tile_gen
+            {
+                return;
+            }
         }
         let next = match step {
             DecompressStep::RootDirectory { header, offset, length } => {
@@ -366,7 +372,7 @@ impl Runner {
                 Ok(directory_data) => self.finish_directory(walk, directory_data),
                 Err(e) => Next::Finish(err_response(format!("Error decompressing PMTiles directory: {e}"))),
             },
-            DecompressStep::Tile { mut response } => match result {
+            DecompressStep::Tile { mut response, .. } => match result {
                 Ok(decompressed) => {
                     response.body = ResponseBody::Data(Arc::new(decompressed));
                     Next::Deliver(response)
@@ -389,18 +395,21 @@ impl Runner {
     }
 
     fn on_response(self: &Arc<Self>, seq: u64, response: Response) {
-        let step = {
-            let inner = self.inner.lock();
+        let (step, tile_gen) = {
+            let mut inner = self.inner.lock();
             if inner.cancelled || inner.seq != seq {
                 return;
             }
-            inner.step.clone()
+            if matches!(inner.step, Step::Tile(_)) {
+                inner.tile_gen = inner.tile_gen.wrapping_add(1);
+            }
+            (inner.step.clone(), inner.tile_gen)
         };
         let next = match step {
             Step::Header => self.on_header_response(response),
             Step::Metadata { header, range } => self.on_metadata_response(header, range, response),
             Step::Directory(walk) => self.on_directory_response(walk, response),
-            Step::Tile(header) => on_tile_response(&header, response),
+            Step::Tile(header) => on_tile_response(&header, response, tile_gen),
             Step::Done => Next::Ignore,
         };
         self.apply(next);
@@ -618,7 +627,7 @@ impl Runner {
     }
 }
 
-fn on_tile_response(header: &Header, mut response: Response) -> Next {
+fn on_tile_response(header: &Header, mut response: Response, tile_gen: u64) -> Next {
     match response.body {
         ResponseBody::Error(ref e) => Next::Deliver(wrap_error("Error fetching PMTiles tile", e)),
         ResponseBody::NotModified => Next::Deliver(response),
@@ -627,7 +636,7 @@ fn on_tile_response(header: &Header, mut response: Response) -> Next {
             if header.tile_compression == Compression::Gzip && is_compressed(data) {
                 let compressed = Arc::clone(data);
                 response.body = ResponseBody::NoContent;
-                Next::decompress(DecompressStep::Tile { response }, compressed, None)
+                Next::decompress(DecompressStep::Tile { response, tile_gen }, compressed, None)
             } else {
                 Next::Deliver(response)
             }
