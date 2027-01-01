@@ -605,15 +605,14 @@ pub fn ensure_workers(timeout_ms: Option<u32>) -> js_sys::Promise {
     }
     let timeout_ms = i32::try_from(timeout_ms.unwrap_or(DEFAULT_PING_TIMEOUT_MS)).unwrap_or(i32::MAX).max(1);
     let weak_group = Rc::downgrade(&group);
-    let checks: js_sys::Array = group
-        .workers
-        .lock()
-        .iter()
+    let workers = group.workers.lock().clone();
+    let checks: js_sys::Array = workers
+        .into_iter()
         .enumerate()
         .filter(|(_, worker)| worker.has_live_sessions())
         .filter_map(|(instance, worker)| {
             let weak_group = Weak::clone(&weak_group);
-            let weak_worker = Rc::downgrade(worker);
+            let weak_worker = Rc::downgrade(&worker);
             let restart = move || {
                 if let Some(group) = weak_group.upgrade()
                     && let Some(worker) = weak_worker.upgrade()
