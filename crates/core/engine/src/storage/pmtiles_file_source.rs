@@ -9,6 +9,7 @@
 // at any step answers with `Reason::NotFound`, as the cache does.
 
 use std::fmt::Write as _;
+use std::ops::Range;
 use std::sync::Arc;
 
 use bytes::Bytes;
@@ -20,7 +21,7 @@ use pmtiles::{Compression, Directory, Header, PmtError, TileCoord, TileId, TileT
 use crate::exec::pool::Pool;
 use crate::lru::Lru;
 use crate::storage::archive_tilejson::archive_tilejson;
-use crate::storage::compression::{decompress, is_compressed};
+use crate::storage::compression::{decompress_async, is_compressed};
 use crate::storage::constants::{FILE_PROTOCOL, PMTILES_PROTOCOL};
 use crate::storage::file_source::FileSource;
 use crate::storage::request::{Request, Responder};
@@ -125,22 +126,6 @@ impl State {
         }
     }
 
-    /// Parses and caches the root directory from the initial 16 KiB read if
-    /// present; one that doesn't parse is left for its own read, which reports
-    /// why.
-    fn store_root_directory(&self, url: &Arc<str>, header: &Header, first: &[u8]) {
-        let (offset, length) = (header.root_offset(), header.root_length());
-        let Some(end) = offset.checked_add(length) else { return };
-        let (Ok(start), Ok(end)) = (usize::try_from(offset), usize::try_from(end)) else { return };
-        let Some(slice) = first.get(start..end) else { return };
-        let Ok(directory) =
-            (if header.internal_compression() == Compression::Gzip { decompress(slice) } else { Ok(slice.to_vec()) })
-        else {
-            return;
-        };
-        let _ = self.store_directory(url, offset, length, directory);
-    }
-
     /// Parses and caches a directory slice, deduplicating concurrent loads of
     /// the same `(url, offset, length)`.
     fn store_directory(
@@ -162,6 +147,15 @@ impl State {
     }
 }
 
+/// Locates the root directory slice inside the initial 16 KiB read, if present.
+fn root_directory_slice(header: &Header, first: &[u8]) -> Option<(u64, u64, Range<usize>)> {
+    let (offset, length) = (header.root_offset(), header.root_length());
+    let end = offset.checked_add(length)?;
+    let (start_idx, end_idx) = (usize::try_from(offset).ok()?, usize::try_from(end).ok()?);
+    first.get(start_idx..end_idx)?;
+    Some((offset, length, start_idx..end_idx))
+}
+
 #[derive(Clone)]
 struct DirectoryWalk {
     header: Arc<Header>,
@@ -180,8 +174,16 @@ enum Step {
     Done,
 }
 
+enum DecompressStep {
+    RootDirectory { header: Arc<Header>, offset: u64, length: u64 },
+    Metadata(Arc<Header>),
+    Directory(DirectoryWalk),
+    Tile { response: Response },
+}
+
 enum Next {
     Fetch(Box<(Step, Resource)>),
+    Decompress(Box<(DecompressStep, Data, Option<Range<usize>>)>),
     Deliver(Response),
     Finish(Response),
     Ignore,
@@ -190,6 +192,10 @@ enum Next {
 impl Next {
     fn fetch(step: Step, sub: Resource) -> Self {
         Next::Fetch(Box::new((step, sub)))
+    }
+
+    fn decompress(step: DecompressStep, data: Data, range: Option<Range<usize>>) -> Self {
+        Next::Decompress(Box::new((step, data, range)))
     }
 }
 
@@ -306,7 +312,69 @@ impl Runner {
                 }
                 self.state.file_source.load(&sub, responder);
             }
+            Next::Decompress(boxed) => {
+                let (step, data, range) = *boxed;
+                let keep_active = matches!(step, DecompressStep::Tile { .. });
+                let (seq, previous) = {
+                    let mut inner = self.inner.lock();
+                    if inner.cancelled || self.responder.is_cancelled() {
+                        return;
+                    }
+                    if keep_active {
+                        (inner.seq, None)
+                    } else {
+                        inner.seq = inner.seq.wrapping_add(1);
+                        inner.step = Step::Done;
+                        (inner.seq, inner.active.take())
+                    }
+                };
+                drop(previous);
+
+                let runner = Arc::clone(self);
+                let slice = match range {
+                    Some(range) => &data[range],
+                    None => data.as_slice(),
+                };
+                decompress_async(slice, move |result| {
+                    runner.on_decompressed(seq, step, result);
+                });
+            }
         }
+    }
+
+    fn on_decompressed(self: &Arc<Self>, seq: u64, step: DecompressStep, result: Result<Vec<u8>, String>) {
+        {
+            let inner = self.inner.lock();
+            if inner.cancelled || inner.seq != seq || self.responder.is_cancelled() {
+                return;
+            }
+        }
+        let next = match step {
+            DecompressStep::RootDirectory { header, offset, length } => {
+                // One that doesn't decompress or parse is left for its own
+                // directory read, which reports why.
+                if let Ok(directory) = result {
+                    let _ = self.state.store_directory(&self.url, offset, length, directory);
+                }
+                self.after_header(header)
+            }
+            DecompressStep::Metadata(header) => match result {
+                Ok(bytes) => self.finish_metadata(&header, &bytes),
+                Err(e) => Next::Finish(err_response(format!("Error decompressing PMTiles metadata: {e}"))),
+            },
+            DecompressStep::Directory(walk) => match result {
+                Ok(directory_data) => self.finish_directory(walk, directory_data),
+                Err(e) => Next::Finish(err_response(format!("Error decompressing PMTiles directory: {e}"))),
+            },
+            DecompressStep::Tile { mut response } => match result {
+                Ok(decompressed) => {
+                    response.body = ResponseBody::Data(Arc::new(decompressed));
+                    Next::Deliver(response)
+                }
+                Err(e) => Next::Deliver(err_response(format!("Error decompressing PMTiles tile: {e}"))),
+            },
+        };
+        self.apply(next);
     }
 
     /// Sends `response` to the caller. For a `CacheOnly` request, an error at
@@ -330,9 +398,9 @@ impl Runner {
         };
         let next = match step {
             Step::Header => self.on_header_response(response),
-            Step::Metadata { header, range } => self.on_metadata_response(&header, range, response),
+            Step::Metadata { header, range } => self.on_metadata_response(header, range, response),
             Step::Directory(walk) => self.on_directory_response(walk, response),
-            Step::Tile(header) => Next::Deliver(decode_tile_response(&header, response)),
+            Step::Tile(header) => on_tile_response(&header, response),
             Step::Done => Next::Ignore,
         };
         self.apply(next);
@@ -372,7 +440,6 @@ impl Runner {
                     Ok(header) => header,
                     Err(e) => return Next::Finish(err_response(format!("Error parsing PMTiles header: {e}"))),
                 };
-                self.state.store_root_directory(&self.url, &header, data);
                 let header = {
                     let mut cache = self.state.header_cache.lock();
                     if let Some(existing) = cache.get(self.url.as_ref()) {
@@ -383,6 +450,16 @@ impl Runner {
                         header
                     }
                 };
+                if let Some((offset, length, range)) = root_directory_slice(&header, data) {
+                    if header.internal_compression() == Compression::Gzip {
+                        return Next::decompress(
+                            DecompressStep::RootDirectory { header, offset, length },
+                            Arc::clone(data),
+                            Some(range),
+                        );
+                    }
+                    let _ = self.state.store_directory(&self.url, offset, length, data[range].to_vec());
+                }
                 self.after_header(header)
             }
             ResponseBody::NoContent | ResponseBody::AbsentTile => {
@@ -423,26 +500,16 @@ impl Runner {
         self.walk_directories(DirectoryWalk { header, tile_id, offset, length, depth: 0 })
     }
 
-    fn on_metadata_response(&self, header: &Header, range: (u64, u64), response: Response) -> Next {
+    fn on_metadata_response(&self, header: Arc<Header>, range: (u64, u64), response: Response) -> Next {
         match response.body {
             ResponseBody::Error(e) => self.upstream_error(e.reason, wrap_error("Error fetching PMTiles metadata", &e)),
             ResponseBody::NotModified => Next::Ignore,
             ResponseBody::Data(data) => {
-                let decompressed;
-                let bytes = if header.internal_compression() == Compression::Gzip {
-                    match decompress(&data) {
-                        Ok(d) => {
-                            decompressed = d;
-                            decompressed.as_slice()
-                        }
-                        Err(e) => {
-                            return Next::Finish(err_response(format!("Error decompressing PMTiles metadata: {e}")));
-                        }
-                    }
+                if header.internal_compression() == Compression::Gzip {
+                    Next::decompress(DecompressStep::Metadata(header), data, None)
                 } else {
-                    data.as_slice()
-                };
-                self.finish_metadata(header, bytes)
+                    self.finish_metadata(&header, &data)
+                }
             }
             ResponseBody::NoContent | ResponseBody::AbsentTile => Next::Finish(err_response(format!(
                 "PMTiles metadata response has no data (range={}-{})",
@@ -515,24 +582,22 @@ impl Runner {
             ResponseBody::Error(e) => self.upstream_error(e.reason, wrap_error("Error fetching PMTiles directory", &e)),
             ResponseBody::NotModified => Next::Ignore,
             ResponseBody::Data(data) => {
-                let directory_data = if walk.header.internal_compression() == Compression::Gzip {
-                    match decompress(&data) {
-                        Ok(d) => d,
-                        Err(e) => {
-                            return Next::Finish(err_response(format!("Error decompressing PMTiles directory: {e}")));
-                        }
-                    }
+                if walk.header.internal_compression() == Compression::Gzip {
+                    Next::decompress(DecompressStep::Directory(walk), data, None)
                 } else {
-                    data.to_vec()
-                };
-                match self.state.store_directory(&self.url, walk.offset, u64::from(walk.length), directory_data) {
-                    Ok(_) => self.walk_directories(walk),
-                    Err(e) => Next::Finish(err_response(format!("Error parsing PMTiles directory: {e}"))),
+                    self.finish_directory(walk, data.to_vec())
                 }
             }
             ResponseBody::NoContent | ResponseBody::AbsentTile => {
                 Next::Finish(err_response("PMTiles directory response has no data"))
             }
+        }
+    }
+
+    fn finish_directory(&self, walk: DirectoryWalk, directory_data: Vec<u8>) -> Next {
+        match self.state.store_directory(&self.url, walk.offset, u64::from(walk.length), directory_data) {
+            Ok(_) => self.walk_directories(walk),
+            Err(e) => Next::Finish(err_response(format!("Error parsing PMTiles directory: {e}"))),
         }
     }
 
@@ -553,24 +618,22 @@ impl Runner {
     }
 }
 
-fn decode_tile_response(header: &Header, response: Response) -> Response {
+fn on_tile_response(header: &Header, mut response: Response) -> Next {
     match response.body {
-        ResponseBody::Error(e) => wrap_error("Error fetching PMTiles tile", &e),
-        ResponseBody::NotModified => response,
-        ResponseBody::Data(data) => {
+        ResponseBody::Error(ref e) => Next::Deliver(wrap_error("Error fetching PMTiles tile", e)),
+        ResponseBody::NotModified => Next::Deliver(response),
+        ResponseBody::Data(ref data) => {
             // Support uncompressed tiles even when the archive header says gzip.
-            let body = if header.tile_compression == Compression::Gzip && is_compressed(&data) {
-                match decompress(&data) {
-                    Ok(decompressed) => ResponseBody::Data(Arc::new(decompressed)),
-                    Err(e) => return err_response(format!("Error decompressing PMTiles tile: {e}")),
-                }
+            if header.tile_compression == Compression::Gzip && is_compressed(data) {
+                let compressed = Arc::clone(data);
+                response.body = ResponseBody::NoContent;
+                Next::decompress(DecompressStep::Tile { response }, compressed, None)
             } else {
-                ResponseBody::Data(data)
-            };
-            Response { body, ..response }
+                Next::Deliver(response)
+            }
         }
         ResponseBody::NoContent | ResponseBody::AbsentTile => {
-            err_response("Error fetching PMTiles tile: response has no data")
+            Next::Deliver(err_response("Error fetching PMTiles tile: response has no data"))
         }
     }
 }
@@ -613,6 +676,7 @@ mod tests {
 
     use super::*;
     use crate::storage::chrono::Timestamp;
+    use crate::storage::compression::decompress;
     use crate::storage::local_file_request::read_file;
     use crate::storage::resource::{Prior, Priority, TileFormat};
     use crate::storage::response::Caching;
