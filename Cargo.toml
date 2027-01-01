@@ -741,6 +741,7 @@ workspace = true
 # Dependencies with a fix not yet released (patches/README.md).
 [patch.crates-io]
 fsst-rs = { path = "patches/fsst-rs" }
+pmtiles = { path = "patches/pmtiles" }
 
 # Debug builds, the tests' among them, keep line tables only: backtraces keep
 # their files and lines, but a debugger shows no variables

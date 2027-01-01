@@ -12,3 +12,7 @@ Once a release has the fix, update to it and delete the copy and its
 - `fsst-rs`: on 32-bit targets, where `u64` aligns to 4 bytes, its hash table
   entry was 12 bytes and failed the crate's assertion that it is 16. The copy
   aligns the entry to 8 bytes.
+- `pmtiles`: makes gzip compression an optional `gzip` feature (enabled by
+  default) gating `flate2` so browser builds can offload gzip decompression to
+  `DecompressionStream("gzip")` without pulling in `flate2` / `zlib-rs`
+  (stadiamaps/pmtiles-rs#203).

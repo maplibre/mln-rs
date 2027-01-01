@@ -23,6 +23,7 @@ import { createServer } from "node:http";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
+import { gzipSync } from "node:zlib";
 
 const defaultChromium =
   process.platform === "darwin"
@@ -59,8 +60,109 @@ const fontFixtures = path.resolve(
   here,
   "../../../crates/core/engine/tests/fixtures",
 );
+const pmtilesFixtures = path.resolve(
+  here,
+  "../../../crates/core/engine/testdata/test/fixtures/storage/pmtiles",
+);
 const wasmFetches = [];
 const fontFetches = [];
+
+function varint(value) {
+  const out = [];
+  let v = BigInt(value);
+  while (v >= 0x80n) {
+    out.push(Number((v & 0x7fn) | 0x80n));
+    v >>= 7n;
+  }
+  out.push(Number(v));
+  return out;
+}
+
+function pbBytes(field, bytes) {
+  return [...varint((field << 3) | 2), ...varint(bytes.length), ...bytes];
+}
+
+function pbVarint(field, value) {
+  return [...varint((field << 3) | 0), ...varint(value)];
+}
+
+/**
+ * Builds a minimal PMTiles v3 archive with gzip-compressed internal metadata/
+ * directory and a gzip-compressed z0/0/0 MVT tile containing a full-tile
+ * polygon in layer `box`.
+ */
+function buildGzipMvtPmtiles() {
+  const zz = (n) => (n << 1) ^ (n >> 31);
+  // MoveTo(0, 0), LineTo(4096, 0), LineTo(0, 4096), LineTo(-4096, 0), ClosePath
+  const geom = [
+    9,
+    zz(0),
+    zz(0),
+    26,
+    zz(4096),
+    zz(0),
+    zz(0),
+    zz(4096),
+    zz(-4096),
+    zz(0),
+    15,
+  ].flatMap(varint);
+  const feature = [...pbVarint(3, 3), ...pbBytes(4, geom)];
+  const layer = [
+    ...pbVarint(15, 2),
+    ...pbBytes(1, Buffer.from("box")),
+    ...pbBytes(2, feature),
+    ...pbVarint(5, 4096),
+  ];
+  const mvtTile = Buffer.from(pbBytes(3, layer));
+  const tileGz = gzipSync(mvtTile);
+  const metadataGz = gzipSync(
+    Buffer.from(JSON.stringify({ vector_layers: [{ id: "box" }] })),
+  );
+  // 1-entry root directory: tile_id=0, run_length=1, length=tileGz.length, offset=0 (+1 encoded)
+  const rootDirRaw = Buffer.from([
+    ...varint(1),
+    ...varint(0),
+    ...varint(1),
+    ...varint(tileGz.length),
+    ...varint(1),
+  ]);
+  const rootDirGz = gzipSync(rootDirRaw);
+
+  const header = Buffer.alloc(127);
+  header.write("PMTiles", 0, "ascii");
+  header[7] = 3;
+  const rootOff = 127n;
+  const metaOff = rootOff + BigInt(rootDirGz.length);
+  const tileOff = metaOff + BigInt(metadataGz.length);
+  header.writeBigUInt64LE(rootOff, 8);
+  header.writeBigUInt64LE(BigInt(rootDirGz.length), 16);
+  header.writeBigUInt64LE(metaOff, 24);
+  header.writeBigUInt64LE(BigInt(metadataGz.length), 32);
+  header.writeBigUInt64LE(0n, 40);
+  header.writeBigUInt64LE(0n, 48);
+  header.writeBigUInt64LE(tileOff, 56);
+  header.writeBigUInt64LE(BigInt(tileGz.length), 64);
+  header.writeBigUInt64LE(1n, 72);
+  header.writeBigUInt64LE(1n, 80);
+  header.writeBigUInt64LE(1n, 88);
+  header[96] = 1; // clustered
+  header[97] = 2; // internal_compression = gzip
+  header[98] = 2; // tile_compression = gzip
+  header[99] = 1; // tile_type = mvt
+  header[100] = 0; // min_zoom
+  header[101] = 0; // max_zoom
+  header.writeInt32LE(-1800000000, 102);
+  header.writeInt32LE(-850000000, 106);
+  header.writeInt32LE(1800000000, 110);
+  header.writeInt32LE(850000000, 114);
+  header[118] = 0; // center_zoom
+  header.writeInt32LE(0, 119);
+  header.writeInt32LE(0, 123);
+  return Buffer.concat([header, rootDirGz, metadataGz, tileGz]);
+}
+
+const gzipMvtPmtiles = buildGzipMvtPmtiles();
 
 const types = {
   ".js": "text/javascript",
@@ -83,25 +185,64 @@ const server = createServer(async (request, response) => {
   if (url.pathname.startsWith("/fonts/")) {
     fontFetches.push(path.basename(url.pathname));
   }
+  const contentType =
+    types[path.extname(url.pathname)] ?? "application/octet-stream";
+  const sendBody = (body) => {
+    const rangeHeader = request.headers.range;
+    if (rangeHeader) {
+      const match = /^bytes=(\d+)-(\d*)$/.exec(rangeHeader);
+      if (!match) {
+        response.writeHead(416, { "content-range": `bytes */${body.length}` });
+        response.end();
+        return;
+      }
+      const start = Number(match[1]);
+      const end = match[2]
+        ? Math.min(Number(match[2]), body.length - 1)
+        : body.length - 1;
+      if (start >= body.length || start > end) {
+        response.writeHead(416, { "content-range": `bytes */${body.length}` });
+        response.end();
+        return;
+      }
+      const slice = body.subarray(start, end + 1);
+      response.writeHead(206, {
+        "accept-ranges": "bytes",
+        "content-type": contentType,
+        "content-length": String(slice.length),
+        "content-range": `bytes ${start}-${end}/${body.length}`,
+      });
+      response.end(slice);
+      return;
+    }
+    response.writeHead(200, {
+      "accept-ranges": "bytes",
+      "content-type": contentType,
+      "content-length": String(body.length),
+    });
+    response.end(body);
+  };
+  if (url.pathname === "/pmtiles/gzip-mvt.pmtiles") {
+    sendBody(gzipMvtPmtiles);
+    return;
+  }
   const file =
     url.pathname === "/test-plugin.wasm"
       ? testPluginWasm
-      : url.pathname.startsWith("/fonts/")
-        ? path.join(fontFixtures, path.basename(url.pathname))
-        : url.pathname.startsWith("/pkg/")
-          ? path.join(pkg, url.pathname.slice("/pkg/".length))
-          : path.join(here, url.pathname.slice(1) || "index.html");
+      : url.pathname.startsWith("/pmtiles/")
+        ? path.join(pmtilesFixtures, path.basename(url.pathname))
+        : url.pathname.startsWith("/fonts/")
+          ? path.join(fontFixtures, path.basename(url.pathname))
+          : url.pathname.startsWith("/pkg/")
+            ? path.join(pkg, url.pathname.slice("/pkg/".length))
+            : path.join(here, url.pathname.slice(1) || "index.html");
   if (!file) {
     response.writeHead(404);
     response.end();
     return;
   }
   try {
-    const body = await readFile(file);
-    response.writeHead(200, {
-      "content-type": types[path.extname(file)] ?? "application/octet-stream",
-    });
-    response.end(body);
+    sendBody(await readFile(file));
   } catch {
     response.writeHead(404);
     response.end();

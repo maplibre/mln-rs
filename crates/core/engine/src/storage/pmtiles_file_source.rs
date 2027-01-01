@@ -19,7 +19,9 @@ use serde_json::{Value as Json, json};
 use crate::exec::pool::Pool;
 use crate::lru::Lru;
 use crate::storage::archive_tilejson::archive_tilejson;
-use crate::storage::compression::{decompress, is_compressed};
+#[cfg(not(target_family = "wasm"))]
+use crate::storage::compression::decompress;
+use crate::storage::compression::is_compressed;
 use crate::storage::constants::{FILE_PROTOCOL, PMTILES_PROTOCOL};
 use crate::storage::file_source::FileSource;
 use crate::storage::request::{Request, Responder};
@@ -104,6 +106,107 @@ fn wrap_error(prefix: &str, err: &ResourceError) -> Response {
     Response::error(ResourceError::with_retry_after(err.reason, format!("{prefix}: {}", err.message), err.retry_after))
 }
 
+/// Extracts the root directory slice from the initial 16 KiB read if it lies
+/// within `first`.
+fn root_directory_slice<'a>(header: &Header, first: &'a [u8]) -> Option<(u64, u64, &'a [u8])> {
+    let (offset, length) = (header.root_offset(), header.root_length());
+    let end = offset.checked_add(length)?;
+    let (start, end) = (usize::try_from(offset).ok()?, usize::try_from(end).ok()?);
+    let slice = first.get(start..end)?;
+    Some((offset, length, slice))
+}
+
+#[cfg(target_family = "wasm")]
+mod browser_gzip {
+    use wasm_bindgen::prelude::*;
+    use wasm_bindgen_futures::JsFuture;
+
+    /// Upper bound on decompressed PMTiles metadata size.
+    pub(super) const MAX_METADATA_BYTES: u32 = 16 * 1024 * 1024;
+    /// Upper bound on a decompressed PMTiles directory slice.
+    pub(super) const MAX_DIRECTORY_BYTES: u32 = 16 * 1024 * 1024;
+    /// Upper bound on a single decompressed PMTiles tile.
+    pub(super) const MAX_TILE_BYTES: u32 = 64 * 1024 * 1024;
+
+    #[wasm_bindgen(inline_js = r#"
+export async function decompressStream(data, format, maxBytes) {
+  const ds = new DecompressionStream(format);
+  const writer = ds.writable.getWriter();
+  const reader = ds.readable.getReader();
+  const writeDone = writer.write(data).then(() => writer.close());
+  writeDone.catch(() => {});
+
+  const chunks = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        throw new Error(`decompressed size exceeds ${maxBytes} bytes`);
+      }
+      chunks.push(value);
+    }
+    await writeDone;
+  } catch (err) {
+    await reader.cancel().catch(() => {});
+    await writer.abort().catch(() => {});
+    throw err;
+  }
+  if (chunks.length === 0) return new Uint8Array(0);
+  if (chunks.length === 1) return chunks[0];
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out;
+}
+"#)]
+    extern "C" {
+        #[wasm_bindgen(js_name = decompressStream)]
+        fn decompress_stream(data: &js_sys::Uint8Array, format: &str, max_bytes: u32) -> js_sys::Promise;
+    }
+
+    /// Decompresses `input` (already copied out of Wasm linear memory) through
+    /// the browser's `DecompressionStream`, aborting if output exceeds
+    /// `max_bytes`.
+    async fn decompress(input: js_sys::Uint8Array, format: &str, max_bytes: u32) -> Result<Vec<u8>, String> {
+        let result = JsFuture::from(decompress_stream(&input, format, max_bytes)).await.map_err(|err| {
+            err.dyn_ref::<js_sys::Error>()
+                .map(|e| String::from(e.message()))
+                .or_else(|| err.as_string())
+                .unwrap_or_else(|| format!("{err:?}"))
+        })?;
+        let output: js_sys::Uint8Array =
+            result.dyn_into().map_err(|_| "DecompressionStream did not return Uint8Array".to_owned())?;
+        Ok(output.to_vec())
+    }
+
+    /// Copies `bytes` out of Wasm linear memory and decompresses them on the
+    /// browser's event loop, passing the result to `on_done`. Non-generic so
+    /// the async state machine is monomorphized once.
+    pub(super) fn spawn(
+        bytes: &[u8],
+        format: &'static str,
+        max_bytes: u32,
+        on_done: Box<dyn FnOnce(Result<Vec<u8>, String>)>,
+    ) {
+        let input = js_sys::Uint8Array::from(bytes);
+        wasm_bindgen_futures::spawn_local(async move {
+            on_done(decompress(input, format, max_bytes).await);
+        });
+    }
+
+    /// Selects the `DecompressionStream` format for a compressed tile payload
+    /// (`"gzip"` for RFC 1952 magic bytes, `"deflate"` for RFC 1950 zlib).
+    pub(super) fn tile_format(bytes: &[u8]) -> &'static str {
+        if bytes.len() >= 2 && bytes[0] == 0x1f && bytes[1] == 0x8b { "gzip" } else { "deflate" }
+    }
+}
+
 /// What a PMTiles file source's requests share: the upstream file source and
 /// bounded in-memory parse caches for headers, TileJSON metadata, and
 /// directories.
@@ -127,11 +230,9 @@ impl State {
     /// Parses and caches the root directory from the initial 16 KiB read if
     /// present; one that doesn't parse is left for its own read, which reports
     /// why.
+    #[cfg(not(target_family = "wasm"))]
     fn store_root_directory(&self, url: &Arc<str>, header: &Header, first: &[u8]) {
-        let (offset, length) = (header.root_offset(), header.root_length());
-        let Some(end) = offset.checked_add(length) else { return };
-        let (Ok(start), Ok(end)) = (usize::try_from(offset), usize::try_from(end)) else { return };
-        let Some(slice) = first.get(start..end) else { return };
+        let Some((offset, length, slice)) = root_directory_slice(header, first) else { return };
         let Ok(directory) =
             (if header.internal_compression() == Compression::Gzip { decompress(slice) } else { Ok(slice.to_vec()) })
         else {
@@ -195,9 +296,14 @@ impl Next {
 struct RunnerInner {
     step: Step,
     seq: u64,
+    #[cfg(target_family = "wasm")]
+    tile_seq: u64,
     active: Option<Request>,
     cancelled: bool,
 }
+
+#[cfg(target_family = "wasm")]
+type DecompressCallback = Box<dyn FnOnce(&Arc<Runner>, Result<Vec<u8>, String>) -> Next>;
 
 /// Flat state machine driving one PMTiles request through header, metadata or
 /// directory traversal, and final tile byte-range fetch.
@@ -216,7 +322,14 @@ impl Runner {
             url: extract_url(&resource.url),
             resource,
             responder: responder.clone(),
-            inner: Mutex::new(RunnerInner { step: Step::Done, seq: 0, active: None, cancelled: false }),
+            inner: Mutex::new(RunnerInner {
+                step: Step::Done,
+                seq: 0,
+                #[cfg(target_family = "wasm")]
+                tile_seq: 0,
+                active: None,
+                cancelled: false,
+            }),
         });
         let cancel_runner = Arc::downgrade(&runner);
         responder.on_cancel(move || {
@@ -331,10 +444,90 @@ impl Runner {
             Step::Header => self.on_header_response(response),
             Step::Metadata { header, range } => self.on_metadata_response(&header, range, response),
             Step::Directory(walk) => self.on_directory_response(walk, response),
+            #[cfg(not(target_family = "wasm"))]
             Step::Tile(header) => Next::Deliver(decode_tile_response(&header, response)),
+            #[cfg(target_family = "wasm")]
+            Step::Tile(header) => self.on_tile_response(seq, &header, response),
             Step::Done => Next::Ignore,
         };
         self.apply(next);
+    }
+
+    #[cfg(target_family = "wasm")]
+    fn spawn_step_decompress(self: &Arc<Self>, bytes: &[u8], max_bytes: u32, then: DecompressCallback) -> Next {
+        let (seq, previous) = {
+            let mut inner = self.inner.lock();
+            if inner.cancelled || self.responder.is_cancelled() {
+                return Next::Ignore;
+            }
+            inner.seq = inner.seq.wrapping_add(1);
+            inner.step = Step::Done;
+            (inner.seq, inner.active.take())
+        };
+        drop(previous);
+        let runner = Arc::clone(self);
+        browser_gzip::spawn(
+            bytes,
+            "gzip",
+            max_bytes,
+            Box::new(move |result| {
+                {
+                    let inner = runner.inner.lock();
+                    if inner.cancelled || inner.seq != seq || runner.responder.is_cancelled() {
+                        return;
+                    }
+                }
+                let next = then(&runner, result);
+                runner.apply(next);
+            }),
+        );
+        Next::Ignore
+    }
+
+    #[cfg(target_family = "wasm")]
+    fn on_tile_response(self: &Arc<Self>, seq: u64, header: &Header, response: Response) -> Next {
+        let tile_seq = {
+            let mut inner = self.inner.lock();
+            inner.tile_seq = inner.tile_seq.wrapping_add(1);
+            inner.tile_seq
+        };
+        match response.body {
+            ResponseBody::Error(e) => Next::Deliver(wrap_error("Error fetching PMTiles tile", &e)),
+            ResponseBody::NotModified => Next::Deliver(response),
+            // Support uncompressed tiles even when the archive header says gzip.
+            ResponseBody::Data(data) if header.tile_compression == Compression::Gzip && is_compressed(&data) => {
+                let format = browser_gzip::tile_format(&data);
+                let meta = Response { body: ResponseBody::NoContent, ..response };
+                let runner = Arc::clone(self);
+                browser_gzip::spawn(
+                    &data,
+                    format,
+                    browser_gzip::MAX_TILE_BYTES,
+                    Box::new(move |result| {
+                        {
+                            let inner = runner.inner.lock();
+                            if inner.cancelled
+                                || inner.seq != seq
+                                || inner.tile_seq != tile_seq
+                                || runner.responder.is_cancelled()
+                            {
+                                return;
+                            }
+                        }
+                        let answer = match result {
+                            Ok(decompressed) => Response { body: ResponseBody::Data(Arc::new(decompressed)), ..meta },
+                            Err(e) => err_response(format!("Error decompressing PMTiles tile: {e}")),
+                        };
+                        runner.send_answer(answer);
+                    }),
+                );
+                Next::Ignore
+            }
+            ResponseBody::Data(data) => Next::Deliver(Response { body: ResponseBody::Data(data), ..response }),
+            ResponseBody::NoContent | ResponseBody::AbsentTile => {
+                Next::Deliver(err_response("Error fetching PMTiles tile: response has no data"))
+            }
+        }
     }
 
     /// Reports an upstream error from a preliminary read (header, metadata, or
@@ -348,7 +541,7 @@ impl Runner {
         }
     }
 
-    fn on_header_response(&self, response: Response) -> Next {
+    fn on_header_response(self: &Arc<Self>, response: Response) -> Next {
         match response.body {
             ResponseBody::Error(e) => {
                 let mut message = format!("Error fetching PMTiles header: {}", e.message);
@@ -371,6 +564,7 @@ impl Runner {
                     Ok(header) => header,
                     Err(e) => return Next::Finish(err_response(format!("Error parsing PMTiles header: {e}"))),
                 };
+                #[cfg(not(target_family = "wasm"))]
                 self.state.store_root_directory(&self.url, &header, data);
                 let header = {
                     let mut cache = self.state.header_cache.lock();
@@ -382,6 +576,25 @@ impl Runner {
                         header
                     }
                 };
+                #[cfg(target_family = "wasm")]
+                if let Some((offset, length, slice)) = root_directory_slice(&header, data) {
+                    let key = DirectoryKey { url: Arc::clone(&self.url), offset, length };
+                    if self.state.directory_cache.lock().get(&key).is_none() {
+                        if header.internal_compression() == Compression::Gzip {
+                            return self.spawn_step_decompress(
+                                slice,
+                                browser_gzip::MAX_DIRECTORY_BYTES,
+                                Box::new(move |runner, result| {
+                                    if let Ok(directory) = result {
+                                        let _ = runner.state.store_directory(&runner.url, offset, length, directory);
+                                    }
+                                    runner.after_header(header)
+                                }),
+                            );
+                        }
+                        let _ = self.state.store_directory(&self.url, offset, length, slice.to_vec());
+                    }
+                }
                 self.after_header(header)
             }
             ResponseBody::NoContent | ResponseBody::AbsentTile => {
@@ -422,26 +635,35 @@ impl Runner {
         self.walk_directories(DirectoryWalk { header, tile_id, offset, length, depth: 0 })
     }
 
-    fn on_metadata_response(&self, header: &Header, range: (u64, u64), response: Response) -> Next {
+    fn on_metadata_response(self: &Arc<Self>, header: &Arc<Header>, range: (u64, u64), response: Response) -> Next {
         match response.body {
             ResponseBody::Error(e) => self.upstream_error(e.reason, wrap_error("Error fetching PMTiles metadata", &e)),
             ResponseBody::NotModified => Next::Ignore,
             ResponseBody::Data(data) => {
-                let decompressed;
-                let bytes = if header.internal_compression() == Compression::Gzip {
+                if header.internal_compression() == Compression::Gzip {
+                    #[cfg(not(target_family = "wasm"))]
                     match decompress(&data) {
-                        Ok(d) => {
-                            decompressed = d;
-                            decompressed.as_slice()
-                        }
+                        Ok(decompressed) => return self.finish_metadata(header, &decompressed),
                         Err(e) => {
                             return Next::Finish(err_response(format!("Error decompressing PMTiles metadata: {e}")));
                         }
                     }
-                } else {
-                    data.as_slice()
-                };
-                self.finish_metadata(header, bytes)
+                    #[cfg(target_family = "wasm")]
+                    {
+                        let header = Arc::clone(header);
+                        return self.spawn_step_decompress(
+                            &data,
+                            browser_gzip::MAX_METADATA_BYTES,
+                            Box::new(move |runner, result| match result {
+                                Ok(bytes) => runner.finish_metadata(&header, &bytes),
+                                Err(e) => {
+                                    Next::Finish(err_response(format!("Error decompressing PMTiles metadata: {e}")))
+                                }
+                            }),
+                        );
+                    }
+                }
+                self.finish_metadata(header, data.as_slice())
             }
             ResponseBody::NoContent | ResponseBody::AbsentTile => Next::Finish(err_response(format!(
                 "PMTiles metadata response has no data (range={}-{})",
@@ -513,22 +735,48 @@ impl Runner {
         }
     }
 
-    fn on_directory_response(&self, walk: DirectoryWalk, response: Response) -> Next {
+    fn on_directory_response(self: &Arc<Self>, walk: DirectoryWalk, response: Response) -> Next {
         match response.body {
             ResponseBody::Error(e) => self.upstream_error(e.reason, wrap_error("Error fetching PMTiles directory", &e)),
             ResponseBody::NotModified => Next::Ignore,
             ResponseBody::Data(data) => {
-                let directory_data = if walk.header.internal_compression() == Compression::Gzip {
-                    match decompress(&data) {
+                if walk.header.internal_compression() == Compression::Gzip {
+                    #[cfg(not(target_family = "wasm"))]
+                    let directory_data = match decompress(&data) {
                         Ok(d) => d,
                         Err(e) => {
                             return Next::Finish(err_response(format!("Error decompressing PMTiles directory: {e}")));
                         }
-                    }
-                } else {
-                    data.to_vec()
-                };
-                match self.state.store_directory(&self.url, walk.offset, u64::from(walk.length), directory_data) {
+                    };
+                    #[cfg(not(target_family = "wasm"))]
+                    return match self.state.store_directory(
+                        &self.url,
+                        walk.offset,
+                        u64::from(walk.length),
+                        directory_data,
+                    ) {
+                        Ok(_) => self.walk_directories(walk),
+                        Err(e) => Next::Finish(err_response(format!("Error parsing PMTiles directory: {e}"))),
+                    };
+                    #[cfg(target_family = "wasm")]
+                    return self.spawn_step_decompress(
+                        &data,
+                        browser_gzip::MAX_DIRECTORY_BYTES,
+                        Box::new(move |runner, result| match result {
+                            Ok(directory_data) => match runner.state.store_directory(
+                                &runner.url,
+                                walk.offset,
+                                u64::from(walk.length),
+                                directory_data,
+                            ) {
+                                Ok(_) => runner.walk_directories(walk),
+                                Err(e) => Next::Finish(err_response(format!("Error parsing PMTiles directory: {e}"))),
+                            },
+                            Err(e) => Next::Finish(err_response(format!("Error decompressing PMTiles directory: {e}"))),
+                        }),
+                    );
+                }
+                match self.state.store_directory(&self.url, walk.offset, u64::from(walk.length), data.to_vec()) {
                     Ok(_) => self.walk_directories(walk),
                     Err(e) => Next::Finish(err_response(format!("Error parsing PMTiles directory: {e}"))),
                 }
@@ -556,6 +804,7 @@ impl Runner {
     }
 }
 
+#[cfg(not(target_family = "wasm"))]
 fn decode_tile_response(header: &Header, response: Response) -> Response {
     match response.body {
         ResponseBody::Error(e) => wrap_error("Error fetching PMTiles tile", &e),

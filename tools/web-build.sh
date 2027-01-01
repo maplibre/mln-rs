@@ -21,8 +21,8 @@
 # (`-Z location-detail=none`), parallelize rustc's frontend
 # (`--jobs-frontend=4`), mark large mostly-unused dependencies with
 # `-Z profile-hint-mostly-unused` so rustc skips compiling uncalled functions,
-# and use opt-level "s" except for the leaf crates whose hot loops decode,
-# decompress and triangulate tiles (`HOT_CRATES`), which take opt-level 3, and
+# and use opt-level "s" except for the leaf crates whose hot loops decode
+# and triangulate tiles (`HOT_CRATES`), which take opt-level 3, and
 # each build's cold glue crates (`cold_crates`), which take opt-level "z".
 # Release map builds also enable MIR move elimination
 # (`-Z mir-move-elimination=yes`) to avoid redundant stack copies; shapers
@@ -42,10 +42,9 @@
 # what they share. The flags go to wasm-opt: `--strip-debug` to ship, or `-g`
 # to keep the function names.
 
-# Leaf crates whose inner loops decompress, decode, and triangulate tile
-# geometry; small enough for opt-level 3 while larger engine crates stay at
-# opt-level "s".
-HOT_CRATES=(earcut fast-mvt zlib-rs)
+# Leaf crates whose inner loops decode and triangulate tile geometry; small
+# enough for opt-level 3 while larger engine crates stay at opt-level "s".
+HOT_CRATES=(earcut fast-mvt)
 
 web_build() {
     local checkout="$1" target="$2" profile="$3" build="$4"
