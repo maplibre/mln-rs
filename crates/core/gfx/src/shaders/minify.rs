@@ -111,10 +111,21 @@ const fn minify_impl<const N: usize, const WRITE: bool>(src: &[u8], nested_block
             continue;
         }
 
-        // Line comment: skip until (but not including) '\n'.
+        // Line comment: skip until (but not including) '\n', honoring C-family
+        // `\` continuations for GLSL/MSL/HLSL (`!nested_block_comments`).
         if b == b'/' && i + 1 < len && src[i + 1] == b'/' {
             i += 2;
             while i < len && src[i] != b'\n' {
+                if !nested_block_comments && src[i] == b'\\' {
+                    if i + 1 < len && src[i + 1] == b'\n' {
+                        i += 2;
+                        continue;
+                    }
+                    if i + 2 < len && src[i + 1] == b'\r' && src[i + 2] == b'\n' {
+                        i += 3;
+                        continue;
+                    }
+                }
                 i += 1;
             }
             continue;
@@ -335,6 +346,14 @@ struct Out {
     #[test]
     fn glsl_block_comments_do_not_nest() {
         assert_eq!(minify("/* a /* b */ int x = 1;", false), "int x=1;\n");
+    }
+
+    #[test]
+    fn continued_line_comments_do_not_expose_next_line_in_c_family_shaders() {
+        assert_eq!(minify("#define SCALE 1 // disabled \\\n#define ENABLE_LIGHTING\n", false), "#define SCALE 1\n");
+        assert_eq!(minify("#define SCALE 1 // disabled \\\r\n#define ENABLE_LIGHTING\r\n", false), "#define SCALE 1\n");
+        // WGSL has no backslash line continuations.
+        assert_eq!(minify("// trailing \\\nlet x = 1;\n", true), "let x=1;\n");
     }
 
     #[test]
