@@ -45,17 +45,12 @@ dsl = []
 [dependencies]
 cheap-ruler = { workspace = true, optional = true }
 foldhash.workspace = true
-geojson.workspace = true
 geo-types.workspace = true
 tracing.workspace = true
 mln_style_derive.workspace = true
 mln_wire = { workspace = true, features = ["geo-types"] }
-serde.workspace = true
-serde_json.workspace = true
-serde_json_borrow.workspace = true
 smallvec.workspace = true
 thiserror.workspace = true
-unicode-properties.workspace = true
 web-time.workspace = true
 
 # The locale services of the locale-sensitive expressions
@@ -98,6 +93,11 @@ icu_locale = { workspace = true, optional = true }
 icu_plurals = { workspace = true, optional = true }
 icu_provider = { workspace = true, optional = true }
 writeable = { workspace = true, optional = true }
+
+[build-dependencies]
+# Used at build time (build.rs) to emit compact packed General_Category range
+# tables into OUT_DIR without linking the full 41 KiB table into target binaries.
+unicode-properties.workspace = true
 
 [dev-dependencies]
 approx.workspace = true

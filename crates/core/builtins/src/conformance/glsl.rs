@@ -1,7 +1,7 @@
 //! The GLSL (for Vulkan, OpenGL, and OpenGL ES) of the programs that
 //! only the conformance cases draw with.
 
-use mln_engine::shaders::terrain::glsl::terrain_props;
+use mln_engine::shaders::terrain::glsl::TERRAIN_PROPS;
 use mln_gfx::shaders::source::{GlslEsDeclarations, GlslEsSource, GlslSource};
 
 /// The DEM, which GL ES samples at `highp`.
@@ -16,7 +16,8 @@ const VERTEX_TEXEL_DECLARATIONS: GlslEsDeclarations =
 /// each vertex colored by the texel of `u_image` it names, which the vertex
 /// stage fetches without a sampler.
 pub(crate) const VERTEX_TEXEL: GlslSource = GlslSource {
-    vertex: r"
+    vertex: &[mln_gfx::glsl_section!(
+        r"
 
 MLN_LOC(0) out vec4 v_color;
 
@@ -24,15 +25,18 @@ void main() {
     v_color = texelFetch(u_image, ivec2(a_pos_texel.zw), 0);
     gl_Position = vec4(vec2(a_pos_texel.xy), 0.0, 1.0);
 }
-",
-    fragment: r"
+"
+    )],
+    fragment: &[mln_gfx::glsl_section!(
+        r"
 
 MLN_LOC(0) in vec4 v_color;
 
 void main() {
     fragColor = v_color;
 }
-",
+"
+    )],
 };
 
 pub(crate) const VERTEX_TEXEL_ES: GlslEsSource = VERTEX_TEXEL.es(&VERTEX_TEXEL_DECLARATIONS);
@@ -42,9 +46,10 @@ pub(crate) const VERTEX_TEXEL_ES: GlslEsSource = VERTEX_TEXEL.es(&VERTEX_TEXEL_D
 /// the height at a place of a tile, and whose fragments write that height's
 /// bits, least significant byte first, as the texel's channels.
 pub(crate) const TERRAIN_PROBE: GlslSource = GlslSource {
-    vertex: concat!(
-        terrain_props!(),
-        r"
+    vertex: &[
+        TERRAIN_PROPS,
+        mln_gfx::glsl_section!(
+            r"
 
 MLN_LOC(0) flat out highp float v_height;
 
@@ -53,8 +58,10 @@ void main() {
     gl_Position = vec4(a_pos.xy, 0.0, 1.0);
 }
 "
-    ),
-    fragment: r"
+        ),
+    ],
+    fragment: &[mln_gfx::glsl_section!(
+        r"
 
 MLN_LOC(0) flat in highp float v_height;
 
@@ -65,7 +72,8 @@ void main() {
     highp uvec4 bytes = uvec4(bits, bits >> 8u, bits >> 16u, bits >> 24u) & uvec4(255u);
     fragColor = vec4(bytes) / 255.0;
 }
-",
+"
+    )],
 };
 
 pub(crate) const TERRAIN_PROBE_ES: GlslEsSource = TERRAIN_PROBE.es(&TERRAIN_PROBE_DECLARATIONS);
@@ -73,7 +81,8 @@ pub(crate) const TERRAIN_PROBE_ES: GlslEsSource = TERRAIN_PROBE.es(&TERRAIN_PROB
 /// For the backend conformance cases: samples `u_shadow` with a hardware
 /// comparison sampler at reference depth 0.5.
 pub(crate) const DEPTH_COMPARE: GlslSource = GlslSource {
-    vertex: r"
+    vertex: &[mln_gfx::glsl_section!(
+        r"
 
 MLN_LOC(0) out vec2 v_uv;
 
@@ -81,8 +90,10 @@ void main() {
     v_uv = a_pos_uv.zw;
     gl_Position = vec4(a_pos_uv.xy, 0.0, 1.0);
 }
-",
-    fragment: r"
+"
+    )],
+    fragment: &[mln_gfx::glsl_section!(
+        r"
 
 MLN_LOC(0) in vec2 v_uv;
 
@@ -90,7 +101,8 @@ void main() {
     float lit = MLN_SAMPLE_SHADOW(u_shadow, vec3(v_uv, 0.5));
     fragColor = vec4(lit, lit, lit, 1.0);
 }
-",
+"
+    )],
 };
 
 pub(crate) const DEPTH_COMPARE_ES: GlslEsSource = DEPTH_COMPARE.es(&GlslEsDeclarations::DEFAULT);

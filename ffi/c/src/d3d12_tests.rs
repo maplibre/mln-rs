@@ -770,14 +770,18 @@ unsafe extern "C" fn d3d12_pass_entry(
         user_data: boxed_host,
         release_user_data: Some(release_d3d12_plugin_host),
     };
-    let desc = br#"{"name":"test.d3d12-pass","input":"frame"}"#;
+    let desc = mln_plugin_abi::encode_wire(&mln_plugin_abi::wire::WireLayerDesc {
+        name: "test.d3d12-pass".to_owned(),
+        ..Default::default()
+    })
+    .expect("encode layer desc");
     // SAFETY: stack-local descriptor and callbacks struct for `HOST_OP_REGISTER_LAYER`.
     let status = unsafe {
         call(
             host_copy.context,
             HostOp::RegisterLayer as u32,
             0,
-            BufferView::from_slice(desc),
+            BufferView::from_slice(&desc),
             BufferView { data: (&raw const callbacks).cast(), size: size_of::<RegistrationCallbacks>() },
             core::ptr::null(),
             out_diagnostic.cast::<Diagnostic>(),
@@ -819,15 +823,10 @@ fn a_plugin_layer_gets_the_d3d12_pass() {
     }
     let map = red_map(runtime);
     let added = Waiter::new();
+    let layer_json = crate::buffer::json_text(r#"{"id":"quad","type":"test.d3d12-pass"}"#);
     // SAFETY: local arguments.
     let status = unsafe {
-        mln_map_add_style_layer_json(
-            map,
-            view(r#"{"id":"quad","type":"test.d3d12-pass"}"#),
-            view(""),
-            &raw const added.descriptor,
-            NO_DIAGNOSTIC,
-        )
+        mln_map_add_style_layer_json(map, &raw const layer_json, view(""), &raw const added.descriptor, NO_DIAGNOSTIC)
     };
     assert_eq!((status, added.status()), (MLN_STATUS_OK, MLN_STATUS_OK));
     let status = attach(map, &offscreen_target(WIDTH, HEIGHT), device, 0);

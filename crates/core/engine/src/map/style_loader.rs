@@ -236,14 +236,18 @@ impl StyleLoader {
         self.replies.set_waker(waker);
     }
 
-    /// Loads the style document `json`, parsed against `registry`, and
+    /// Loads the style document `input`, parsed against `registry`, and
     /// cancels a URL load.
-    pub(crate) fn load_json(&mut self, registry: &Arc<StyleRegistry>, json: &str) -> Vec<LoadEvent> {
+    pub(crate) fn load_json(
+        &mut self,
+        registry: &Arc<StyleRegistry>,
+        input: mln_wire::json::JsonInput,
+    ) -> Vec<LoadEvent> {
         let mut events = vec![LoadEvent::Loading];
         self.request = None;
         self.style_load = self.next_load();
         self.url = None;
-        let result = Style::from_json(registry, json).map(Arc::new);
+        let result = Style::from_json(registry, input).map(Arc::new);
         self.apply_parsed(result, &mut events);
         events
     }
@@ -516,7 +520,7 @@ impl StyleLoader {
                 let replies = self.replies.clone();
                 self.jobs.spawn(move || {
                     let json = String::from_utf8_lossy(&data);
-                    let result = Style::from_json(&registry, &json).map(Arc::new);
+                    let result = Style::from_json(&registry, json.into_owned()).map(Arc::new);
                     replies.push(Reply::StyleParsed { load, parsing, result });
                 });
             }
@@ -774,7 +778,7 @@ fn describe_image(data: Option<Data>, describe: DescribeImageJob, respond: Respo
         return;
     };
     decoder::decode(&data, move |result| {
-        respond(result.map_err(|error| Error::failed(error.message)).and_then(describe));
+        respond(result.map_err(|error| Error::failed(error.into_message())).and_then(describe));
     });
 }
 

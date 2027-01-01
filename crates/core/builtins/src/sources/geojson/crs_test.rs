@@ -6,10 +6,10 @@ use std::sync::Arc;
 
 use approx::assert_abs_diff_eq;
 use geo_types::{Geometry, Point};
-use geojson::GeoJson;
 use mln_engine::source::SourceType;
 use mln_style::Style;
 use mln_style::crs::{Crs, CrsConverter, CrsLatLng, CrsPoint, TileMatrixSet, WorldMapping};
+use mln_style::feature::geojson::GeoJson;
 use mln_style::feature::{Feature, Value};
 use mln_style::source::SourceData;
 use mln_style::sources::geojson::{GeoJSONOptions, GeoJsonSourceType};
@@ -151,7 +151,7 @@ fn clustered_data_with_a_feature_that_is_not_a_point_fails_as_in_mercator() {
         {"type": "Feature", "properties": {}, "geometry": {"type": "LineString", "coordinates": [[0, 0], [1, 1]]}}]}"#;
     let options = Arc::new(GeoJSONOptions { cluster: true, ..GeoJSONOptions::default() });
     let error = |world| create_geojson_data_in(geojson(line), &options, world).unwrap_err();
-    assert_eq!(error(&WorldMapping::default()).message, error(&identity()).message);
+    assert_eq!(error(&WorldMapping::default()).message(), error(&identity()).message());
 }
 
 /// The style of `json`, against the built-ins' registry.

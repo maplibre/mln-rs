@@ -2,9 +2,8 @@
 
 use mln_gfx::shaders::source::WgslSource;
 
-macro_rules! hillshade_common {
-    () => {
-        r"
+const HILLSHADE_COMMON: &str = mln_gfx::minify_wgsl!(
+    r"
 const STANDARD: i32 = 0;
 const COMBINED: i32 = 1;
 const IGOR: i32 = 2;
@@ -54,12 +53,10 @@ fn standard_hillshade(deriv: vec2<f32>) -> vec4<f32> {
     return props.accent * accent_weight + shade_color;
 }
 "
-    };
-}
+);
 
-macro_rules! hillshade_all_methods {
-    () => {
-        r"
+const HILLSHADE_ALL_METHODS: &str = mln_gfx::minify_wgsl!(
+    r"
 fn basic_hillshade(deriv: vec2<f32>) -> vec4<f32> {
     let scaled_deriv = deriv * props.exaggeration * 2.0;
     let light = props.light_dirs[0];
@@ -150,33 +147,10 @@ fn hillshade_color(deriv: vec2<f32>) -> vec4<f32> {
     }
 }
 "
-    };
-}
-
-macro_rules! hillshade_shading {
-    () => {
-        concat!(hillshade_common!(), hillshade_all_methods!())
-    };
-    (specialize_standard) => {
-        concat!(
-            hillshade_common!(),
-            r"
-#ifdef HILLSHADE_STANDARD
-fn hillshade_color(deriv: vec2<f32>) -> vec4<f32> {
-    return standard_hillshade(deriv);
-}
-#else
-",
-            hillshade_all_methods!(),
-            r"
-#endif
-"
-        )
-    };
-}
+);
 
 pub(crate) const HILLSHADE_PREPARE: WgslSource = WgslSource {
-    vertex: Some(
+    vertex: &[mln_gfx::minify_wgsl!(
         r"
 struct VertexOutput {
     @builtin(position) position: vec4<f32>,
@@ -193,9 +167,9 @@ fn main(in: VertexInput) -> VertexOutput {
     out.tex_coord = vec2<f32>(f32(in.texture_pos.x), f32(in.texture_pos.y)) / 8192.0 * scale + epsilon;
     return out;
 }
-",
-    ),
-    fragment: Some(
+"
+    )],
+    fragment: &[mln_gfx::minify_wgsl!(
         r"
 struct FragmentInput {
     @location(0) tex_coord: vec2<f32>,
@@ -253,13 +227,13 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
                       vec4<f32>(1.0, 1.0, 1.0, 1.0));
     return color;
 }
-",
-    ),
-    prelude: None,
+"
+    )],
+    prelude: &[],
 };
 
 pub(crate) const HILLSHADE: WgslSource = WgslSource {
-    vertex: Some(
+    vertex: &[mln_gfx::minify_wgsl!(
         r"
 struct VertexOutput {
     @builtin(position) position: vec4<f32>,
@@ -287,11 +261,13 @@ fn main(in: VertexInput) -> VertexOutput {
     out.cap = select(0.0, 1.0, pos.y < GLOBE_POLE_NORTH_Y || pos.y > GLOBE_POLE_SOUTH_Y);
     return out;
 }
-",
-    ),
-    fragment: Some(concat!(
-        hillshade_shading!(),
-        r"
+"
+    )],
+    fragment: &[
+        HILLSHADE_COMMON,
+        HILLSHADE_ALL_METHODS,
+        mln_gfx::minify_wgsl!(
+            r"
 struct FragmentInput {
     @builtin(position) position: vec4<f32>,
     @location(0) tex_coord: vec2<f32>,
@@ -347,8 +323,9 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
     return mln_fog_at(mln_light(hillshade_color(deriv), ndotl, props.lighting_mix), in.position.w, in.position.xy);
 }
 "
-    )),
-    prelude: None,
+        ),
+    ],
+    prelude: &[],
 };
 
 pub(crate) const TERRAIN_HILLSHADE: WgslSource = mln_engine::shaders::terrain::wgsl::surface!(
@@ -377,7 +354,20 @@ pub(crate) const TERRAIN_HILLSHADE: WgslSource = mln_engine::shaders::terrain::w
         tile_pos * above_coords.x + above_coords.yz,
     );
 ",
-    hillshade_shading!(specialize_standard),
+    [
+        HILLSHADE_COMMON,
+        mln_gfx::minify_wgsl!(
+            r"
+#ifdef HILLSHADE_STANDARD
+fn hillshade_color(deriv: vec2<f32>) -> vec4<f32> {
+    return standard_hillshade(deriv);
+}
+#else
+"
+        ),
+        HILLSHADE_ALL_METHODS,
+        mln_gfx::minify_wgsl!("#endif\n"),
+    ],
     r"
     let color = textureSample(drape, drape_sampler, in.drape_pos);
     var below = vec4<f32>(0.0);

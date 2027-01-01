@@ -16,7 +16,7 @@ use mln_plugin::{
     TransformPlan, Vec2 as PluginVec2,
 };
 use mln_style::color::Color;
-use mln_style::conversion::{Convertible, Error as ConversionError, value_to_json};
+use mln_style::conversion::{Convertible, Error as ConversionError, feature_value_to_string};
 use mln_style::error::Error as StyleError;
 use mln_style::expression::{Dependency, EvaluationContext, Functions, ValueConverter};
 use mln_style::feature::GeometryCollection;
@@ -51,8 +51,8 @@ pub fn compile_property_value<T>(json: &str, functions: &Arc<Functions>) -> Plug
 where
     T: mln_style::conversion::Converter + ValueConverter + Clone,
 {
-    let value: serde_json::Value =
-        serde_json::from_str(json).map_err(|err| PluginError::invalid_argument(format!("invalid JSON: {err}")))?;
+    let value =
+        mln_wire::json::parse_str(json).map_err(|err| PluginError::invalid_argument(format!("invalid JSON: {err}")))?;
     let convertible = Convertible::from(&value);
     let mut error = ConversionError::default();
     let Some(prop) = convert_property_value::<T>(
@@ -213,10 +213,10 @@ impl<M: StyleMember> ErasedMember for EngineStyleMember<M> {
         value: &Convertible<'_>,
         functions: &Arc<Functions>,
     ) -> Result<(Arc<dyn Any + Send + Sync>, Dependency), ConversionError> {
-        let json = value_to_json(&value.to_owned_value()).to_string();
+        let json = feature_value_to_string(&value.to_owned_value());
         let mut backend = EngineExprCompileCx { functions, dependencies: Dependency::NONE };
         let mut cx = ExprCompileCx::from_backend(&mut backend);
-        let parsed = self.member.parse(&json, &mut cx).map_err(|err| ConversionError::new(err.message))?;
+        let parsed = self.member.parse(&json, &mut cx).map_err(|err| ConversionError::new(err.into_message()))?;
         Ok((Arc::from(parsed), backend.dependencies))
     }
 }
@@ -433,7 +433,7 @@ impl<T: FeatureTransform> FeatureTransformer for EngineFeatureTransform<T> {
         let mut plugin_cx = FeatureTransformCx::from_backend(&mut cx_backend);
         let mut out_backend = EngineTransformBuilder { out };
         let mut plugin_out = FeatureTransformBuilder::from_backend(&mut out_backend);
-        self.transform.transform(&mut plugin_cx, &mut plugin_out).map_err(|err| StyleError::failed(err.message))
+        self.transform.transform(&mut plugin_cx, &mut plugin_out).map_err(|err| StyleError::failed(err.into_message()))
     }
 }
 

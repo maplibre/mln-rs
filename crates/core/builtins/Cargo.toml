@@ -80,7 +80,6 @@ bytemuck = { workspace = true, features = ["extern_crate_alloc"] }
 earcut = { workspace = true, optional = true }
 geo-index.workspace = true
 geo-types.workspace = true
-geojson.workspace = true
 glam.workspace = true
 half = { workspace = true, optional = true }
 tracing.workspace = true
@@ -89,7 +88,6 @@ mln_gfx.workspace = true
 mln_style = { package = "mln-rs-style", path = "../style", version = "=0.0.28", default-features = false }
 mln_wire = { workspace = true, features = ["geo-types", "glam", "parking_lot"] }
 parking_lot.workspace = true
-serde_json.workspace = true
 smallvec.workspace = true
 thiserror.workspace = true
 
@@ -175,17 +173,24 @@ mln_engine = { workspace = true, features = [
   "spatial-expressions",
   "testing",
 ] }
-# Cross-backend shader define-parity tests inspect every target source.
+# Cross-backend shader define-parity and minification tests inspect every target source.
 mln_gfx = { workspace = true, features = [
   "wgsl",
   "msl",
   "hlsl",
   "glsl",
   "glsl-es",
+  "minify-shaders",
 ] }
-mlt-core = { workspace = true, features = ["full-encoding"] }
 rstest.workspace = true
 tracing-subscriber.workspace = true
+
+# mlt-core's encoder needs fsst-rs, which doesn't build for 32-bit x86.
+# TODO: a plain dev-dependency again, without the tests' `target_arch = "x86"`
+# gates, once a release of fsst-rs after 0.7.0 has
+# https://github.com/spiraldb/fsst/pull/297.
+[target.'cfg(not(target_arch = "x86"))'.dev-dependencies]
+mlt-core = { workspace = true, features = ["full-encoding"] }
 
 # The AVFoundation player's tests run on threads while the main thread runs
 # its run loop, which AVFoundation steps players on.

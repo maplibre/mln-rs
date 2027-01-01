@@ -42,7 +42,7 @@ use crate::generated::types::{
     mln_plugin_tile_times, mln_registry_builder, mln_source_tile_selection, mln_status, mln_tile_request,
 };
 use crate::handles::{HandleKind, HandleTable};
-use crate::{geo, registry, style};
+use crate::{geo, parse_thread, registry, style};
 
 fn to_plugin_source_kind(kind: mln_plugin_source_kind) -> Result<SourceKind, Error> {
     match kind {
@@ -354,12 +354,13 @@ pub(crate) unsafe extern "C" fn mln_registry_builder_register_source_type(
         let callbacks = Arc::new(unsafe { validate_handler(handler, defaults) }?);
         registry::with_builder_and_keep_alive(builder, |inner, keep_alive| {
             let weak = Arc::downgrade(&callbacks);
-            TileSourceType::register_json(inner, &name, kind, move |id, json| {
+            TileSourceType::register_json(inner, &name, kind, move |id, value| {
                 let callbacks = weak.upgrade().ok_or("the source registration expired")?;
-                let options = callbacks.defaults.resolve(kind, json)?;
+                let options = callbacks.defaults.resolve(kind, value)?;
                 let grid = options.grid.clone();
+                let json = mln_wire::json::to_string(value);
                 let source =
-                    Arc::new(Source { callbacks, id: LentText::new(id), json: LentText::new(json), kind, options });
+                    Arc::new(Source { callbacks, id: LentText::new(id), json: LentText::new(&json), kind, options });
                 Ok((grid, move |tile| source.fetch(tile)))
             })?;
             // Accept ownership of `user_data` only once registration has succeeded.
@@ -395,7 +396,28 @@ pub(crate) unsafe extern "C" fn mln_tile_request_deliver(
             match response.kind {
                 MLN_PLUGIN_TILE_RESPONSE_GEOJSON => {
                     let payload = response.data.geojson;
-                    (Response::GeoJson(buffer::text(payload.json, "response.data.geojson.json")?), payload.times)
+                    let input = match payload.json.kind {
+                        crate::generated::types::MLN_JSON_VALUE_KIND_TEXT => mln_wire::json::JsonInput::Text(
+                            buffer::text(payload.json.data.text, "response.data.geojson.json")?.to_owned(),
+                        ),
+                        crate::generated::types::MLN_JSON_VALUE_KIND_WIRE => mln_wire::json::JsonInput::Wire(
+                            buffer::bytes(payload.json.data.wire, "response.data.geojson.json")?.to_vec(),
+                        ),
+                        other => {
+                            return Err(Error::invalid_argument(format!(
+                                "response.data.geojson.json kind {other} is invalid"
+                            )));
+                        }
+                    };
+                    let times = read_tile_times(payload.times)?;
+                    let kind = source.kind;
+                    let options = source.options.clone();
+                    // Parse GeoJSON on the parse thread so deeply nested text or
+                    // wire payloads never recurse on an arbitrary C caller stack.
+                    parse_thread::run(move || {
+                        custom::deliver(tile, kind, &options, Response::GeoJson(input.as_slice()), times)
+                    })??;
+                    return Ok(());
                 }
                 MLN_PLUGIN_TILE_RESPONSE_MVT => {
                     let payload = response.data.mvt;
@@ -538,7 +560,9 @@ mod tests {
             mln_plugin_tile_response {
                 size: size_of::<mln_plugin_tile_response>() as u32,
                 kind: MLN_PLUGIN_TILE_RESPONSE_GEOJSON,
-                data: mln_plugin_tile_response_data { geojson: mln_plugin_tile_json { json: bv(json), times } },
+                data: mln_plugin_tile_response_data {
+                    geojson: mln_plugin_tile_json { json: buffer::json_text(json), times },
+                },
             }
         }
 
@@ -824,8 +848,50 @@ mod tests {
                 }
             }
             let (_, req4) = state.pending.lock().remove(0);
+            // Deliver a deeply nested wire GeoJSON feature from a small (128 KiB)
+            // C caller stack to verify GeoJSON wire decoding runs on `parse_thread`.
+            let mut nested = mln_wire::json::Value::Null;
+            for _ in 0..(mln_wire::json::MAX_DEPTH - 4) {
+                nested = mln_wire::json::Value::Array(vec![nested]);
+            }
+            let feature = mln_wire::json!({
+                "type": "Feature",
+                "geometry": { "type": "Point", "coordinates": [0.0, 0.0] },
+                "properties": { "deep": nested }
+            });
+            let wire = mln_wire::json::to_wire(&feature);
+            let wire_status = std::thread::Builder::new()
+                .stack_size(128 << 10)
+                .spawn(move || {
+                    let resp = mln_plugin_tile_response {
+                        size: size_of::<mln_plugin_tile_response>() as u32,
+                        kind: MLN_PLUGIN_TILE_RESPONSE_GEOJSON,
+                        data: mln_plugin_tile_response_data {
+                            geojson: mln_plugin_tile_json { json: buffer::json_wire(&wire), times: zeroed() },
+                        },
+                    };
+                    // SAFETY: live request handle and local wire bytes.
+                    unsafe { deliver_response(req4, resp) }
+                })
+                .unwrap()
+                .join()
+                .unwrap();
+            assert_eq!(wire_status, MLN_STATUS_OK);
+
+            assert_eq!(invalidate(map, &all), (MLN_STATUS_OK, MLN_STATUS_OK));
+            token += 1;
+            assert_eq!(demand(map, MLN_FRAME_DEMAND_FORCE, token), MLN_STATUS_OK);
+            let _ = wait_for_result(map);
+            while state.pending.lock().is_empty() {
+                // SAFETY: live queue handle.
+                assert_eq!(unsafe { mln_delivery_queue_dispatch(queue, NO_DIAG) }, MLN_STATUS_OK);
+                if state.pending.lock().is_empty() {
+                    std::thread::yield_now();
+                }
+            }
+            let (_, req5) = state.pending.lock().remove(0);
             // SAFETY: live request handle.
-            assert_eq!(unsafe { deliver_response(req4, tile_response_mlt(b"", zeroed())) }, MLN_STATUS_OK);
+            assert_eq!(unsafe { deliver_response(req5, tile_response_mlt(b"", zeroed())) }, MLN_STATUS_OK);
 
             for (_, leftover) in state.pending.lock().drain(..) {
                 crate::base::tests::dispose(leftover);

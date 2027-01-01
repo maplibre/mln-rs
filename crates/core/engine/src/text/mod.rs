@@ -14,8 +14,6 @@ mod arabic;
 mod arabic_tables;
 pub mod atlas;
 mod bidi;
-#[rustfmt::skip]
-mod bidi_mirroring;
 #[cfg(target_family = "wasm")]
 pub mod browser_glyph_rasterizer;
 #[cfg(feature = "font-face-shaper")]
@@ -36,6 +34,8 @@ mod line_breaks;
 pub mod local_fonts;
 #[cfg(feature = "font-face-shaper")]
 mod rasterize;
+#[cfg(any(target_family = "wasm", test))]
+pub(crate) mod sfnt_probe;
 mod shaper;
 pub mod shaping;
 #[cfg(test)]
@@ -44,6 +44,8 @@ mod shaping_test;
 pub mod system_fonts;
 pub mod tagged_string;
 pub mod tiny_sdf;
+#[cfg(any(target_family = "wasm", test))]
+pub(crate) mod web_font_utils;
 pub(crate) mod weight;
 #[cfg(feature = "font-face-shaper")]
 mod woff;

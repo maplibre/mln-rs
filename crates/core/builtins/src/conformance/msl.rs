@@ -1,6 +1,6 @@
 //! The MSL of the programs that only the conformance cases draw with.
 
-use mln_engine::shaders::terrain::msl::ground_height;
+use mln_engine::shaders::terrain::msl::GROUND_HEIGHT;
 use mln_gfx::shaders::source::MslSource;
 
 /// For the backend conformance cases: quads at clip positions,
@@ -9,7 +9,8 @@ use mln_gfx::shaders::source::MslSource;
 pub(crate) const VERTEX_TEXEL: MslSource = MslSource {
     vertex_main_function: r"vertexMain",
     fragment_main_function: r"fragmentMain",
-    source: r"
+    source: &[mln_gfx::minify_msl!(
+        r"
 
 struct FragmentStage {
     float4 position [[position, invariant]];
@@ -26,7 +27,8 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
 half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS) {
     return half4(in.color);
 }
-",
+"
+    )],
     fast_math: true,
 };
 
@@ -37,9 +39,10 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
 pub(crate) const TERRAIN_PROBE: MslSource = MslSource {
     vertex_main_function: r"vertexMain",
     fragment_main_function: r"fragmentMain",
-    source: concat!(
-        ground_height!(),
-        r"
+    source: &[
+        GROUND_HEIGHT,
+        mln_gfx::minify_msl!(
+            r"
 
 struct FragmentStage {
     float4 position [[position, invariant]];
@@ -59,7 +62,8 @@ float4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS
     return float4(bytes) / 255.0;
 }
 "
-    ),
+        ),
+    ],
     // Fast math would let the compiler fuse or reorder the f32 operations of
     // the terrain's height rule, which the CPU does one at a time, in order
     // (`mln_engine::tile::dem`).
@@ -71,7 +75,8 @@ float4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS
 pub(crate) const DEPTH_COMPARE: MslSource = MslSource {
     vertex_main_function: r"vertexMain",
     fragment_main_function: r"fragmentMain",
-    source: r"
+    source: &[mln_gfx::minify_msl!(
+        r"
 
 struct FragmentStage {
     float4 position [[position, invariant]];
@@ -89,6 +94,7 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
     const float lit = shadow.sample_compare(shadow_sampler, in.uv, 0.5);
     return half4(lit, lit, lit, 1.0);
 }
-",
+"
+    )],
     fast_math: true,
 };

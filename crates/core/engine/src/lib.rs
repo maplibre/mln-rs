@@ -62,7 +62,6 @@ pub use target::{AcquiredFrame, DiscardFrameError, ReleaseFrameError, RingPlan};
 #[doc(hidden)]
 pub mod __private {
     pub use mln_gfx;
-    pub use mln_plugin;
     pub use mln_style;
     pub use mln_wire;
 }
@@ -92,6 +91,10 @@ mod log_target {
     pub(crate) const PARSE_STYLE: &str = "mln_engine::parse_style";
     pub(crate) const RENDER: &str = "mln_engine::render";
     pub(crate) const STYLE: &str = "mln_engine::style";
+    #[cfg_attr(
+        not(any(feature = "system-fonts", target_family = "wasm")),
+        expect(dead_code, reason = "only system fonts and browser glyph loading log under this target")
+    )]
     pub(crate) const GLYPH: &str = "mln_engine::glyph";
     pub(crate) const TIMING: &str = "mln_engine::timing";
 }

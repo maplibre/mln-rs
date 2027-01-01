@@ -66,7 +66,7 @@ pub fn factory(registry: Arc<Registry>) -> MapFactory {
             watchdog::doing(Some("while creating the graphics device"));
             let created = harness_device();
             watchdog::check_deadline();
-            let created = created.map_err(|e| e.message)?;
+            let created = created.map_err(Error::into_message)?;
             *cached.lock() = Some(created.clone());
             created
         };
@@ -80,10 +80,10 @@ const STALLED_FRAMES: u32 = 3;
 
 /// The test's view of an engine error.
 fn map_error(error: Error) -> MapError {
-    match error.kind {
-        ErrorKind::InvalidArgument => MapError::Invalid(error.message),
-        ErrorKind::Unsupported => MapError::Unsupported(error.message),
-        _ => MapError::Failed(error.message),
+    match error.kind() {
+        ErrorKind::InvalidArgument => MapError::Invalid(error.into_message()),
+        ErrorKind::Unsupported => MapError::Unsupported(error.into_message()),
+        _ => MapError::Failed(error.into_message()),
     }
 }
 
@@ -164,7 +164,7 @@ impl EngineMap {
             Context::with_pool_and_file_source(Arc::clone(registry), local.clone(), file_source)
         } else {
             let context = Context::with_registry(&ContextOptions::default(), Arc::clone(registry))
-                .map_err(|e| format!("a context: {}", e.message))?;
+                .map_err(|e| format!("a context: {}", e.message()))?;
             let file_source: Arc<dyn FileSource> = Arc::new(AssetFileSource::new(config.assets.clone(), pool.clone()));
             context.set_resource_provider(Provider { file_source });
             context
@@ -201,7 +201,7 @@ impl EngineMap {
             ..MapOptions::default()
         };
         watchdog::doing(Some("while creating the map"));
-        let mut map = context.create_map(options).map_err(|e| format!("a map: {}", e.message))?;
+        let mut map = context.create_map(options).map_err(|e| format!("a map: {}", e.message()))?;
         let wake = Arc::clone(&signal);
         map.set_waker(Some(Arc::new(move || {
             *wake.0.lock() = true;
@@ -212,7 +212,7 @@ impl EngineMap {
             // Evict a cached device that failed to accept a target so the next
             // test creates a fresh one.
             *shared_device.lock() = None;
-            return Err(format!("a render target: {}", error.message));
+            return Err(format!("a render target: {}", error.message()));
         }
         // Style-spec render tests expect unconstrained bearing and a fixed
         // pitch ceiling (60° unless the test overrides it).
@@ -225,7 +225,7 @@ impl EngineMap {
             max_zoom: config.max_zoom,
             ..Default::default()
         };
-        map.set_camera_settings(&bounds).map_err(|e| e.message)?;
+        map.set_camera_settings(&bounds).map_err(Error::into_message)?;
         watchdog::doing(None);
         let clock = continuous.then(Instant::now);
         if let Some(clock) = clock {
@@ -486,9 +486,9 @@ impl TestMap for EngineMap {
     }
 
     fn default_camera(&mut self) -> Result<Camera, MapError> {
-        let root = |name: &str| -> Result<Option<serde_json::Value>, MapError> {
+        let root = |name: &str| -> Result<Option<mln_wire::json::Value>, MapError> {
             let json = self.map.style_root_property(name).map_err(map_error)?;
-            Ok(json.and_then(|json| serde_json::from_str(&json).ok()))
+            Ok(json.and_then(|json| mln_wire::json::parse_str(&json).ok()))
         };
         // A missing or invalid member is its default, as the style parser
         // reads it.
@@ -499,7 +499,7 @@ impl TestMap for EngineMap {
             })
             .unwrap_or_default();
         let number = |name: &str| -> Result<f64, MapError> {
-            Ok(root(name)?.as_ref().and_then(serde_json::Value::as_f64).unwrap_or_default())
+            Ok(root(name)?.as_ref().and_then(mln_wire::json::Value::as_f64).unwrap_or_default())
         };
         Ok(Camera {
             center: Some(center),
@@ -538,7 +538,7 @@ impl TestMap for EngineMap {
             }
             Operation::AddImage { name, path, pixel_ratio, sdf } => self.add_image(name, path, *pixel_ratio, *sdf),
             Operation::RemoveImage(name) => match self.map.remove_style_image(name) {
-                Err(error) if error.kind != ErrorKind::NotFound => Err(map_error(error)),
+                Err(error) if error.kind() != ErrorKind::NotFound => Err(map_error(error)),
                 _ => Ok(()),
             },
             Operation::SetStyle(source) => {
@@ -657,9 +657,9 @@ impl TestMap for EngineMap {
                 // device so the next test creates a fresh one, and panic so the
                 // runner drops this map.
                 *self.shared_device.lock() = None;
-                panic!("{}", error.message);
+                panic!("{}", error.message());
             }
-            MapError::Failed(error.message)
+            MapError::Failed(error.into_message())
         })
     }
 
@@ -690,9 +690,11 @@ impl TestMap for EngineMap {
     fn query(&mut self, query: &Query) -> Result<Vec<Feature>, MapError> {
         let filter = match &query.filter {
             Some(json) => {
+                let wire =
+                    mln_wire::json::parse_str(&json.to_string()).map_err(|e| MapError::Invalid(e.to_string()))?;
                 let mut error = mln_style::conversion::Error::default();
                 let functions = self.map.registry().functions();
-                let filter = mln_style::filter::convert_filter(&Convertible::from(json), functions, &mut error);
+                let filter = mln_style::filter::convert_filter(&Convertible::from(&wire), functions, &mut error);
                 Some(filter.ok_or(MapError::Invalid(error.message))?)
             }
             None => None,

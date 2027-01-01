@@ -19,7 +19,11 @@ use super::prelude::{HEADER, PRELUDE};
 /// doesn't name the placeholder of each of its main functions once, or where
 /// the program declares what MSL can't read.
 pub(crate) fn compose(source: &MslSource, program: &Program) -> Result<String, GpuError> {
-    let mut text = source.source.to_owned();
+    let mut text = String::new();
+    for section in source.source {
+        text.push_str(section);
+        text.push('\n');
+    }
     let stages = [
         (source.vertex_main_function, VERTEX_BINDINGS, Stage::Vertex),
         (source.fragment_main_function, FRAGMENT_BINDINGS, Stage::Fragment),
@@ -29,7 +33,7 @@ pub(crate) fn compose(source: &MslSource, program: &Program) -> Result<String, G
             continue;
         }
         if text.matches(placeholder).count() != 1 {
-            return Err(GpuError::Invalid(format!("{}'s MSL names {placeholder} other than once", program.name)));
+            return Err(GpuError::invalid(format!("{}'s MSL names {placeholder} other than once", program.name)));
         }
         let parameters = declarations::parameters(program, stage);
         let parameters = if parameters.is_empty() { parameters } else { format!("\n{parameters}") };

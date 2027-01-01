@@ -1,8 +1,7 @@
 use mln_gfx::shaders::source::HlslSource;
 
-macro_rules! hillshade_common {
-    () => {
-        r"
+const HILLSHADE_COMMON: &str = mln_gfx::minify_hlsl!(
+    r"
 #define STANDARD 0
 #define COMBINED 1
 #define IGOR 2
@@ -54,12 +53,10 @@ float4 standard_hillshade(float2 deriv) {
     return props.accent * accent_weight + shade_color;
 }
 "
-    };
-}
+);
 
-macro_rules! hillshade_all_methods {
-    () => {
-        r"
+const HILLSHADE_ALL_METHODS: &str = mln_gfx::minify_hlsl!(
+    r"
 // Basic directional hillshade (Method 4: BASIC)
 float4 basic_hillshade(float2 deriv) {
     deriv = deriv * props.exaggeration * 2.0;
@@ -164,33 +161,11 @@ float4 hillshade_color(float2 deriv) {
     }
 }
 "
-    };
-}
-
-macro_rules! hillshade_shading {
-    () => {
-        concat!(hillshade_common!(), hillshade_all_methods!())
-    };
-    (specialize_standard) => {
-        concat!(
-            hillshade_common!(),
-            r"
-#ifdef HILLSHADE_STANDARD
-float4 hillshade_color(float2 deriv) {
-    return standard_hillshade(deriv);
-}
-#else
-",
-            hillshade_all_methods!(),
-            r"
-#endif
-"
-        )
-    };
-}
+);
 
 pub(crate) const HILLSHADE: HlslSource = HlslSource {
-    shared: r"
+    shared: mln_gfx::minify_hlsl!(
+        r"
 struct Varyings {
     float4 position : SV_Position;
     float2 pos : TEXCOORD0;
@@ -199,8 +174,10 @@ struct Varyings {
     float3 globe_normal : TEXCOORD2;
 #endif
 };
-",
-    vertex: &[r"
+"
+    ),
+    vertex: &[mln_gfx::minify_hlsl!(
+        r"
 // Past 0 on a cap to a pole, whose vertex at the pole has 1.
 
 Varyings main(VertexInput input) {
@@ -216,10 +193,13 @@ Varyings main(VertexInput input) {
     output.cap = float(input.a_pos.y) < GLOBE_POLE_NORTH_Y || float(input.a_pos.y) > GLOBE_POLE_SOUTH_Y ? 1.0 : 0.0;
     return output;
 }
-"],
+"
+    )],
     fragment: &[
-        hillshade_shading!(),
-        r"
+        HILLSHADE_COMMON,
+        HILLSHADE_ALL_METHODS,
+        mln_gfx::minify_hlsl!(
+            r"
 float4 main(Varyings input) : SV_Target {
     float2 dim = float2(texture_size(image_texture));
     float2 sample_pos = (input.pos * (dim - 2.0) + 1.0) / dim;
@@ -271,18 +251,22 @@ float4 main(Varyings input) : SV_Target {
 #endif
     return mln_fog(mln_light(shaded, ndotl, props.lighting_mix), input.position);
 }
-",
+"
+        ),
     ],
 };
 
 pub(crate) const HILLSHADE_PREPARE: HlslSource = HlslSource {
-    shared: r"
+    shared: mln_gfx::minify_hlsl!(
+        r"
 struct Varyings {
     float4 position : SV_Position;
     float2 pos : TEXCOORD0;
 };
-",
-    vertex: &[r"
+"
+    ),
+    vertex: &[mln_gfx::minify_hlsl!(
+        r"
 Varyings main(VertexInput input) {
     Varyings output = (Varyings)0;
     output.position = mul(drawable.matrix, float4(float2(input.a_pos), 0.0, 1.0));
@@ -292,8 +276,10 @@ Varyings main(VertexInput input) {
     output.pos = float2(input.a_texture_pos) / 8192.0 * scale + epsilon;
     return output;
 }
-"],
-    fragment: &[r"
+"
+    )],
+    fragment: &[mln_gfx::minify_hlsl!(
+        r"
 // The height in meters of the DEM at `coord`, by the rule of
 // `mln_engine::tile::dem`. The channels aren't rounded: the decode is linear in
 // them, so where a linear sampler interpolates them, it interpolates the
@@ -357,7 +343,8 @@ float4 main(Varyings input) : SV_Target {
         1.0,
         1.0), 0.0, 1.0);
 }
-"],
+"
+    )],
 };
 
 pub(crate) const TERRAIN_HILLSHADE: HlslSource = mln_engine::shaders::terrain::hlsl::surface!(
@@ -383,7 +370,20 @@ pub(crate) const TERRAIN_HILLSHADE: HlslSource = mln_engine::shaders::terrain::h
         tile_pos * above_coords.x + above_coords.yz
     );
 ",
-    hillshade_shading!(specialize_standard),
+    [
+        HILLSHADE_COMMON,
+        mln_gfx::minify_hlsl!(
+            r"
+#ifdef HILLSHADE_STANDARD
+float4 hillshade_color(float2 deriv) {
+    return standard_hillshade(deriv);
+}
+#else
+"
+        ),
+        HILLSHADE_ALL_METHODS,
+        mln_gfx::minify_hlsl!("#endif\n"),
+    ],
     r"
     float4 color = drape_texture.Sample(drape_sampler, input.drape_pos);
     float4 below = (float4)0.0;

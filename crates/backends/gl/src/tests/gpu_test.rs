@@ -16,7 +16,7 @@ use mln_gfx::gpu::{
 use mln_gfx::shaders::bindings::{BufferBinding, PAINT_PARAMS_ID, PROJECTION_ID};
 use mln_gfx::shaders::layer_ubo::{GlobalPaintParamsUBO, ProjectionUBO};
 use mln_gfx::shaders::program::{Attribute, Program, ProgramBuffer, Projection, Stages, Variants};
-use mln_gfx::shaders::source::{GlslEsDeclarations, GlslEsSource, Sources};
+use mln_gfx::shaders::source::{GlslEsDeclarations, GlslEsSource, GlslSection, Sources};
 use mln_gfx::stencil_mode::StencilMode;
 use mln_gfx::types::CompareFunction;
 use mln_gfx::{Rgba, Size};
@@ -222,7 +222,9 @@ fn draws_read_only_what_is_bound() {
     let desc = PipelineDesc { shader: background.shader, vertex_buffers: &layouts, state: background_state(), targets };
     let pipeline = gpu.create_pipeline(&desc).unwrap();
     // A pipeline without its shader's attributes isn't made.
-    assert!(matches!(gpu.create_pipeline(&PipelineDesc { vertex_buffers: &[], ..desc }), Err(GpuError::Invalid(_))));
+    assert!(
+        matches!(gpu.create_pipeline(&PipelineDesc { vertex_buffers: &[], ..desc }), Err(ref e) if matches!(e.kind(), mln_gfx::gpu::GpuErrorKind::Invalid(_)))
+    );
 
     let pass = PassDesc {
         label: "frame",
@@ -246,7 +248,9 @@ fn draws_read_only_what_is_bound() {
     frame(&mut gpu, draw).unwrap();
     assert_eq!(read_texels(&mut gpu, color, TextureRegion::whole(size)).unwrap()[..4], [0, 255, 0, 255]);
 
-    assert!(matches!(frame(&mut gpu, Draw { global_index: 1, ..draw }), Err(GpuError::Invalid(_))));
+    assert!(
+        matches!(frame(&mut gpu, Draw { global_index: 1, ..draw }), Err(ref e) if matches!(e.kind(), mln_gfx::gpu::GpuErrorKind::Invalid(_)))
+    );
 }
 
 /// A draw at each global index reads the element there of a storage buffer
@@ -319,8 +323,10 @@ static OWN_PROJECTION: Program = Program {
     properties: &[],
     defines: &[],
     sources: Sources::NONE.glsl_es(&GlslEsSource {
-        vertex: "\nvoid main() { gl_Position = MLN_PROJECTION_matrix * vec4(a_pos, 0.0, 1.0); }\n",
-        fragment: "\nvoid main() { fragColor = vec4(1.0, 0.0, 0.0, 1.0); }\n",
+        vertex: &[GlslSection::from_es(
+            "\nvoid main() { gl_Position = MLN_PROJECTION_matrix * vec4(a_pos, 0.0, 1.0); }\n",
+        )],
+        fragment: &[GlslSection::from_es("\nvoid main() { fragColor = vec4(1.0, 0.0, 0.0, 1.0); }\n")],
         declarations: &GlslEsDeclarations::DEFAULT,
     }),
 };
@@ -437,12 +443,15 @@ static MIXED_STORAGE: Program = Program {
     properties: &[],
     defines: &[],
     sources: Sources::NONE.glsl_es(&GlslEsSource {
-        vertex: "
+        vertex: &[GlslSection::from_es(
+            "
 void main() {
     gl_Position = MLN_mixed_matrix * vec4(a_pos, 0.0, 1.0);
 }
 ",
-        fragment: "
+        )],
+        fragment: &[GlslSection::from_es(
+            "
 void main() {
     bool floats_ok =
         abs(MLN_mixed_matrix[2][2] - 0.5) < 0.001
@@ -463,6 +472,7 @@ void main() {
     }
 }
 ",
+        )],
         declarations: &GlslEsDeclarations::DEFAULT,
     }),
 };
@@ -608,8 +618,10 @@ fn imported_textures_draw_like_the_backends_own() {
     let Some(mut gpu) = gpu() else {
         return;
     };
-    imported_textures(&mut gpu, |gpu, texture| gpu.import_again(texture).ok_or(GpuError::UnknownId("texture")))
-        .expect("the frames");
+    imported_textures(&mut gpu, |gpu, texture| {
+        gpu.import_again(texture).ok_or_else(|| GpuError::unknown_id("texture"))
+    })
+    .expect("the frames");
 }
 
 // A framebuffer made elsewhere is drawn into as it is, or one attachment of
@@ -681,7 +693,9 @@ fn imported_framebuffers_draw_as_they_are() {
             sample_count: 1,
         })
         .unwrap();
-    assert!(matches!(gpu.begin_pass(&pass(Some(color_id), Some(own_depth))), Err(GpuError::Invalid(_))));
+    assert!(
+        matches!(gpu.begin_pass(&pass(Some(color_id), Some(own_depth))), Err(ref e) if matches!(e.kind(), mln_gfx::gpu::GpuErrorKind::Invalid(_)))
+    );
     gpu.destroy(ResourceId::Texture(color_id)).expect("the destroy");
     gpu.destroy(ResourceId::Texture(depth_id)).expect("the destroy");
     // SAFETY: the objects are the test's, which the backend forgot.
@@ -736,22 +750,26 @@ const fn program(name: &'static str, source: &'static GlslEsSource) -> Program {
     }
 }
 
-const VERTEX: &str = "
+const VERTEX: GlslSection = GlslSection::from_es(
+    "
 void main() {
     gl_Position = vec4(0.0);
 }
-";
+",
+);
 
 /// A program whose fragment shader reads a name that nothing declares.
 static UNCOMPILED: Program = program(
     "UncompiledShader",
     &GlslEsSource {
-        vertex: VERTEX,
-        fragment: "
+        vertex: &[VERTEX],
+        fragment: &[GlslSection::from_es(
+            "
 void main() {
     fragColor = undeclared;
 }
 ",
+        )],
         declarations: &GlslEsDeclarations::DEFAULT,
     },
 );
@@ -761,7 +779,8 @@ void main() {
 static UNLINKED: Program = program(
     "UnlinkedShader",
     &GlslEsSource {
-        vertex: "
+        vertex: &[GlslSection::from_es(
+            "
 out vec2 v_mismatched;
 
 void main() {
@@ -769,13 +788,16 @@ void main() {
     gl_Position = vec4(0.0);
 }
 ",
-        fragment: "
+        )],
+        fragment: &[GlslSection::from_es(
+            "
 in vec3 v_mismatched;
 
 void main() {
     fragColor = vec4(v_mismatched, 1.0);
 }
 ",
+        )],
         declarations: &GlslEsDeclarations::DEFAULT,
     },
 );
@@ -789,8 +811,10 @@ fn refusal(program: &'static Program, ahead: bool) -> Option<String> {
         drop(gpu.prepare_shader(&key));
     }
     match gpu.create_shader(&key) {
-        Err(GpuError::Invalid(message)) => Some(message),
-        Err(error) => panic!("{error}"),
+        Err(error) => match error.kind() {
+            mln_gfx::gpu::GpuErrorKind::Invalid(message) => Some(message.to_string()),
+            _ => panic!("{error}"),
+        },
         Ok(_) => panic!("the backend made the shader of {}", program.name),
     }
 }

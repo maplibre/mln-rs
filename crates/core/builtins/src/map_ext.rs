@@ -2,12 +2,12 @@
 
 use std::sync::Arc;
 
-use geojson::{GeoJson, GeometryValue};
 use mln_engine::Map;
 use mln_style::bitmap::PremultipliedImage;
 use mln_style::crs::WorldMapping;
 use mln_style::error::Error;
 use mln_style::expression::Functions;
+use mln_style::feature::geojson::GeoJson;
 use mln_style::geo::LatLng;
 use mln_style::hash::HashMap;
 use mln_style::source::SourceData;
@@ -165,8 +165,8 @@ fn cluster_properties_json(options: &GeoJSONOptions) -> Option<String> {
             let pair = mln_style::feature::Value::Array(vec![reduce.serialize(), map.serialize()]);
             (key.clone(), mln_style::conversion::value_to_json(&pair))
         })
-        .collect::<serde_json::Map<_, _>>();
-    Some(serde_json::Value::Object(members).to_string())
+        .collect::<mln_wire::json::Object>();
+    Some(mln_wire::json::Value::Object(members).to_string())
 }
 
 /// Parses a `clusterProperties` object through the style's conversion of a
@@ -174,12 +174,12 @@ fn cluster_properties_json(options: &GeoJSONOptions) -> Option<String> {
 /// [`ErrorKind::InvalidArgument`](mln_style::error::ErrorKind::InvalidArgument)
 /// for text that isn't such an object.
 fn parse_cluster_properties(json: &str, functions: &Arc<Functions>) -> Result<ClusterProperties, Error> {
-    let value: serde_json::Value = serde_json::from_str(json)
+    let value = mln_wire::json::parse_str(json)
         .map_err(|error| Error::invalid_argument(format!("cluster_properties is not valid JSON: {error}")))?;
     if !value.is_object() {
         return Err(Error::invalid_argument("cluster_properties must contain a JSON object"));
     }
-    let wrapper = serde_json::json!({ "clusterProperties": value });
+    let wrapper = mln_wire::json!({ "clusterProperties": value });
     let mut error = mln_style::conversion::Error::default();
     let options = mln_style::conversion::convert_geojson_options(
         &mln_style::conversion::Convertible::from(&wrapper),
@@ -190,15 +190,28 @@ fn parse_cluster_properties(json: &str, functions: &Arc<Functions>) -> Result<Cl
     Ok(options.cluster_properties)
 }
 
-/// Parses GeoJSON text (a feature collection, feature, or geometry).
+/// Parses GeoJSON (a feature collection, feature, or geometry) from UTF-8 text,
+/// `mln_wire` JSON bytes, or a parsed [`mln_wire::json::Value`].
 ///
-/// Fails with [`ErrorKind::InvalidArgument`](mln_style::error::ErrorKind::InvalidArgument)
-/// when `json` is not valid JSON or not a valid GeoJSON object.
-pub fn parse_geojson(json: &str) -> Result<GeoJson, Error> {
-    serde_json::from_str(json).map_err(|error| {
+/// Fails with [`ErrorKind::InvalidArgument`](mln_style::error::ErrorKind)
+/// when `input` is not valid JSON or not a valid GeoJSON object.
+pub fn parse_geojson<'a>(input: impl Into<mln_wire::json::JsonSlice<'a>>) -> Result<GeoJson, Error> {
+    mln_style::feature::geojson::parse(input).map_err(|error| {
         let what = if error.is_data() { "invalid" } else { "not valid JSON" };
         Error::invalid_argument(format!("GeoJSON data is {what}: {error}"))
     })
+}
+
+fn geometry_type_name(geometry: &geo_types::Geometry<f64>) -> &'static str {
+    match geometry {
+        geo_types::Geometry::Point(_) => "Point",
+        geo_types::Geometry::MultiPoint(_) => "MultiPoint",
+        geo_types::Geometry::Line(_) | geo_types::Geometry::LineString(_) => "LineString",
+        geo_types::Geometry::MultiLineString(_) => "MultiLineString",
+        geo_types::Geometry::Polygon(_) | geo_types::Geometry::Rect(_) | geo_types::Geometry::Triangle(_) => "Polygon",
+        geo_types::Geometry::MultiPolygon(_) => "MultiPolygon",
+        geo_types::Geometry::GeometryCollection(_) => "GeometryCollection",
+    }
 }
 
 /// Clustering reads a feature collection of points, so a clustered source
@@ -207,9 +220,9 @@ pub fn parse_geojson(json: &str) -> Result<GeoJson, Error> {
 /// features, so the build checks those it keeps.
 pub fn check_clusterable(geojson: &GeoJson, filtered: bool) -> Result<(), Error> {
     let features = match geojson {
-        GeoJson::FeatureCollection(collection) => &collection.features,
+        GeoJson::FeatureCollection { features } => features,
         other => {
-            let found = if matches!(other, GeoJson::Feature(_)) { "a single feature" } else { "a bare geometry" };
+            let found = if matches!(other, GeoJson::Feature { .. }) { "a single feature" } else { "a bare geometry" };
             return Err(Error::invalid_argument(format!(
                 "clustered GeoJSON data requires a feature collection; the data is {found}"
             )));
@@ -218,12 +231,14 @@ pub fn check_clusterable(geojson: &GeoJson, filtered: bool) -> Result<(), Error>
     if filtered {
         return Ok(());
     }
-    let is_point = |feature: &geojson::Feature| matches!(&feature.geometry, Some(g) if matches!(g.value, GeometryValue::Point { .. }));
-    match features.iter().position(|feature| !is_point(feature)) {
+    let is_point = |(feature, _): &(mln_style::feature::Feature<f64>, Option<Vec<f32>>)| {
+        matches!(&feature.geometry, Some(geo_types::Geometry::Point(_)))
+    };
+    match features.iter().position(|entry| !is_point(entry)) {
         None => Ok(()),
         Some(index) => Err(Error::invalid_argument(format!(
             "clustered GeoJSON data requires point geometry on every feature; feature {index} has {} geometry",
-            features[index].geometry.as_ref().map_or("no", |g| g.value.type_name())
+            features[index].0.geometry.as_ref().map_or("no", geometry_type_name)
         ))),
     }
 }
@@ -461,19 +476,21 @@ impl<C> CoalescedGeoJson<C> {
         id
     }
 
-    /// Submits raw GeoJSON `json` for `source_id`.
+    /// Submits GeoJSON `input` (UTF-8 text, `mln_wire` JSON bytes, or a parsed
+    /// [`mln_wire::json::Value`]) for `source_id`.
     ///
     /// Parses and validates the GeoJSON on the calling thread; returns `(error,
     /// callback)` on failure so the caller can deliver the error (`NotFound`
     /// when no such source exists, `InvalidState` when no style is loaded, or
-    /// `InvalidArgument` when the source is not GeoJSON or `json` is invalid).
-    pub fn submit(
+    /// `InvalidArgument` when the source is not GeoJSON or `input` is invalid).
+    pub fn submit<'a>(
         &mut self,
         map: &mut Map,
         source_id: &str,
-        json: &str,
+        input: impl Into<mln_wire::json::JsonSlice<'a>>,
         callback: C,
     ) -> Result<GeoJsonSubmission<C>, (Error, C)> {
+        let input = input.into();
         let prepared = (|| {
             require_loaded(map)?;
             let source = map
@@ -481,7 +498,7 @@ impl<C> CoalescedGeoJson<C> {
                 .ok_or_else(|| Error::not_found(format!("source \"{source_id}\" does not exist")))?;
             let data = SourceData::<GeoJsonSourceType>::recover(source)
                 .ok_or_else(|| Error::invalid_argument(format!("source \"{source_id}\" is not a GeoJSON source")))?;
-            let geojson = parse_geojson(json)?;
+            let geojson = parse_geojson(input)?;
             if data.options.options.cluster {
                 check_clusterable(&geojson, data.options.options.filter.is_some())?;
             }
@@ -781,8 +798,8 @@ mod tests {
             None => result.unwrap(),
             Some(reason) => {
                 let error = result.unwrap_err();
-                assert_eq!(error.kind, ErrorKind::InvalidArgument);
-                assert!(error.message.contains(reason), "{}", error.message);
+                assert_eq!(error.kind(), ErrorKind::InvalidArgument);
+                assert!(error.message().contains(reason), "{}", error.message());
             }
         }
     }
@@ -790,14 +807,14 @@ mod tests {
     #[test]
     fn parse_geojson_parses_valid_and_rejects_invalid() {
         let parsed = parse_geojson(POINT_A).expect("valid GeoJSON");
-        assert!(matches!(parsed, GeoJson::FeatureCollection(_)));
+        assert!(matches!(parsed, GeoJson::FeatureCollection { .. }));
 
         let bad_json = parse_geojson("{not json").expect_err("invalid JSON fails");
-        assert_eq!(bad_json.kind, ErrorKind::InvalidArgument);
+        assert_eq!(bad_json.kind(), ErrorKind::InvalidArgument);
         assert!(bad_json.to_string().contains("not valid JSON"));
 
         let bad_geojson = parse_geojson(r#"{"type":"Unknown"}"#).expect_err("invalid GeoJSON fails");
-        assert_eq!(bad_geojson.kind, ErrorKind::InvalidArgument);
+        assert_eq!(bad_geojson.kind(), ErrorKind::InvalidArgument);
         assert!(bad_geojson.to_string().contains("invalid"));
     }
 
@@ -820,7 +837,7 @@ mod tests {
         let before_style = map
             .add_geojson_source("points", parse_geojson(POINT_A).expect("GeoJSON"), &GeoJsonSourceOptions::default())
             .expect_err("style must be loaded");
-        assert_eq!(before_style.kind, ErrorKind::InvalidState);
+        assert_eq!(before_style.kind(), ErrorKind::InvalidState);
 
         map.set_style_json(EMPTY_STYLE).expect("empty style");
         map.add_geojson_source("points", parse_geojson(POINT_A).expect("GeoJSON"), &GeoJsonSourceOptions::default())
@@ -835,7 +852,7 @@ mod tests {
         let duplicate = map
             .add_geojson_source("points", parse_geojson(POINT_A).expect("GeoJSON"), &GeoJsonSourceOptions::default())
             .expect_err("duplicate source fails");
-        assert_eq!(duplicate.kind, ErrorKind::AlreadyExists);
+        assert_eq!(duplicate.kind(), ErrorKind::AlreadyExists);
 
         map.set_geojson_source_data("points", parse_geojson(POINT_B).expect("GeoJSON")).expect("update GeoJSON source");
         let source = map.source("points").expect("source exists");
@@ -847,13 +864,13 @@ mod tests {
         let missing = map
             .set_geojson_source_data("missing", parse_geojson(POINT_B).expect("GeoJSON"))
             .expect_err("missing source fails");
-        assert_eq!(missing.kind, ErrorKind::NotFound);
+        assert_eq!(missing.kind(), ErrorKind::NotFound);
 
         let bad_options = GeoJsonSourceOptions { max_zoom: 25, ..GeoJsonSourceOptions::default() };
         let invalid = map
             .add_geojson_source("bad", parse_geojson(POINT_A).expect("GeoJSON"), &bad_options)
             .expect_err("out-of-range options fail");
-        assert_eq!(invalid.kind, ErrorKind::InvalidArgument);
+        assert_eq!(invalid.kind(), ErrorKind::InvalidArgument);
     }
 
     #[test]

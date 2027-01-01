@@ -15,10 +15,11 @@ use crate::completion::CompletionValue;
 use crate::error::Error;
 use crate::generated::abi::{KNOWN_RENDERED_FEATURE_QUERY_OPTION_FIELDS, KNOWN_SOURCE_FEATURE_QUERY_OPTION_FIELDS};
 use crate::generated::types::{
-    MLN_CLUSTER_FEATURE_KIND_CHILDREN, MLN_CLUSTER_FEATURE_KIND_LEAVES, MLN_RENDERED_FEATURE_QUERY_OPTION_LAYER_IDS,
-    MLN_RENDERED_QUERY_GEOMETRY_TYPE_BOX, MLN_RENDERED_QUERY_GEOMETRY_TYPE_LINE_STRING,
-    MLN_RENDERED_QUERY_GEOMETRY_TYPE_POINT, MLN_SOURCE_FEATURE_QUERY_OPTION_SOURCE_LAYER_IDS, mln_buffer_view,
-    mln_cluster_feature_selection, mln_completion, mln_diagnostic, mln_map, mln_rendered_feature,
+    MLN_CLUSTER_FEATURE_KIND_CHILDREN, MLN_CLUSTER_FEATURE_KIND_LEAVES, MLN_RENDERED_FEATURE_QUERY_OPTION_FILTER,
+    MLN_RENDERED_FEATURE_QUERY_OPTION_LAYER_IDS, MLN_RENDERED_QUERY_GEOMETRY_TYPE_BOX,
+    MLN_RENDERED_QUERY_GEOMETRY_TYPE_LINE_STRING, MLN_RENDERED_QUERY_GEOMETRY_TYPE_POINT,
+    MLN_SOURCE_FEATURE_QUERY_OPTION_FILTER, MLN_SOURCE_FEATURE_QUERY_OPTION_SOURCE_LAYER_IDS, mln_buffer_view,
+    mln_cluster_feature_selection, mln_completion, mln_diagnostic, mln_json_value, mln_map, mln_rendered_feature,
     mln_rendered_feature_query_options, mln_rendered_query_geometry, mln_screen_point, mln_source_feature,
     mln_source_feature_query_options, mln_status,
 };
@@ -91,24 +92,19 @@ unsafe fn texts(views: *const mln_buffer_view, count: usize, name: &str) -> Resu
 }
 
 /// The filter that a caller's JSON names, parsed against `functions` on the
-/// parse thread, or none for an empty view.
+/// parse thread.
 ///
 /// # Safety
 ///
-/// As for [`buffer::text`].
-unsafe fn filter(view: mln_buffer_view, functions: &Arc<Functions>) -> Result<Option<Filter>, Error> {
+/// As for [`buffer::json_value_embedded`].
+unsafe fn filter(value: mln_json_value, functions: &Arc<Functions>) -> Result<Filter, Error> {
     // SAFETY: the caller's contract.
-    let json = unsafe { buffer::text(view, "query filter") }?;
-    if json.is_empty() {
-        return Ok(None);
-    }
-    let (json, functions) = (json.to_owned(), Arc::clone(functions));
+    let input = unsafe { buffer::json_value_embedded(value, "query filter") }?;
+    let functions = Arc::clone(functions);
     parse_thread::run(move || {
-        let document: serde_json::Value = serde_json::from_str(&json)
-            .map_err(|error| Error::invalid_argument(format!("query filter is not valid JSON: {error}")))?;
+        let document = buffer::parse_json(input, "query filter")?;
         let mut error = mln_style::conversion::Error::default();
         mln_style::filter::convert_filter(&mln_style::conversion::Convertible::from(&document), &functions, &mut error)
-            .map(Some)
             .ok_or_else(|| Error::invalid_argument(format!("query filter is invalid: {}", error.message)))
     })?
 }
@@ -127,19 +123,29 @@ unsafe fn rendered_options(
         return Ok(RenderedQueryOptions::default());
     }
     // SAFETY: non-null, and the caller's contract.
-    let options = unsafe { abi::read_sized(options) }?;
+    let raw = unsafe { abi::read_sized_uninit(options) }?;
+    let ptr = raw.as_ptr();
+    // SAFETY: `size` covers `fields`, and each masked member is read only when
+    // its `fields` bit is set so callers may leave omitted members uninitialized.
     let fields = Fields::new(
-        options.fields,
+        unsafe { core::ptr::addr_of!((*ptr).fields).read() },
         KNOWN_RENDERED_FEATURE_QUERY_OPTION_FIELDS,
         "mln_rendered_feature_query_options.fields",
     )?;
     let layer_ids = fields
-        .get(MLN_RENDERED_FEATURE_QUERY_OPTION_LAYER_IDS, ())
-        // SAFETY: the caller's contract.
-        .map(|()| unsafe { texts(options.layer_ids, options.layer_id_count, "query layer IDs") })
+        .has(MLN_RENDERED_FEATURE_QUERY_OPTION_LAYER_IDS)
+        .then(|| unsafe {
+            texts(
+                core::ptr::addr_of!((*ptr).layer_ids).read(),
+                core::ptr::addr_of!((*ptr).layer_id_count).read(),
+                "query layer IDs",
+            )
+        })
         .transpose()?;
-    // SAFETY: the caller's contract.
-    let filter = unsafe { filter(options.filter, functions) }?;
+    let filter = fields
+        .has(MLN_RENDERED_FEATURE_QUERY_OPTION_FILTER)
+        .then(|| unsafe { filter(core::ptr::addr_of!((*ptr).filter).read(), functions) })
+        .transpose()?;
     Ok(RenderedQueryOptions::new(layer_ids, filter))
 }
 
@@ -157,19 +163,29 @@ unsafe fn source_options(
         return Ok(SourceQueryOptions::default());
     }
     // SAFETY: non-null, and the caller's contract.
-    let options = unsafe { abi::read_sized(options) }?;
+    let raw = unsafe { abi::read_sized_uninit(options) }?;
+    let ptr = raw.as_ptr();
+    // SAFETY: `size` covers `fields`, and each masked member is read only when
+    // its `fields` bit is set.
     let fields = Fields::new(
-        options.fields,
+        unsafe { core::ptr::addr_of!((*ptr).fields).read() },
         KNOWN_SOURCE_FEATURE_QUERY_OPTION_FIELDS,
         "mln_source_feature_query_options.fields",
     )?;
     let source_layers = fields
-        .get(MLN_SOURCE_FEATURE_QUERY_OPTION_SOURCE_LAYER_IDS, ())
-        // SAFETY: the caller's contract.
-        .map(|()| unsafe { texts(options.source_layer_ids, options.source_layer_id_count, "query source layer IDs") })
+        .has(MLN_SOURCE_FEATURE_QUERY_OPTION_SOURCE_LAYER_IDS)
+        .then(|| unsafe {
+            texts(
+                core::ptr::addr_of!((*ptr).source_layer_ids).read(),
+                core::ptr::addr_of!((*ptr).source_layer_id_count).read(),
+                "query source layer IDs",
+            )
+        })
         .transpose()?;
-    // SAFETY: the caller's contract.
-    let filter = unsafe { filter(options.filter, functions) }?;
+    let filter = fields
+        .has(MLN_SOURCE_FEATURE_QUERY_OPTION_FILTER)
+        .then(|| unsafe { filter(core::ptr::addr_of!((*ptr).filter).read(), functions) })
+        .transpose()?;
     Ok(SourceQueryOptions::new(source_layers, filter))
 }
 
@@ -188,7 +204,7 @@ unsafe fn source_id(view: mln_buffer_view) -> Result<String, Error> {
 }
 
 fn feature_json(feature: &mln_engine::tile::feature::Feature) -> LentText {
-    LentText::new(&geojson::Feature::from(&feature.to_geojson_feature()).to_string())
+    LentText::new(&mln_style::feature::geojson::feature_to_string(&feature.to_geojson_feature()))
 }
 
 /// The texts of rendered features, which their result lends.
@@ -203,8 +219,7 @@ impl RenderedFeatures {
                     let state = if feature.state.is_empty() {
                         LentText::default()
                     } else {
-                        let state = mln_style::feature::Value::Object(feature.state.clone());
-                        LentText::new(&mln_style::conversion::value_to_json(&state).to_string())
+                        LentText::new(&mln_style::conversion::feature_object_to_string(&feature.state))
                     };
                     [
                         feature_json(feature),
@@ -258,13 +273,7 @@ impl CompletionValue for SourceFeatures {
 }
 
 fn feature_collection(features: &[mln_style::feature::Feature<f64>]) -> LentText {
-    // Not `collect()`: geojson's `FromIterator` gives an empty collection the
-    // bounding box `[]`, which isn't valid GeoJSON.
-    let collection = geojson::FeatureCollection {
-        features: features.iter().map(geojson::Feature::from).collect(),
-        ..geojson::FeatureCollection::default()
-    };
-    LentText::new(&collection.to_string())
+    LentText::new(&mln_style::feature::geojson::feature_collection_to_string(features))
 }
 
 /// `mln_map_query_rendered_features()`.
@@ -409,9 +418,7 @@ pub(crate) unsafe extern "C" fn mln_map_get_cluster_expansion_zoom(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::generated::types::{
-        MLN_STATUS_INVALID_ARGUMENT, mln_rendered_query_geometry_data, mln_screen_box, mln_screen_line_string,
-    };
+    use crate::generated::types::{mln_rendered_query_geometry_data, mln_screen_box, mln_screen_line_string};
 
     fn view(text: &'static str) -> mln_buffer_view {
         mln_buffer_view { data: text.as_ptr().cast(), size: text.len() }
@@ -423,7 +430,7 @@ mod tests {
 
     fn message(result: Result<impl Sized, Error>) -> String {
         let error = result.err().unwrap();
-        assert_eq!(error.status(), MLN_STATUS_INVALID_ARGUMENT);
+        assert_eq!(error.kind(), crate::error::ErrorKind::InvalidArgument);
         error.message().to_owned()
     }
 
@@ -487,10 +494,10 @@ mod tests {
         let layers = [view("circles")];
         let mut options = mln_rendered_feature_query_options {
             size: size_of::<mln_rendered_feature_query_options>() as u32,
-            fields: MLN_RENDERED_FEATURE_QUERY_OPTION_LAYER_IDS,
+            fields: MLN_RENDERED_FEATURE_QUERY_OPTION_LAYER_IDS | MLN_RENDERED_FEATURE_QUERY_OPTION_FILTER,
             layer_ids: layers.as_ptr(),
             layer_id_count: 1,
-            filter: view(r#"["==",["get","kind"],"a"]"#),
+            filter: buffer::json_text(r#"["==",["get","kind"],"a"]"#),
         };
         let functions = Functions::with_builtins();
         // SAFETY: local options, whose views outlive the calls.
@@ -498,11 +505,16 @@ mod tests {
             let parsed = rendered_options(&raw const options, &functions).unwrap();
             assert_eq!(parsed.layer_ids, Some(vec!["circles".to_owned()]));
             assert!(parsed.filter.is_some());
-            options.filter = view("");
+            // Wire-encoded filter works identically.
+            let wire_bytes = mln_wire::json::to_wire(&mln_wire::json!(["==", ["get", "kind"], "a"]));
+            options.filter = buffer::json_wire(&wire_bytes);
+            assert!(rendered_options(&raw const options, &functions).unwrap().filter.is_some());
+            options.fields = MLN_RENDERED_FEATURE_QUERY_OPTION_LAYER_IDS;
             assert!(rendered_options(&raw const options, &functions).unwrap().filter.is_none());
-            options.filter = view(r#"["=="#);
+            options.fields = MLN_RENDERED_FEATURE_QUERY_OPTION_LAYER_IDS | MLN_RENDERED_FEATURE_QUERY_OPTION_FILTER;
+            options.filter = buffer::json_text(r#"["=="#);
             assert!(message(rendered_options(&raw const options, &functions)).contains("query filter"));
-            options.filter = view("");
+            options.fields = MLN_RENDERED_FEATURE_QUERY_OPTION_LAYER_IDS;
             options.layer_ids = core::ptr::null();
             message(rendered_options(&raw const options, &functions));
             let no_bytes = [mln_buffer_view { data: core::ptr::null(), size: 1 }];
@@ -510,6 +522,31 @@ mod tests {
             message(rendered_options(&raw const options, &functions));
             assert!(rendered_options(core::ptr::null(), &functions).unwrap().layer_ids.is_none());
             assert_eq!(message(source_id(view(""))), "source_id must not be empty");
+        }
+    }
+
+    #[test]
+    fn omitted_query_options_are_never_materialized() {
+        let functions = Functions::with_builtins();
+        let mut raw_rendered = core::mem::MaybeUninit::<mln_rendered_feature_query_options>::uninit();
+        let ptr = raw_rendered.as_mut_ptr();
+        // SAFETY: initialize only `size` and `fields = 0`, leaving `layer_ids`,
+        // `layer_id_count`, and `filter` uninitialized.
+        unsafe {
+            core::ptr::addr_of_mut!((*ptr).size).write(size_of::<mln_rendered_feature_query_options>() as u32);
+            core::ptr::addr_of_mut!((*ptr).fields).write(0);
+            let parsed = rendered_options(raw_rendered.as_ptr(), &functions).unwrap();
+            assert!(parsed.layer_ids.is_none());
+            assert!(parsed.filter.is_none());
+        }
+
+        let mut raw_source = core::mem::MaybeUninit::<mln_source_feature_query_options>::uninit();
+        let ptr = raw_source.as_mut_ptr();
+        // SAFETY: initialize only `size` and `fields = 0`, leaving omitted members uninitialized.
+        unsafe {
+            core::ptr::addr_of_mut!((*ptr).size).write(size_of::<mln_source_feature_query_options>() as u32);
+            core::ptr::addr_of_mut!((*ptr).fields).write(0);
+            assert!(source_options(raw_source.as_ptr(), &functions).is_ok());
         }
     }
 }

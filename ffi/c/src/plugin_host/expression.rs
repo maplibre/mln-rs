@@ -5,12 +5,11 @@ use std::sync::Arc;
 
 use mln_engine::plugin::host::{convert_expr_result, eval_expr_arg};
 use mln_plugin::{Color as PluginColor, ExprArg, ExprValue};
-use mln_plugin_abi::json::{ExprCapabilityJson, ExprFunctionDescJson, ExprParamsJson, ExprTypeJson};
 use mln_plugin_abi::wire::{
-    ExprEvalReply, WireCanonicalTileId, WireExprArgRef, WireExprCamera, WireExprValue, WireLatLng,
-    encode_expr_eval_req_into,
+    ExprEvalReply, WireCanonicalTileId, WireExprArgRef, WireExprCamera, WireExprCapability, WireExprFunctionDesc,
+    WireExprParams, WireExprType, WireExprValue, WireLatLng, encode_expr_eval_req_into,
 };
-use mln_plugin_abi::{GuestOp, decode_json, decode_wire, pod};
+use mln_plugin_abi::{GuestOp, decode_wire, pod};
 use mln_style::error::ErrorKind;
 use mln_style::expression::functions::{DynamicEvaluator, DynamicOverload, Params, RegisterError};
 use mln_style::expression::{
@@ -60,17 +59,17 @@ fn from_camera(camera: CameraContext) -> WireExprCamera {
     }
 }
 
-fn convert_type(ty: &ExprTypeJson, field: &str) -> Result<Type, Error> {
+fn convert_type(ty: &WireExprType, field: &str) -> Result<Type, Error> {
     Ok(match ty {
-        ExprTypeJson::Null => Type::Null,
-        ExprTypeJson::Boolean => Type::Boolean,
-        ExprTypeJson::Number => Type::Number,
-        ExprTypeJson::String => Type::String,
-        ExprTypeJson::Color => Type::Color,
-        ExprTypeJson::Object => Type::Object,
-        ExprTypeJson::Value => Type::Value,
-        ExprTypeJson::Array { item, len } => {
-            if matches!(item.as_ref(), ExprTypeJson::Array { .. }) {
+        WireExprType::Null => Type::Null,
+        WireExprType::Boolean => Type::Boolean,
+        WireExprType::Number => Type::Number,
+        WireExprType::String => Type::String,
+        WireExprType::Color => Type::Color,
+        WireExprType::Object => Type::Object,
+        WireExprType::Value => Type::Value,
+        WireExprType::Array { item, len } => {
+            if matches!(item.as_ref(), WireExprType::Array { .. }) {
                 return Err(Error::invalid_argument(format!("{field}: nested arrays are not supported")));
             }
             let item_ty = convert_type(item, field)?;
@@ -82,14 +81,14 @@ fn convert_type(ty: &ExprTypeJson, field: &str) -> Result<Type, Error> {
     })
 }
 
-fn convert_capabilities(caps: &[ExprCapabilityJson]) -> Dependency {
+fn convert_capabilities(caps: &[WireExprCapability]) -> Dependency {
     let mut deps = Dependency::NONE;
     for cap in caps {
         match cap {
-            ExprCapabilityJson::Camera => deps |= Dependency::CAMERA,
-            ExprCapabilityJson::Host => deps |= Dependency::HOST,
-            ExprCapabilityJson::Tile => deps |= Dependency::TILE,
-            ExprCapabilityJson::Feature => deps |= Dependency::FEATURE,
+            WireExprCapability::Camera => deps |= Dependency::CAMERA,
+            WireExprCapability::Host => deps |= Dependency::HOST,
+            WireExprCapability::Tile => deps |= Dependency::TILE,
+            WireExprCapability::Feature => deps |= Dependency::FEATURE,
         }
     }
     deps
@@ -114,10 +113,16 @@ struct PluginEvaluator {
 
 impl std::fmt::Debug for PluginEvaluator {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("PluginEvaluator")
-            .field("registration_id", &self.registration_id)
-            .field("overload_index", &self.overload_index)
-            .finish_non_exhaustive()
+        #[derive(Debug)]
+        #[expect(dead_code, reason = "fields exist for derived Debug formatting")]
+        struct PluginEvaluator {
+            registration_id: u64,
+            overload_index: u32,
+        }
+        std::fmt::Debug::fmt(
+            &PluginEvaluator { registration_id: self.registration_id, overload_index: self.overload_index },
+            f,
+        )
     }
 }
 
@@ -180,7 +185,7 @@ impl DynamicEvaluator for PluginEvaluator {
 }
 
 pub(crate) fn register_expression(owner: HandleOwner, req: &[u8], payload: &[u8]) -> Result<HostReply, Error> {
-    let desc: ExprFunctionDescJson = decode_json(req).map_err(abi_error)?;
+    let desc: WireExprFunctionDesc = decode_wire(req).map_err(abi_error)?;
     if desc.name.is_empty() {
         return Err(Error::invalid_argument("expression function name must not be empty"));
     }
@@ -199,14 +204,14 @@ pub(crate) fn register_expression(owner: HandleOwner, req: &[u8], payload: &[u8]
         let result = convert_type(&raw.result, "overload.result")?;
         let dependencies = convert_capabilities(&raw.capabilities);
         let params = match &raw.params {
-            ExprParamsJson::Fixed(items) => {
+            WireExprParams::Fixed(items) => {
                 let mut fixed = Vec::with_capacity(items.len());
                 for item in items {
                     fixed.push(convert_type(item, "overload.params")?);
                 }
                 Params::Fixed(fixed)
             }
-            ExprParamsJson::Varargs(item) => Params::Varargs(convert_type(item, "overload.params")?),
+            WireExprParams::Varargs(item) => Params::Varargs(convert_type(item, "overload.params")?),
         };
         overloads.push(DynamicOverload {
             result: result.clone(),

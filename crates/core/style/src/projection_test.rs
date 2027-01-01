@@ -133,7 +133,7 @@ fn a_registered_projection_is_its_name() {
     // An unknown bare name or oversized/NUL name is rejected, changing nothing.
     let too_long = format!("test:{}", "a".repeat(123));
     for name in ["orthographic", "", "test:bad\0name", too_long.as_str()] {
-        let kind = projection.set_name(name).err().map(|error| error.kind);
+        let kind = projection.set_name(name).err().map(|error| error.kind());
         assert_eq!(Some(ErrorKind::InvalidArgument), kind, "{name:?}");
     }
     assert_eq!(Some("EPSG:3413"), projection.plain_name());
@@ -159,7 +159,7 @@ fn a_registered_projection_is_its_name() {
 #[test]
 fn set_property_takes_only_the_type() {
     let mut projection = Projection::new();
-    let globe = serde_json::json!("globe");
+    let globe = mln_wire::json!("globe");
     assert!(projection.set_property("type", &Convertible::from(&globe), &Functions::with_builtins()).is_none());
     assert_eq!(Some(&definition("globe")), projection.kind().as_constant());
     assert!(projection.set_property("bogus", &Convertible::from(&globe), &Functions::with_builtins()).is_some());

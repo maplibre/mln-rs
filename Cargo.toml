@@ -23,10 +23,7 @@ members = [
   "tools/render-test",
   "tools/spirv",
   "tools/style-codegen",
-  "tools/unicode-tables",
 ]
-# Patched copies of crates.io packages ([patch.crates-io] below), not ours.
-exclude = ["patches/*"]
 
 [workspace.package]
 # Every package is published at this version. The release pull request
@@ -163,8 +160,6 @@ geo-types = { version = "0.7.21" }
 # The spatial index used by GeoJSON clustering (mln_builtins) and feature
 # queries (mln_engine).
 geo-index = { version = "0.4.0", default-features = false }
-# GeoJSON: the sources, the C API and the expressions take its types.
-geojson = { version = "1.0.0" }
 # The half floats of color relief's height textures (mln_builtins). naga
 # already depends on it. `std` converts with the CPU's half-float instructions
 # where it has them.
@@ -214,9 +209,7 @@ syn = "3.0.14"
 # `alloc`: an `Arc` of a window is one too.
 raw-window-handle = { version = "0.6.2", features = ["alloc"] }
 regex = { version = "1.13.2", default-features = false }
-# tools/render-test's JSON (with serde_json), mln_engine's sprite index, and
-# the types that cross to a tile worker in another wasm instance (rc: the
-# values behind their `Arc`s).
+# Dev tools, tests, examples (`tsify` UI schema), and plugin helpers.
 serde = { version = "1.0.230", features = ["derive", "rc"] }
 # SQLite (crates/core/engine), built from source where the platform has
 # none. A range, because an app
@@ -226,19 +219,14 @@ serde = { version = "1.0.230", features = ["derive", "rc"] }
 # (3.38) unconditionally: iOS 15 ships SQLite 3.36, and macOS 14 3.43. 0.39
 # and 0.40 call neither while their modern_sqlite feature is off.
 rusqlite = ">=0.39.0, <0.41"
-# preserve_order: objects keep their members in document order, which the
-# conversions of serde_json values (the C API's filters and expressions) and
-# the order of their expression errors rely on.
+# JSON for dev tools, tests, and example apps (core libraries use `mln_wire::json`).
+# preserve_order: objects keep their members in document order.
 # float_roundtrip: correctly rounded float parsing (the default parser can be
 # off by an ULP).
 serde_json = { version = "1.0.157", features = [
   "float_roundtrip",
   "preserve_order",
 ] }
-# A JSON tree that borrows its strings from the text and keeps an object's
-# members in a Vec, in document order: what the style parser reads a style
-# into.
-serde_json_borrow = { version = "0.9.0" }
 # Checksums of the benchmark fixtures and Vulkan shader sources.
 sha2 = { version = "0.11.3" }
 skrifa = { version = "0.50.0", default-features = false, features = ["std"] }
@@ -284,14 +272,17 @@ brotli-decompressor = { version = "6.4.2" }
 wasmparser = { version = "0.264.0", default-features = false, features = [
   "std",
 ] }
-# The Unicode bidi algorithm (mln_engine's text/bidi.rs). Its mirroring and
-# Arabic tables come from the same Unicode version: .config/mise/config.toml's
-# unicode_version, which a bump changes with them.
-unicode-bidi = { version = "0.3.18" }
+# The Unicode bidi algorithm (mln_engine's text/bidi.rs). Its hardcoded table
+# is disabled on targets; mln_engine/build.rs re-emits it as a compact SoA table
+# alongside Bidi_Mirroring_Glyph (unicode-bidi-mirroring, build-time only).
+unicode-bidi = { version = "0.3.18", default-features = false, features = [
+  "std",
+] }
+unicode-bidi-mirroring = { version = "0.4.0" }
 # Where label text may break into lines (mln_engine's text/line_breaks.rs): UAX #14.
 unicode-linebreak = { version = "0.1.5" }
-# General_Category (mln_engine's script runs, mln_style's i18n), in the Unicode
-# version of harfrust's own tables.
+# Build-time only (mln_style/build.rs): emits compact General_Category range
+# tables into OUT_DIR without linking the full 41 KiB table into target binaries.
 unicode-properties = { version = "0.1.5", default-features = false, features = [
   "general-category",
 ] }
@@ -559,12 +550,15 @@ elided_lifetimes_in_paths = "warn"
 redundant_imports = "warn"
 # The benchmarks' builds give hash maps a fixed seed (tools/bench/profile.toml),
 # the Android tests' builds take the Java VM from the test host
-# (.config/mise/config.target-android.toml), and `tools/spirv` compiles the
-# shader-owning crates before their `.br` packs exist on disk.
+# (.config/mise/config.target-android.toml), `tools/spirv` compiles the
+# shader-owning crates before their `.br` packs exist on disk, and release
+# browser Wasm builds (`tools/web-build.sh`) set `mln_wasm_opt_speed` to apply
+# `#[optimize(speed)]` to hot inner loops under `opt-level = "z"`.
 unexpected_cfgs = { level = "warn", check-cfg = [
   "cfg(mln_bench_fixed_hash)",
   "cfg(mln_android_test_host)",
   "cfg(mln_generate_spirv)",
+  "cfg(mln_wasm_opt_speed)",
 ] }
 
 [workspace.lints.clippy]
@@ -699,7 +693,6 @@ memory-cache = ["mln_engine/memory-cache"]
 
 [dependencies]
 geo-types.workspace = true
-geojson.workspace = true
 glam.workspace = true
 mln_builtins = { workspace = true, default-features = true }
 mln_d3d12 = { workspace = true, optional = true }
@@ -728,6 +721,7 @@ mln_webgpu = { workspace = true, optional = true }
 [dev-dependencies]
 approx.workspace = true
 image_diff.workspace = true
+mln_wire.workspace = true
 parking_lot.workspace = true
 rstest.workspace = true
 serde_json.workspace = true
@@ -737,10 +731,6 @@ tracing-subscriber.workspace = true
 
 [lints]
 workspace = true
-
-# Dependencies with a fix not yet released (patches/README.md).
-[patch.crates-io]
-fsst-rs = { path = "patches/fsst-rs" }
 
 # Debug builds, the tests' among them, keep line tables only: backtraces keep
 # their files and lines, but a debugger shows no variables
@@ -773,7 +763,7 @@ codegen-units = 16
 opt-level = 2
 
 # Fat LTO with one codegen unit: smaller release binaries, for a longer
-# build. The browser build adds opt-level "s" (`mise run web:build`).
+# build. The browser build adds opt-level "z" (`mise run web:build`).
 #
 # A panic aborts the process instead of unwinding. Hosts link the C library
 # and plugins as static libraries, often beside other Rust libraries, and an

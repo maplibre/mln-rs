@@ -22,7 +22,6 @@ use mln_style::hash::HashMap;
 use mln_style::sources::tileset::PromoteId;
 
 use crate::tile::TileError;
-use crate::tile::geometry_tile_data::fixup_polygons;
 use crate::tile::tile_data::FeatureGroups;
 
 /// The MVT geometry types, as fast-mvt reads a feature's type.
@@ -310,6 +309,7 @@ impl MvtLayer<'_> {
     /// first tag, as `value` reads it: equal indices are equal values.
     /// Equal values at distinct indices only split a group. `None` for a
     /// malformed feature, leaving its error to `feature`.
+    #[cfg_attr(mln_wasm_opt_speed, optimize(speed))]
     pub(crate) fn group_features(&self, keys: &[String]) -> Option<FeatureGroups> {
         const ABSENT: u32 = ValueCode::ABSENT.0;
         let count = self.layer.feature_count();
@@ -482,24 +482,12 @@ impl MvtTagPool {
 
 impl MvtFeature<'_> {
     /// Decodes the feature's geometry directly into flat point and ring-offset
-    /// buffers, scaling each coordinate to [`EXTENT`]. Version 1 polygons go
-    /// through [`fixup_polygons`].
+    /// buffers, scaling each coordinate to [`EXTENT`].
     pub(super) fn decode_geometry_into(
         &self,
         points: &mut Vec<Point<i16>>,
         ring_ends: &mut Vec<u32>,
     ) -> Result<(), TileError> {
-        if self.layer.version() < 2
-            && self.feature.geom_type_value().and_then(MvtGeometryType::from_i32) == Some(MvtGeometryType::Polygon)
-        {
-            for ring in self.geometry()?.iter() {
-                points.extend_from_slice(ring);
-                let end = u32::try_from(points.len())
-                    .map_err(|_| TileError::Geometry("geometry pool exceeds u32 point limit".to_owned()))?;
-                ring_ends.push(end);
-            }
-            return Ok(());
-        }
         let scale = EXTENT as f32 / self.layer.extent() as f32;
         let (saved_points, saved_rings) = (points.len(), ring_ends.len());
         let mut target = DecodeTarget::Flat { points, ring_ends, ring_start: saved_points };
@@ -531,6 +519,7 @@ impl MvtFeature<'_> {
 
     /// The value of the first tag whose key is `key`; `None` for none or a
     /// null value.
+    #[cfg_attr(mln_wasm_opt_speed, optimize(speed))]
     pub(crate) fn value_ref(&self, key: &str) -> Option<ValueRef<'_>> {
         let (_, value) = self.tags().find(|&(tag_key, _)| tag_key == key)?;
         match to_value_ref(value) {
@@ -551,22 +540,12 @@ impl MvtFeature<'_> {
         tags.into_iter().map(|(key, value)| (key.to_owned(), Value::from(to_value_ref(value)))).collect()
     }
 
-    /// The geometry, scaled to [`EXTENT`]. Version 1 polygons go
-    /// through [`fixup_polygons`].
+    /// The geometry, scaled to [`EXTENT`].
     pub(crate) fn geometry(&self) -> Result<GeometryCollection, TileError> {
         let scale = EXTENT as f32 / self.layer.extent() as f32;
-        let lines = GeometryCollection::from(
+        Ok(GeometryCollection::from(
             decode_geometry(self.feature.geometry_commands(), scale).map_err(TileError::Geometry)?,
-        );
-        Ok(
-            if self.layer.version() < 2
-                && self.feature.geom_type_value().and_then(MvtGeometryType::from_i32) == Some(MvtGeometryType::Polygon)
-            {
-                fixup_polygons(&lines)
-            } else {
-                lines
-            },
-        )
+        ))
     }
 }
 
@@ -649,6 +628,7 @@ impl DecodeTarget<'_> {
 /// multipoint is a ring of its own), a `ClosePath` repeats the ring's first
 /// point, and no commands give one empty ring. Fails for an unknown command,
 /// a command short of its parameters, or a coordinate outside the `i16` range.
+#[cfg_attr(mln_wasm_opt_speed, optimize(speed))]
 fn decode_commands(
     mut commands: impl Iterator<Item = u32>,
     scale: f32,

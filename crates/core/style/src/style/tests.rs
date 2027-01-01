@@ -32,7 +32,7 @@ fn set_state(style: &mut Style, name: &str, value: Value) {
 }
 
 /// Sets the property `name` of the layer `layer` to `value`.
-fn set_layer_property(style: &mut Style, layer: &str, name: &str, value: serde_json::Value) -> Result<(), Error> {
+fn set_layer_property(style: &mut Style, layer: &str, name: &str, value: mln_wire::json::Value) -> Result<(), Error> {
     style.apply(Edit::SetLayerProperty { layer: layer.to_owned(), name: name.to_owned(), value })
 }
 
@@ -192,11 +192,11 @@ fn a_layer_edit_that_changes_nothing_keeps_the_layers() {
     edit(&mut style, Edit::SetLayer(same));
     assert!(Arc::ptr_eq(&before, style.layer_list()));
 
-    set_layer_property(&mut style, "bg", "background-color", serde_json::json!("white")).unwrap();
+    set_layer_property(&mut style, "bg", "background-color", mln_wire::json!("white")).unwrap();
     assert!(!Arc::ptr_eq(&before, style.layer_list()));
 
-    let error = set_layer_property(&mut style, "absent", "background-color", serde_json::json!("white")).unwrap_err();
-    assert_eq!(ErrorKind::NotFound, error.kind);
+    let error = set_layer_property(&mut style, "absent", "background-color", mln_wire::json!("white")).unwrap_err();
+    assert_eq!(ErrorKind::NotFound, error.kind());
 }
 
 #[test]
@@ -213,8 +213,8 @@ fn layer_changes_leave_earlier_versions_unchanged() {
     let error = style
         .apply(Edit::AddLayer { layer: new_layer("line", "a", "source"), before: Some("b".to_owned()) })
         .unwrap_err();
-    assert_eq!(ErrorKind::AlreadyExists, error.kind);
-    assert_eq!("Layer a already exists", error.message);
+    assert_eq!(ErrorKind::AlreadyExists, error.kind());
+    assert_eq!("Layer a already exists", error.message());
     let added = style.clone();
     assert_eq!(["a", "c", "b"], *ids(added.layer_list()));
     assert_eq!(["layers"], *parts_that_differ(&loaded, &added));
@@ -224,7 +224,7 @@ fn layer_changes_leave_earlier_versions_unchanged() {
     assert_eq!(["a", "b"], *ids(loaded.layer_list()));
     assert_eq!(["a", "c", "b"], *ids(added.layer_list()));
     let error = style.apply(Edit::RemoveLayer("a".to_owned())).unwrap_err();
-    assert_eq!(ErrorKind::NotFound, error.kind);
+    assert_eq!(ErrorKind::NotFound, error.kind());
 }
 
 #[test]
@@ -362,7 +362,7 @@ fn a_visibility_expression_set_later_reads_the_current_state() {
 
     // A visibility expression set after the style has loaded must be
     // evaluated against the current global state right away.
-    let json = serde_json::json!(["case", ["to-boolean", ["global-state", "showBackground"]], "visible", "none"]);
+    let json = mln_wire::json!(["case", ["to-boolean", ["global-state", "showBackground"]], "visible", "none"]);
     set_layer_property(&mut style, "background", "visibility", json).unwrap();
     assert_eq!(VisibilityType::None, style.layer("background").unwrap().visibility());
 
@@ -370,7 +370,7 @@ fn a_visibility_expression_set_later_reads_the_current_state() {
     set_state(&mut style, "showBackground", Value::Bool(true));
     assert_eq!(VisibilityType::Visible, style.layer("background").unwrap().visibility());
 
-    let json = serde_json::json!(["case", ["to-boolean", ["global-state", "showBackground"]], "none", "visible"]);
+    let json = mln_wire::json!(["case", ["to-boolean", ["global-state", "showBackground"]], "none", "visible"]);
     set_layer_property(&mut style, "background", "visibility", json).unwrap();
     assert_eq!(VisibilityType::None, style.layer("background").unwrap().visibility());
     assert!(log.is_empty(), "{:?}", log.messages());
@@ -404,9 +404,9 @@ fn a_visibility_expression_reads_only_the_global_state() {
     );
 
     // Visibility expressions may only depend on the global state.
-    let json = serde_json::json!(["case", [">", ["zoom"], 10], "visible", "none"]);
+    let json = mln_wire::json!(["case", [">", ["zoom"], 10], "visible", "none"]);
     let error = set_layer_property(&mut style, "background", "visibility", json).unwrap_err();
-    assert_eq!(ErrorKind::InvalidArgument, error.kind);
+    assert_eq!(ErrorKind::InvalidArgument, error.kind());
     assert_eq!(VisibilityType::Visible, style.layer("background").unwrap().visibility());
 }
 
@@ -427,7 +427,7 @@ fn the_sky_loads_and_is_replaced_whole() {
     let mut replacement = Sky::new();
     assert!(
         replacement
-            .set_property("fog-color", &Convertible::from(&serde_json::json!("red")), &Functions::with_builtins())
+            .set_property("fog-color", &Convertible::from(&mln_wire::json!("red")), &Functions::with_builtins())
             .is_none()
     );
     edit(&mut style, Edit::SetSky(Some(Box::new(replacement))));
@@ -508,7 +508,7 @@ fn a_terrain_needs_a_raster_dem_source_if_the_style_has_the_source() {
 
     let before = style.clone();
     let error = style.apply(Edit::SetTerrain(Some(Terrain::new("points")))).unwrap_err();
-    assert_eq!(ErrorKind::InvalidArgument, error.kind);
+    assert_eq!(ErrorKind::InvalidArgument, error.kind());
     assert!(before.is_same_version(&style));
 
     // A source the style lacks is accepted: the terrain waits for it.
@@ -524,7 +524,7 @@ fn a_terrains_exaggeration_is_finite_and_at_least_zero() {
     for exaggeration in [-1.0, f32::NAN, f32::INFINITY] {
         let terrain = Terrain { source: "dem".to_owned(), exaggeration };
         let error = style.apply(Edit::SetTerrain(Some(terrain))).unwrap_err();
-        assert_eq!(ErrorKind::InvalidArgument, error.kind, "{exaggeration}");
+        assert_eq!(ErrorKind::InvalidArgument, error.kind(), "{exaggeration}");
     }
     assert!(style.terrain().is_none());
 
@@ -584,7 +584,7 @@ fn sources_keep_the_order_they_were_added_in() {
     }
     assert_eq!(["c", "b", "a"], *ids_of(style.sources()));
     let error = style.apply(Edit::AddSource(vector_source("b"))).unwrap_err();
-    assert_eq!(ErrorKind::AlreadyExists, error.kind);
+    assert_eq!(ErrorKind::AlreadyExists, error.kind());
 
     // A changed source keeps its place.
     let before = style.clone();
@@ -603,7 +603,7 @@ fn sources_keep_the_order_they_were_added_in() {
     assert_eq!(["c", "a"], *ids_of(style.sources()));
     assert_eq!(["c", "b", "a"], *ids_of(before.sources()));
     let error = style.apply(Edit::RemoveSource("b".to_owned())).unwrap_err();
-    assert_eq!(ErrorKind::NotFound, error.kind);
+    assert_eq!(ErrorKind::NotFound, error.kind());
 }
 
 /// A style with the raster DEM source `dem`, the GeoJSON source `points`,
@@ -617,7 +617,7 @@ const DOTS_STYLE: &str = r#"{"version":8,"sources":{
 fn assert_incompatible(style: &mut Style, edit: Edit) {
     let before = style.clone();
     let error = style.apply(edit).unwrap_err();
-    assert_eq!(ErrorKind::InvalidArgument, error.kind, "{error}");
+    assert_eq!(ErrorKind::InvalidArgument, error.kind(), "{error}");
     assert!(error.to_string().contains("not compatible"), "{error}");
     assert!(before.is_same_version(style));
 }
@@ -639,7 +639,7 @@ fn a_layers_source_property_needs_a_source_it_can_draw() {
     let source = |id: &str| Edit::SetLayerProperty {
         layer: "dots".to_owned(),
         name: "source".to_owned(),
-        value: serde_json::json!(id),
+        value: mln_wire::json!(id),
     };
     assert_incompatible(&mut style, source("dem"));
     edit(&mut style, source("absent"));

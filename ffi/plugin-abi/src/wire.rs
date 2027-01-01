@@ -1503,3 +1503,585 @@ pub fn decode_draws_push_borrowed<'p, R>(
         Ok(f(target_handle, mesh_handle, tile, options, &slices))
     }
 }
+
+// Shader program creation (`HOST_OP_PROGRAM_CREATE`)
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Wire)]
+pub enum WireShaderStages {
+    Vertex,
+    Fragment,
+    Both,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Wire)]
+pub enum WireProjectionMode {
+    #[default]
+    None,
+    PerDraw,
+    Own,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Wire)]
+pub enum WireVariants {
+    #[default]
+    All,
+    Standing,
+    PerVertex,
+    Defined(String),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Wire)]
+pub enum WireBlockMemberType {
+    Float,
+    Int,
+    Uint,
+    Vec2,
+    Vec3,
+    Vec4,
+    Mat4,
+    Vec4Array(u32),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Wire)]
+pub struct WireBlockMember {
+    pub name: String,
+    pub ty: WireBlockMemberType,
+    pub offset: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Wire)]
+pub struct WireBlockDesc {
+    pub name: String,
+    pub byte_size: u32,
+    pub members: Vec<WireBlockMember>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Wire)]
+pub enum WireBufferKind {
+    Uniform,
+    DrawUniform,
+    Storage,
+    VerticesUint,
+    VerticesFloat,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Wire)]
+pub struct WireBufferDesc {
+    pub name: String,
+    pub kind: WireBufferKind,
+    pub slot: u32,
+    pub stages: WireShaderStages,
+    pub variants: WireVariants,
+    pub block: Option<WireBlockDesc>,
+    pub storage_stride: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Wire)]
+pub struct WireAttributeDesc {
+    pub name: String,
+    pub format: WireAttributeFormat,
+    pub variants: WireVariants,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Wire)]
+pub enum WireTextureRead {
+    #[default]
+    Filtered,
+    Unfiltered,
+    Texels,
+    DepthCompare,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Wire)]
+pub struct WireTextureDesc {
+    pub name: String,
+    pub read: WireTextureRead,
+    pub stages: WireShaderStages,
+    pub variants: WireVariants,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Wire)]
+pub enum WireGlslPrecision {
+    Low,
+    Medium,
+    High,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Wire)]
+pub struct WireWgslSource {
+    pub vertex: String,
+    pub fragment: String,
+    pub prelude: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Wire)]
+pub struct WireMslSource {
+    pub vertex_main_function: String,
+    pub fragment_main_function: String,
+    pub source: String,
+    pub fast_math: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Wire)]
+pub struct WireHlslSource {
+    pub shared: String,
+    pub vertex: String,
+    pub fragment: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Wire)]
+pub struct WireGlslEsMemberPrecision {
+    pub block_name: String,
+    pub precision: WireGlslPrecision,
+    pub member_names: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Wire)]
+pub struct WireGlslEsAttributePrecision {
+    pub precision: WireGlslPrecision,
+    pub attribute_names: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Wire)]
+pub struct WireGlslEsSource {
+    pub vertex: String,
+    pub fragment: String,
+    pub member_precisions: Vec<WireGlslEsMemberPrecision>,
+    pub attribute_precisions: Vec<WireGlslEsAttributePrecision>,
+    pub highp_samplers: Vec<String>,
+}
+
+/// Complete multi-backend shader program descriptor for `HOST_OP_PROGRAM_CREATE`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Wire)]
+pub struct WireProgramDesc {
+    pub name: String,
+    pub buffers: Vec<WireBufferDesc>,
+    pub paint_params: Option<WireShaderStages>,
+    pub projection: WireProjectionMode,
+    pub clip_layer_depth: bool,
+    pub attributes: Vec<WireAttributeDesc>,
+    pub instance_attributes: Vec<WireAttributeDesc>,
+    pub textures: Vec<WireTextureDesc>,
+    pub properties: Vec<String>,
+    pub wgsl: Option<WireWgslSource>,
+    pub msl: Option<WireMslSource>,
+    pub hlsl: Option<WireHlslSource>,
+    pub spirv: Option<Vec<u8>>,
+    pub glsl_es: Option<WireGlslEsSource>,
+}
+
+// Standalone sprites (`GUEST_OP_SPRITE_PREPARE`, `GUEST_OP_SPRITE_CREATE_INSTANCE`)
+
+#[derive(Clone, Debug, PartialEq, Wire)]
+pub struct WireSpriteRequest {
+    pub name: String,
+    pub options: String,
+    pub density: f32,
+    pub file: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Wire)]
+pub struct WireSpriteInfo {
+    pub width: u32,
+    pub height: u32,
+    pub pixel_ratio: f32,
+    pub sdf: bool,
+    pub render: bool,
+}
+
+// Registration descriptors (`HOST_OP_REGISTER_*`)
+
+/// Earth's mean radius in meters (IUGG), default for [`WireDistanceMetric`].
+pub const MEAN_EARTH_RADIUS_M: f64 = 6_371_008.8;
+
+/// Maximum nesting depth accepted when decoding recursive descriptor types
+/// ([`WirePropertyDefault::Map`] and [`WireExprType::Array`]).
+pub const MAX_DESCRIPTOR_DEPTH: usize = 32;
+
+// Layer registration (`HOST_OP_REGISTER_LAYER`)
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Wire)]
+pub enum WireLayerInput {
+    #[default]
+    Frame,
+    ViewportTiles,
+    GeometryTiles,
+    GeometryData,
+    RasterTiles,
+    RasterDemTiles,
+    SourceTiles,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Wire)]
+pub enum WireTileOrder {
+    #[default]
+    ById,
+    ByY,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Wire)]
+pub enum WireTerrainMode {
+    #[default]
+    Flat,
+    Stands,
+    StandsHidingBehindGround,
+    Drapes,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Wire)]
+pub enum WireResourceUseFlag {
+    Draw,
+    Layout,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum WirePropertyDefault {
+    Float {
+        value: f32,
+    },
+    Bool {
+        value: bool,
+    },
+    Color {
+        r: f32,
+        g: f32,
+        b: f32,
+        a: f32,
+        /// When `true`, encodes `Color::NONE` (absent color sentinel).
+        none: bool,
+    },
+    Vec2 {
+        x: f32,
+        y: f32,
+    },
+    LatLng {
+        latitude: f64,
+        longitude: f64,
+    },
+    RotationDegrees {
+        value: f32,
+    },
+    String {
+        value: String,
+    },
+    Enum {
+        variants: Vec<String>,
+        default_index: u32,
+    },
+    Resource {
+        default_url: String,
+        usage: Vec<WireResourceUseFlag>,
+        kind: u32,
+    },
+    Map {
+        value: Box<WirePropertyDefault>,
+    },
+}
+
+impl WirePropertyDefault {
+    /// Whether paint properties with this default transition by default.
+    #[must_use]
+    pub fn default_transitions(&self) -> bool {
+        match self {
+            Self::Float { .. }
+            | Self::Color { .. }
+            | Self::Vec2 { .. }
+            | Self::LatLng { .. }
+            | Self::RotationDegrees { .. } => true,
+            Self::Bool { .. } | Self::String { .. } | Self::Enum { .. } | Self::Resource { .. } => false,
+            Self::Map { value } => value.default_transitions(),
+        }
+    }
+
+    fn read_depth(r: &mut mln_wire::Reader<'_>, depth: usize) -> Option<Self> {
+        match r.tag()? {
+            0 => Some(Self::Float { value: f32::read(r)? }),
+            1 => Some(Self::Bool { value: bool::read(r)? }),
+            2 => Some(Self::Color {
+                r: f32::read(r)?,
+                g: f32::read(r)?,
+                b: f32::read(r)?,
+                a: f32::read(r)?,
+                none: bool::read(r)?,
+            }),
+            3 => Some(Self::Vec2 { x: f32::read(r)?, y: f32::read(r)? }),
+            4 => Some(Self::LatLng { latitude: f64::read(r)?, longitude: f64::read(r)? }),
+            5 => Some(Self::RotationDegrees { value: f32::read(r)? }),
+            6 => Some(Self::String { value: String::read(r)? }),
+            7 => Some(Self::Enum { variants: Vec::<String>::read(r)?, default_index: u32::read(r)? }),
+            8 => Some(Self::Resource {
+                default_url: String::read(r)?,
+                usage: Vec::<WireResourceUseFlag>::read(r)?,
+                kind: u32::read(r)?,
+            }),
+            9 => {
+                if depth >= MAX_DESCRIPTOR_DEPTH {
+                    return r.fail("nesting depth exceeded");
+                }
+                Some(Self::Map { value: Box::new(Self::read_depth(r, depth + 1)?) })
+            }
+            _ => r.fail_tag(),
+        }
+    }
+}
+
+impl Wire for WirePropertyDefault {
+    fn write(&self, w: &mut mln_wire::Writer<'_>) {
+        match self {
+            Self::Float { value } => {
+                mln_wire::write_tag(w, 0);
+                value.write(w);
+            }
+            Self::Bool { value } => {
+                mln_wire::write_tag(w, 1);
+                value.write(w);
+            }
+            Self::Color { r, g, b, a, none } => {
+                mln_wire::write_tag(w, 2);
+                r.write(w);
+                g.write(w);
+                b.write(w);
+                a.write(w);
+                none.write(w);
+            }
+            Self::Vec2 { x, y } => {
+                mln_wire::write_tag(w, 3);
+                x.write(w);
+                y.write(w);
+            }
+            Self::LatLng { latitude, longitude } => {
+                mln_wire::write_tag(w, 4);
+                latitude.write(w);
+                longitude.write(w);
+            }
+            Self::RotationDegrees { value } => {
+                mln_wire::write_tag(w, 5);
+                value.write(w);
+            }
+            Self::String { value } => {
+                mln_wire::write_tag(w, 6);
+                value.write(w);
+            }
+            Self::Enum { variants, default_index } => {
+                mln_wire::write_tag(w, 7);
+                variants.write(w);
+                default_index.write(w);
+            }
+            Self::Resource { default_url, usage, kind } => {
+                mln_wire::write_tag(w, 8);
+                default_url.write(w);
+                usage.write(w);
+                kind.write(w);
+            }
+            Self::Map { value } => {
+                mln_wire::write_tag(w, 9);
+                value.write(w);
+            }
+        }
+    }
+
+    fn read(r: &mut mln_wire::Reader<'_>) -> Option<Self> {
+        Self::read_depth(r, 0)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Wire)]
+pub struct WirePropertyDesc {
+    pub name: String,
+    pub scope: WirePropertyScope,
+    pub data_driven: bool,
+    pub paint_lays_out: bool,
+    pub attribute_name: String,
+    pub default: WirePropertyDefault,
+    /// When `None`, defaults to `default.default_transitions()` for paint
+    /// properties and `false` for layout properties.
+    pub transitions: Option<bool>,
+}
+
+impl WirePropertyDesc {
+    #[must_use]
+    pub fn effective_transitions(&self) -> bool {
+        match self.transitions {
+            Some(v) => v,
+            None => matches!(self.scope, WirePropertyScope::Paint) && self.default.default_transitions(),
+        }
+    }
+}
+
+/// Static descriptor for `HOST_OP_REGISTER_LAYER`.
+#[derive(Clone, Debug, Default, PartialEq, Wire)]
+pub struct WireLayerDesc {
+    pub name: String,
+    pub input: WireLayerInput,
+    pub tile_order: WireTileOrder,
+    pub terrain_mode: WireTerrainMode,
+    pub is_volume: bool,
+    pub properties: Vec<WirePropertyDesc>,
+    pub reports_content_elevation: bool,
+    pub reads_style_images: bool,
+    pub participates_in_placement: bool,
+}
+
+// Expression function registration (`HOST_OP_REGISTER_EXPRESSION`)
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Wire)]
+pub enum WireExprCapability {
+    Camera,
+    Host,
+    Tile,
+    Feature,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WireExprType {
+    Null,
+    Boolean,
+    Number,
+    String,
+    Color,
+    Object,
+    Value,
+    Array { item: Box<WireExprType>, len: Option<u32> },
+}
+
+impl WireExprType {
+    fn read_depth(r: &mut mln_wire::Reader<'_>, depth: usize) -> Option<Self> {
+        match r.tag()? {
+            0 => Some(Self::Null),
+            1 => Some(Self::Boolean),
+            2 => Some(Self::Number),
+            3 => Some(Self::String),
+            4 => Some(Self::Color),
+            5 => Some(Self::Object),
+            6 => Some(Self::Value),
+            7 => {
+                if depth >= MAX_DESCRIPTOR_DEPTH {
+                    return r.fail("nesting depth exceeded");
+                }
+                let item = Box::new(Self::read_depth(r, depth + 1)?);
+                let len = Option::<u32>::read(r)?;
+                Some(Self::Array { item, len })
+            }
+            _ => r.fail_tag(),
+        }
+    }
+}
+
+impl Wire for WireExprType {
+    fn write(&self, w: &mut mln_wire::Writer<'_>) {
+        match self {
+            Self::Null => mln_wire::write_tag(w, 0),
+            Self::Boolean => mln_wire::write_tag(w, 1),
+            Self::Number => mln_wire::write_tag(w, 2),
+            Self::String => mln_wire::write_tag(w, 3),
+            Self::Color => mln_wire::write_tag(w, 4),
+            Self::Object => mln_wire::write_tag(w, 5),
+            Self::Value => mln_wire::write_tag(w, 6),
+            Self::Array { item, len } => {
+                mln_wire::write_tag(w, 7);
+                item.write(w);
+                len.write(w);
+            }
+        }
+    }
+
+    fn read(r: &mut mln_wire::Reader<'_>) -> Option<Self> {
+        Self::read_depth(r, 0)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Wire)]
+pub enum WireExprParams {
+    Fixed(Vec<WireExprType>),
+    Varargs(WireExprType),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Wire)]
+pub struct WireExprOverloadDesc {
+    pub params: WireExprParams,
+    pub result: WireExprType,
+    pub capabilities: Vec<WireExprCapability>,
+}
+
+/// Descriptor for `HOST_OP_REGISTER_EXPRESSION`.
+#[derive(Clone, Debug, PartialEq, Eq, Wire)]
+pub struct WireExprFunctionDesc {
+    pub name: String,
+    pub overloads: Vec<WireExprOverloadDesc>,
+}
+
+// Projection registration (`HOST_OP_REGISTER_PROJECTION`)
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Wire)]
+pub struct WireCrsPoint {
+    pub x: f64,
+    pub y: f64,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Wire)]
+pub struct WireCrsBounds {
+    pub min: WireCrsPoint,
+    pub max: WireCrsPoint,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Wire)]
+pub struct WireTileMatrixSet {
+    pub origin: WireCrsPoint,
+    pub extent_at_zoom0: f64,
+}
+
+impl WireTileMatrixSet {
+    #[must_use]
+    pub fn full_bounds(self) -> WireCrsBounds {
+        WireCrsBounds {
+            min: WireCrsPoint { x: self.origin.x, y: self.origin.y - self.extent_at_zoom0 },
+            max: WireCrsPoint { x: self.origin.x + self.extent_at_zoom0, y: self.origin.y },
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Wire)]
+pub enum WireDistanceMetric {
+    Spherical { radius_m: f64 },
+    Planar,
+}
+
+impl Default for WireDistanceMetric {
+    fn default() -> Self {
+        Self::Spherical { radius_m: MEAN_EARTH_RADIUS_M }
+    }
+}
+
+/// Descriptor for `HOST_OP_REGISTER_PROJECTION`.
+#[derive(Clone, Debug, PartialEq, Wire)]
+pub struct WireProjectionDesc {
+    pub name: String,
+    pub tile_matrix_set: WireTileMatrixSet,
+    /// When `None`, defaults to `tile_matrix_set.full_bounds()`.
+    pub valid_bounds: Option<WireCrsBounds>,
+    pub latitude_range: [f64; 2],
+    pub meters_per_unit: f64,
+    pub wraps: bool,
+    pub distance_metric: WireDistanceMetric,
+}
+
+// Style extension member & feature transform registration
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Wire)]
+pub enum WireMemberPlace {
+    Root,
+    Layer,
+}
+
+/// Descriptor for `HOST_OP_REGISTER_MEMBER`.
+#[derive(Clone, Debug, PartialEq, Eq, Wire)]
+pub struct WireMemberDesc {
+    pub name: String,
+    pub place: WireMemberPlace,
+}
+
+/// Descriptor for `HOST_OP_REGISTER_FEATURE_TRANSFORM`.
+#[derive(Clone, Debug, PartialEq, Eq, Wire)]
+pub struct WireFeatureTransformDesc {
+    pub name: String,
+}

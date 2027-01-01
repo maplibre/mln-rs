@@ -7,7 +7,7 @@ use mln_gfx::shaders::source::WgslSource;
 /// each vertex colored by the texel of `image` it names, which the
 /// vertex stage loads.
 pub(crate) const VERTEX_TEXEL: WgslSource = WgslSource {
-    vertex: Some(
+    vertex: &[mln_gfx::minify_wgsl!(
         r"
 struct VertexOutput {
     @builtin(position) position: vec4<f32>,
@@ -21,17 +21,17 @@ fn main(in: VertexInput) -> VertexOutput {
     out.color = textureLoad(image, in.pos_texel.zw, 0);
     return out;
 }
-",
-    ),
-    fragment: Some(
+"
+    )],
+    fragment: &[mln_gfx::minify_wgsl!(
         r"
 @fragment
 fn main(@location(0) color: vec4<f32>) -> @location(0) vec4<f32> {
     return color;
 }
-",
-    ),
-    prelude: None,
+"
+    )],
+    prelude: &[],
 };
 
 /// For the backend conformance cases: probes of the terrain's
@@ -39,7 +39,7 @@ fn main(@location(0) color: vec4<f32>) -> @location(0) vec4<f32> {
 /// the height at a place of a tile, and whose fragments write that height's
 /// bits, least significant byte first, as the texel's channels.
 pub(crate) const TERRAIN_PROBE: WgslSource = WgslSource {
-    vertex: Some(
+    vertex: &[mln_gfx::minify_wgsl!(
         r"
 struct VertexOutput {
     @builtin(position) position: vec4<f32>,
@@ -53,9 +53,9 @@ fn main(in: VertexInput) -> VertexOutput {
     out.height = ground_height(in.pos.zw, in.dem_coords);
     return out;
 }
-",
-    ),
-    fragment: Some(
+"
+    )],
+    fragment: &[mln_gfx::minify_wgsl!(
         r"
 @fragment
 fn main(@location(0) @interpolate(flat) height: f32) -> @location(0) vec4<f32> {
@@ -63,15 +63,15 @@ fn main(@location(0) @interpolate(flat) height: f32) -> @location(0) vec4<f32> {
     let bytes = vec4<u32>(bits, bits >> 8u, bits >> 16u, bits >> 24u) & vec4<u32>(255u);
     return vec4<f32>(bytes) / 255.0;
 }
-",
-    ),
-    prelude: Some(TERRAIN_PRELUDE),
+"
+    )],
+    prelude: &[TERRAIN_PRELUDE],
 };
 
 /// For the backend conformance cases: samples `shadow` with a hardware
 /// comparison sampler at reference depth 0.5.
 pub(crate) const DEPTH_COMPARE: WgslSource = WgslSource {
-    vertex: Some(
+    vertex: &[mln_gfx::minify_wgsl!(
         r"
 struct VertexOutput {
     @builtin(position) position: vec4<f32>,
@@ -85,16 +85,16 @@ fn main(in: VertexInput) -> VertexOutput {
     out.uv = in.pos_uv.zw;
     return out;
 }
-",
-    ),
-    fragment: Some(
+"
+    )],
+    fragment: &[mln_gfx::minify_wgsl!(
         r"
 @fragment
 fn main(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> {
     let lit = textureSampleCompareLevel(shadow, shadow_sampler, uv, 0.5);
     return vec4<f32>(lit, lit, lit, 1.0);
 }
-",
-    ),
-    prelude: None,
+"
+    )],
+    prelude: &[],
 };

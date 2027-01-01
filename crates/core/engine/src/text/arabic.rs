@@ -3,15 +3,15 @@
 //! presentation form of its place in a word instead. Text that HarfRust
 //! shapes doesn't need it.
 //!
-//! The presentation forms come from the Unicode Character Database
-//! (`arabic_tables`), in the Unicode version of unicode-bidi's tables. A
-//! letter joins on the sides its forms connect, so that a letter without
-//! forms, which a glyph PBF can only draw on its own, isn't joined. The
-//! tables hold BMP characters as `u16`.
+//! The presentation forms (`arabic_tables`) come from the Unicode Character
+//! Database's frozen Arabic Presentation Forms-A/B mappings. A letter joins on
+//! the sides its forms connect, so that a letter without forms, which a glyph
+//! PBF can only draw on its own, isn't joined. The tables hold BMP characters
+//! as `u16`.
 
 use std::borrow::Cow;
 
-use unicode_properties::{GeneralCategory, UnicodeGeneralCategory};
+use mln_style::i18n;
 
 use crate::text::arabic_tables::{LAM_ALEF_FORMS, LETTER_FORMS, MARK_FORMS};
 
@@ -63,12 +63,10 @@ impl Joining {
             | '\u{2066}'..='\u{2069}'
             | '\u{110BD}'
             | '\u{110CD}' => Joining::NONE,
-            _ => match c.general_category() {
-                GeneralCategory::NonspacingMark | GeneralCategory::EnclosingMark | GeneralCategory::Format => {
-                    Joining::Transparent
-                }
-                _ => Joining::NONE,
-            },
+            _ if i18n::is_nonspacing_mark(c) || i18n::is_enclosing_mark(c) || i18n::is_format(c) => {
+                Joining::Transparent
+            }
+            _ => Joining::NONE,
         }
     }
 

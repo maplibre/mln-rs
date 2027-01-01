@@ -196,7 +196,7 @@ fn static_map_with_style_response(
 fn a_still_image_does_not_start_without_a_style() {
     let (mut map, _run_loop) = static_map_with_style_response(|_| None);
     let error = map.request_still_image().expect_err("the image started");
-    assert_eq!(mln_style::error::ErrorKind::InvalidState, error.kind);
+    assert_eq!(mln_style::error::ErrorKind::InvalidState, error.kind());
 }
 
 /// A still image asked for after the style's document failed to load fails
@@ -211,7 +211,7 @@ fn a_still_image_fails_with_the_error_of_the_url_load(#[case] response: fn() -> 
     run_loop.run_once(&mut ());
     finish_style_jobs(&mut map);
     let error = map.request_still_image().expect_err("the image started");
-    assert_eq!(message, error.message);
+    assert_eq!(message, error.message());
 }
 
 #[test]
@@ -219,7 +219,7 @@ fn a_still_image_fails_with_the_error_of_json_that_is_no_style() {
     let (mut map, _run_loop) = static_map_with_style_response(|_| None);
     map.load_style_json("[]");
     let error = map.request_still_image().expect_err("the image started");
-    assert_eq!("style must be an object", error.message);
+    assert_eq!("style must be an object", error.message());
 }
 
 /// JSON that is no style leaves the loaded style as it is, so a still image
@@ -326,7 +326,7 @@ fn default_sprite_path() -> String {
 }
 
 fn sprite_style(sprite_path: &str) -> String {
-    serde_json::json!({"version": 8, "sprite": sprite_path, "sources": {}, "layers": []}).to_string()
+    mln_wire::json!({"version": 8, "sprite": sprite_path, "sources": {}, "layers": []}).to_string()
 }
 
 fn successful_response(
@@ -421,7 +421,7 @@ fn a_sprite_that_fails_to_load_or_parse_reports_why() {
     let corrupt = |_: &Resource| Some(corrupt_sprite_response());
     assert_eq!("Failed by the test case", sprite_error(image(), failed));
     assert_eq!("Failed by the test case", sprite_error(failed, json()));
-    // serde_json's message, after the parser's prefix.
+    // The JSON parser's message, after the sprite parser's prefix.
     let error = sprite_error(image(), corrupt);
     assert!(error.starts_with("Failed to parse JSON: "), "{error}");
     // The image decoder's message depends on the platform.
@@ -470,10 +470,7 @@ fn edits_fail_while_the_style_is_not_loaded() {
     assert!(!map.style_document_loaded());
     let not_loaded = |result: Result<(), mln_style::error::Error>| {
         let error = result.expect_err("the edit should fail");
-        assert_eq!(
-            (mln_style::error::ErrorKind::InvalidState, "style is not loaded"),
-            (error.kind, error.message.as_str())
-        );
+        assert_eq!((mln_style::error::ErrorKind::InvalidState, "style is not loaded"), (error.kind(), error.message()));
     };
     not_loaded(map.edit_loaded_style(|style| style.add_layer_json(DOTS, None)));
     not_loaded(map.edit_loaded_style(|style| style.set_layer_property_json("dots", "circle-radius", "4")));
@@ -497,7 +494,7 @@ fn edits_fail_during_a_url_load_and_the_old_version_stays_published() {
     map.load_style_url("http://some-url");
     assert!(!map.style_document_loaded());
     let error = map.edit_loaded_style(|style| style.add_layer_json(r#"{"id":"paper","type":"background"}"#, None));
-    assert_eq!(mln_style::error::ErrorKind::InvalidState, error.unwrap_err().kind);
+    assert_eq!(mln_style::error::ErrorKind::InvalidState, error.unwrap_err().kind());
     // The version from before the load stays, and stays published.
     assert!(Arc::ptr_eq(&local, map.style()));
     assert!(Arc::ptr_eq(&local, &published));

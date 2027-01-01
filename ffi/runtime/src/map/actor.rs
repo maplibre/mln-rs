@@ -22,7 +22,7 @@ use crate::runtime::{CoreQueue, Outbox, RuntimeCore, post, post_at};
 
 pub(super) enum StyleLoad {
     Url(String),
-    Json(String),
+    Inline(mln_wire::json::JsonInput),
 }
 
 /// A style load that hasn't completed.
@@ -74,9 +74,9 @@ pub(super) struct SessionLink {
 
 /// A still-image completion reports resource errors as render failures.
 pub(super) fn still_image_error(error: Error) -> Error {
-    match error.kind {
+    match error.kind() {
         mln_style::error::ErrorKind::InvalidState => error,
-        _ => Error::failed(error.message),
+        _ => Error::failed(error.into_message()),
     }
 }
 
@@ -327,14 +327,14 @@ pub(super) fn load_style(
         sequence,
         outbox,
         move |entry, outbox| {
-            let from_json = matches!(load, StyleLoad::Json(_));
+            let from_json = !matches!(load, StyleLoad::Url(_));
             if let Some(previous) = entry.pending_style.replace(PendingStyle { resolver, from_json }) {
                 outbox.resolve(previous.resolver, Err(Error::cancelled("another style load started")));
             }
             match load {
                 StyleLoad::Url(url) => entry.map.set_style_url(&url),
-                StyleLoad::Json(json) => {
-                    let _ = entry.map.set_style_json(&json);
+                StyleLoad::Inline(input) => {
+                    let _ = entry.map.set_style_json(input);
                 }
             }
         },
@@ -420,9 +420,9 @@ fn flush_map(core: &mut RuntimeCore, id: MapId, created: Option<Resolver<Applied
         match event {
             MapEvent::StyleLoaded => style_outcome = Some(Ok(())),
             MapEvent::LoadingFailed(StyleLoadError::Parse(message)) if from_json => {
-                style_outcome = Some(Err(Error::invalid_argument(message)));
+                style_outcome = Some(Err(Error::invalid_argument(message.clone())));
             }
-            MapEvent::LoadingFailed(error) => style_outcome = Some(Err(Error::failed(error.message()))),
+            MapEvent::LoadingFailed(error) => style_outcome = Some(Err(Error::failed(error.message().to_owned()))),
             _ => {}
         }
     }

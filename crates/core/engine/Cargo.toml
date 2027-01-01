@@ -4,8 +4,8 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 description.workspace = true
-# The Unicode tables of text/ (arabic_tables.rs, bidi_mirroring.rs) are
-# generated from the Unicode Character Database.
+# The Unicode table of text/arabic_tables.rs comes from the Unicode Character
+# Database.
 license = "BSD-2-Clause AND Unicode-3.0"
 repository.workspace = true
 keywords.workspace = true
@@ -135,12 +135,10 @@ fast-mvt = { workspace = true, optional = true }
 flate2.workspace = true
 geo-types.workspace = true
 geo-index.workspace = true
-geojson.workspace = true
 glam.workspace = true
 hashlink.workspace = true
 httpdate.workspace = true
 harfrust = { workspace = true, optional = true }
-i_overlay.workspace = true
 tracing.workspace = true
 mln_gfx.workspace = true
 mln_plugin.workspace = true
@@ -156,13 +154,11 @@ parking_lot.workspace = true
 percent-encoding.workspace = true
 pmtiles = { workspace = true, optional = true }
 png = { workspace = true, optional = true }
-serde_json.workspace = true
 skrifa = { workspace = true, optional = true }
 smallvec.workspace = true
 thiserror.workspace = true
 unicode-bidi.workspace = true
 unicode-linebreak.workspace = true
-unicode-properties.workspace = true
 unicode-segmentation = { workspace = true, optional = true }
 vello_common = { workspace = true, optional = true }
 wuff = { workspace = true, optional = true }
@@ -299,6 +295,13 @@ web-sys = { workspace = true, features = [
   "Worker",
 ] }
 
+[build-dependencies]
+# Used at build time (build.rs) to emit compact Structure-of-Arrays Bidi_Class
+# and Bidi_Mirroring_Glyph tables into OUT_DIR without linking full upstream
+# tables into targets.
+unicode-bidi = { workspace = true, features = ["hardcoded-data"] }
+unicode-bidi-mirroring.workspace = true
+
 [dev-dependencies]
 approx.workspace = true
 # The tests' `approx` assertions of vectors.
@@ -306,11 +309,17 @@ glam = { workspace = true, features = ["approx-05"] }
 # Serves the styles of the DatabaseFileSource region tests, and the
 # responses of the network tests.
 httpmock.workspace = true
-mlt-core = { workspace = true, features = ["full-encoding"] }
 proptest.workspace = true
 rstest.workspace = true
 tempfile.workspace = true
 tracing-subscriber.workspace = true
+
+# mlt-core's encoder needs fsst-rs, which doesn't build for 32-bit x86.
+# TODO: a plain dev-dependency again, without the tests' `target_arch = "x86"`
+# gates, once a release of fsst-rs after 0.7.0 has
+# https://github.com/spiraldb/fsst/pull/297.
+[target.'cfg(not(target_arch = "x86"))'.dev-dependencies]
+mlt-core = { workspace = true, features = ["full-encoding"] }
 
 # A layer type that another crate declares on the public layer contract.
 [[test]]
