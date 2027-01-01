@@ -479,7 +479,7 @@ mod tests {
 
     #[test]
     fn every_program_minifies_its_shader_sources() {
-        use mln_gfx::shaders::minify::{minified_len, minified_sections_len};
+        use mln_gfx::shaders::minify::minified_len;
 
         assert_eq!(minified_len(mln_gfx::webgpu::PRELUDE, true), mln_gfx::webgpu::PRELUDE.len(), "webgpu::PRELUDE");
         assert_eq!(
@@ -529,18 +529,12 @@ mod tests {
             }
             if let Some(hlsl) = program.sources.hlsl {
                 assert_eq!(minified_len(hlsl.shared, false), hlsl.shared.len(), "{} hlsl.shared", program.name);
-                assert_eq!(
-                    minified_sections_len(hlsl.vertex, false),
-                    hlsl.vertex.iter().map(|s| s.len()).sum::<usize>(),
-                    "{} hlsl.vertex",
-                    program.name
-                );
-                assert_eq!(
-                    minified_sections_len(hlsl.fragment, false),
-                    hlsl.fragment.iter().map(|s| s.len()).sum::<usize>(),
-                    "{} hlsl.fragment",
-                    program.name
-                );
+                for (i, section) in hlsl.vertex.iter().enumerate() {
+                    assert_eq!(minified_len(section, false), section.len(), "{} hlsl.vertex[{i}]", program.name);
+                }
+                for (i, section) in hlsl.fragment.iter().enumerate() {
+                    assert_eq!(minified_len(section, false), section.len(), "{} hlsl.fragment[{i}]", program.name);
+                }
             }
         }
     }

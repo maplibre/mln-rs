@@ -91,21 +91,21 @@ macro_rules! include_spirv {
     };
 }
 
-/// Minifies a WGSL snippet at compile time when the `wgsl` feature and
-/// [`shaders::minify::ENABLED`] are on, returns it verbatim in debug builds
-/// with `wgsl` enabled, or yields `""` when `wgsl` is disabled.
+/// Shared compile-time shader minification helper parameterized by language
+/// enablement and nested block comment syntax.
 #[macro_export]
 #[doc(hidden)]
-macro_rules! minify_wgsl {
-    ($source:expr) => {{
+macro_rules! minify_shader {
+    ($enabled:expr, $nested:expr, $source:expr) => {{
         const __RAW: &str = $source;
-        const __MINIFY: bool = $crate::shaders::source::Sources::WGSL_ENABLED && $crate::shaders::minify::ENABLED;
-        const __LEN: usize = if __MINIFY { $crate::shaders::minify::minified_len(__RAW, true) } else { 0 };
+        const __ENABLED: bool = $enabled;
+        const __MINIFY: bool = __ENABLED && $crate::shaders::minify::ENABLED;
+        const __LEN: usize = if __MINIFY { $crate::shaders::minify::minified_len(__RAW, $nested) } else { 0 };
         const __BYTES: [u8; __LEN] =
-            if __MINIFY { $crate::shaders::minify::minify_bytes(__RAW, true) } else { [0; __LEN] };
+            if __MINIFY { $crate::shaders::minify::minify_bytes(__RAW, $nested) } else { [0; __LEN] };
         if __MINIFY {
             $crate::shaders::minify::from_utf8(&__BYTES)
-        } else if $crate::shaders::source::Sources::WGSL_ENABLED {
+        } else if __ENABLED {
             __RAW
         } else {
             ""
@@ -113,38 +113,38 @@ macro_rules! minify_wgsl {
     }};
 }
 
+/// Minifies a WGSL snippet at compile time when the `wgsl` feature and
+/// [`shaders::minify::ENABLED`] are on, returns it verbatim in debug builds
+/// with `wgsl` enabled, or yields `""` when `wgsl` is disabled.
+#[macro_export]
+#[doc(hidden)]
+macro_rules! minify_wgsl {
+    ($source:expr) => {
+        $crate::minify_shader!($crate::shaders::source::Sources::WGSL_ENABLED, true, $source)
+    };
+}
+
 /// Minifies a [`shaders::source::WgslSource`] at compile time when the `wgsl`
-/// feature is enabled.
+/// feature and [`shaders::minify::ENABLED`] are on.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! minify_wgsl_source {
+    (@opt $field:expr) => {
+        if $field.is_some() {
+            Some($crate::minify_wgsl!(match $field {
+                Some(s) => s,
+                None => "",
+            }))
+        } else {
+            None
+        }
+    };
     ($source:expr) => {{
         const __SRC: &$crate::shaders::source::WgslSource = &$source;
         $crate::shaders::source::WgslSource {
-            vertex: if __SRC.vertex.is_some() {
-                Some($crate::minify_wgsl!(match __SRC.vertex {
-                    Some(s) => s,
-                    None => "",
-                }))
-            } else {
-                None
-            },
-            fragment: if __SRC.fragment.is_some() {
-                Some($crate::minify_wgsl!(match __SRC.fragment {
-                    Some(s) => s,
-                    None => "",
-                }))
-            } else {
-                None
-            },
-            prelude: if __SRC.prelude.is_some() {
-                Some($crate::minify_wgsl!(match __SRC.prelude {
-                    Some(s) => s,
-                    None => "",
-                }))
-            } else {
-                None
-            },
+            vertex: $crate::minify_wgsl_source!(@opt __SRC.vertex),
+            fragment: $crate::minify_wgsl_source!(@opt __SRC.fragment),
+            prelude: $crate::minify_wgsl_source!(@opt __SRC.prelude),
         }
     }};
 }
@@ -155,20 +155,9 @@ macro_rules! minify_wgsl_source {
 #[macro_export]
 #[doc(hidden)]
 macro_rules! minify_glsl_es {
-    ($source:expr) => {{
-        const __RAW: &str = $source;
-        const __MINIFY: bool = $crate::shaders::source::Sources::GLSL_ES_ENABLED && $crate::shaders::minify::ENABLED;
-        const __LEN: usize = if __MINIFY { $crate::shaders::minify::minified_len(__RAW, false) } else { 0 };
-        const __BYTES: [u8; __LEN] =
-            if __MINIFY { $crate::shaders::minify::minify_bytes(__RAW, false) } else { [0; __LEN] };
-        if __MINIFY {
-            $crate::shaders::minify::from_utf8(&__BYTES)
-        } else if $crate::shaders::source::Sources::GLSL_ES_ENABLED {
-            __RAW
-        } else {
-            ""
-        }
-    }};
+    ($source:expr) => {
+        $crate::minify_shader!($crate::shaders::source::Sources::GLSL_ES_ENABLED, false, $source)
+    };
 }
 
 /// Builds a compile-time minified [`shaders::source::GlslEsSource`] from a
@@ -195,20 +184,9 @@ macro_rules! glsl_es_source {
 #[macro_export]
 #[doc(hidden)]
 macro_rules! minify_msl {
-    ($source:expr) => {{
-        const __RAW: &str = $source;
-        const __MINIFY: bool = $crate::shaders::source::Sources::MSL_ENABLED && $crate::shaders::minify::ENABLED;
-        const __LEN: usize = if __MINIFY { $crate::shaders::minify::minified_len(__RAW, false) } else { 0 };
-        const __BYTES: [u8; __LEN] =
-            if __MINIFY { $crate::shaders::minify::minify_bytes(__RAW, false) } else { [0; __LEN] };
-        if __MINIFY {
-            $crate::shaders::minify::from_utf8(&__BYTES)
-        } else if $crate::shaders::source::Sources::MSL_ENABLED {
-            __RAW
-        } else {
-            ""
-        }
-    }};
+    ($source:expr) => {
+        $crate::minify_shader!($crate::shaders::source::Sources::MSL_ENABLED, false, $source)
+    };
 }
 
 /// Minifies an [`shaders::source::MslSource`] at compile time when the `msl`
@@ -233,59 +211,9 @@ macro_rules! minify_msl_source {
 #[macro_export]
 #[doc(hidden)]
 macro_rules! minify_hlsl {
-    ($source:expr) => {{
-        const __RAW: &str = $source;
-        const __MINIFY: bool = $crate::shaders::source::Sources::HLSL_ENABLED && $crate::shaders::minify::ENABLED;
-        const __LEN: usize = if __MINIFY { $crate::shaders::minify::minified_len(__RAW, false) } else { 0 };
-        const __BYTES: [u8; __LEN] =
-            if __MINIFY { $crate::shaders::minify::minify_bytes(__RAW, false) } else { [0; __LEN] };
-        if __MINIFY {
-            $crate::shaders::minify::from_utf8(&__BYTES)
-        } else if $crate::shaders::source::Sources::HLSL_ENABLED {
-            __RAW
-        } else {
-            ""
-        }
-    }};
-}
-
-/// Minifies an [`shaders::source::HlslSource`] at compile time when the `hlsl`
-/// feature and [`shaders::minify::ENABLED`] are on, folding each stage's
-/// sections into a single minified slice entry.
-#[macro_export]
-#[doc(hidden)]
-macro_rules! minify_hlsl_source {
-    ($source:expr) => {{
-        const __SRC: &$crate::shaders::source::HlslSource = &$source;
-        const __MINIFY: bool = $crate::shaders::source::Sources::HLSL_ENABLED && $crate::shaders::minify::ENABLED;
-        const __V_LEN: usize =
-            if __MINIFY { $crate::shaders::minify::minified_sections_len(__SRC.vertex, false) } else { 0 };
-        const __V_BYTES: [u8; __V_LEN] =
-            if __MINIFY { $crate::shaders::minify::minify_sections_bytes(__SRC.vertex, false) } else { [0; __V_LEN] };
-        const __V_SLICE: &[&str] = &[$crate::shaders::minify::from_utf8(&__V_BYTES)];
-        const __F_LEN: usize =
-            if __MINIFY { $crate::shaders::minify::minified_sections_len(__SRC.fragment, false) } else { 0 };
-        const __F_BYTES: [u8; __F_LEN] =
-            if __MINIFY { $crate::shaders::minify::minify_sections_bytes(__SRC.fragment, false) } else { [0; __F_LEN] };
-        const __F_SLICE: &[&str] = &[$crate::shaders::minify::from_utf8(&__F_BYTES)];
-        $crate::shaders::source::HlslSource {
-            shared: $crate::minify_hlsl!(__SRC.shared),
-            vertex: if __MINIFY {
-                if __SRC.vertex.is_empty() { &[] } else { __V_SLICE }
-            } else if $crate::shaders::source::Sources::HLSL_ENABLED {
-                __SRC.vertex
-            } else {
-                &[]
-            },
-            fragment: if __MINIFY {
-                if __SRC.fragment.is_empty() { &[] } else { __F_SLICE }
-            } else if $crate::shaders::source::Sources::HLSL_ENABLED {
-                __SRC.fragment
-            } else {
-                &[]
-            },
-        }
-    }};
+    ($source:expr) => {
+        $crate::minify_shader!($crate::shaders::source::Sources::HLSL_ENABLED, false, $source)
+    };
 }
 
 /// Builds a [`shaders::source::VertexPrelude`] with compile-time minified
