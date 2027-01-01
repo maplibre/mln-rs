@@ -215,7 +215,7 @@ float4 main(Varyings input) : SV_Target {
     };
 }
 
-pub(crate) const FILL_EXTRUSION: HlslSource = HlslSource {
+pub(crate) const FILL_EXTRUSION: HlslSource = mln_gfx::minify_hlsl_source!(HlslSource {
     shared: r"
 struct Varyings {
     float4 position : SV_Position;
@@ -374,9 +374,9 @@ Varyings main(VertexInput input) {
 ",
         plain_fragment_hlsl!("elevation_color(input.elevation, input.run)"),
     ],
-};
+});
 
-pub(crate) const FILL_EXTRUSION_INSTANCED: HlslSource = HlslSource {
+pub(crate) const FILL_EXTRUSION_INSTANCED: HlslSource = mln_gfx::minify_hlsl_source!(HlslSource {
     shared: FILL_EXTRUSION.shared,
     vertex: &[
         WALL_NORMAL,
@@ -495,7 +495,7 @@ Varyings main(VertexInput input) {
 ",
     ],
     fragment: FILL_EXTRUSION.fragment,
-};
+});
 
 macro_rules! coalesced_base_and_height_hlsl {
     ($feature:expr) => {
@@ -679,7 +679,7 @@ float4 main(Varyings input) : SV_Target {
 ",
 ];
 
-pub(crate) const FILL_EXTRUSION_PULLED: HlslSource = HlslSource {
+pub(crate) const FILL_EXTRUSION_PULLED: HlslSource = mln_gfx::minify_hlsl_source!(HlslSource {
     shared: UNIFIED_SHARED,
     vertex: &[
         r"
@@ -795,9 +795,9 @@ Varyings main(uint vertex_id : SV_VertexID, uint instance_id : SV_InstanceID) {
 ",
     ],
     fragment: UNIFIED_FRAGMENT,
-};
+});
 
-pub(crate) const FILL_EXTRUSION_UNIFIED: HlslSource = HlslSource {
+pub(crate) const FILL_EXTRUSION_UNIFIED: HlslSource = mln_gfx::minify_hlsl_source!(HlslSource {
     shared: UNIFIED_SHARED,
     vertex: &[
         r"
@@ -860,9 +860,9 @@ Varyings main(VertexInput input) {
 ",
     ],
     fragment: UNIFIED_FRAGMENT,
-};
+});
 
-pub(crate) const FILL_EXTRUSION_PATTERN: HlslSource = HlslSource {
+pub(crate) const FILL_EXTRUSION_PATTERN: HlslSource = mln_gfx::minify_hlsl_source!(HlslSource {
     shared: r"
 struct Varyings {
     float4 position : SV_Position;
@@ -1110,9 +1110,9 @@ float4 main(Varyings input) : SV_Target {
 }
 ",
     ],
-};
+});
 
-pub(crate) const FILL_EXTRUSION_PATTERN_INSTANCED: HlslSource = HlslSource {
+pub(crate) const FILL_EXTRUSION_PATTERN_INSTANCED: HlslSource = mln_gfx::minify_hlsl_source!(HlslSource {
     shared: FILL_EXTRUSION_PATTERN.shared,
     vertex: &[
         HLSL_PATTERN_POS,
@@ -1292,9 +1292,9 @@ Varyings main(VertexInput input) {
 ",
     ],
     fragment: FILL_EXTRUSION_PATTERN.fragment,
-};
+});
 
-pub(crate) const FILL_EXTRUSION_GROUND_OCCLUSION: HlslSource = HlslSource {
+pub(crate) const FILL_EXTRUSION_GROUND_OCCLUSION: HlslSource = mln_gfx::minify_hlsl_source!(HlslSource {
     shared: r"
 struct Varyings {
     float4 position : SV_Position;
@@ -1395,4 +1395,4 @@ float4 main(Varyings input) : SV_Target {
 }
 ",
     ],
-};
+});

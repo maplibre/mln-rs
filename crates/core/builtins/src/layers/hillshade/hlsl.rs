@@ -189,7 +189,7 @@ float4 hillshade_color(float2 deriv) {
     };
 }
 
-pub(crate) const HILLSHADE: HlslSource = HlslSource {
+pub(crate) const HILLSHADE: HlslSource = mln_gfx::minify_hlsl_source!(HlslSource {
     shared: r"
 struct Varyings {
     float4 position : SV_Position;
@@ -273,9 +273,9 @@ float4 main(Varyings input) : SV_Target {
 }
 ",
     ],
-};
+});
 
-pub(crate) const HILLSHADE_PREPARE: HlslSource = HlslSource {
+pub(crate) const HILLSHADE_PREPARE: HlslSource = mln_gfx::minify_hlsl_source!(HlslSource {
     shared: r"
 struct Varyings {
     float4 position : SV_Position;
@@ -358,14 +358,15 @@ float4 main(Varyings input) : SV_Target {
         1.0), 0.0, 1.0);
 }
 "],
-};
+});
 
-pub(crate) const TERRAIN_HILLSHADE: HlslSource = mln_engine::shaders::terrain::hlsl::surface!(
-    r"
+pub(crate) const TERRAIN_HILLSHADE: HlslSource =
+    mln_gfx::minify_hlsl_source!(mln_engine::shaders::terrain::hlsl::surface!(
+        r"
     float3 stretch_cap : TEXCOORD3;
     float4 neighbors : TEXCOORD4;
 ",
-    r"
+        r"
     float2 f0 = lightVector[ubo_index].ground_frames[0].zw;
     float2 f1 = lightVector[ubo_index].ground_frames[1].zw;
     float2 f2 = lightVector[ubo_index].ground_frames[2].zw;
@@ -383,8 +384,8 @@ pub(crate) const TERRAIN_HILLSHADE: HlslSource = mln_engine::shaders::terrain::h
         tile_pos * above_coords.x + above_coords.yz
     );
 ",
-    hillshade_shading!(specialize_standard),
-    r"
+        hillshade_shading!(specialize_standard),
+        r"
     float4 color = drape_texture.Sample(drape_sampler, input.drape_pos);
     float4 below = (float4)0.0;
     if (props.has_below != 0) {
@@ -408,4 +409,4 @@ pub(crate) const TERRAIN_HILLSHADE: HlslSource = mln_engine::shaders::terrain::h
         shaded = above + shaded * (1.0 - above.a);
     }
 "
-);
+    ));

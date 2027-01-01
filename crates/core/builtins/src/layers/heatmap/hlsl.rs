@@ -74,7 +74,7 @@ Varyings main(VertexInput input) {
 }
 ";
 
-pub(crate) const HEATMAP: HlslSource = HlslSource {
+pub(crate) const HEATMAP: HlslSource = mln_gfx::minify_hlsl_source!(HlslSource {
     shared: r"
 struct Varyings {
     float4 position : SV_Position;
@@ -108,15 +108,15 @@ float4 main(Varyings input) : SV_Target {
     return float4(val, 0.0, 0.0, 0.0);
 }
 "],
-};
+});
 
-pub(crate) const HEATMAP_GRID: HlslSource = HlslSource {
+pub(crate) const HEATMAP_GRID: HlslSource = mln_gfx::minify_hlsl_source!(HlslSource {
     shared: HEATMAP.shared,
     vertex: &["float2 extrusion(VertexInput input) { return input.a_extrude; }", VERTEX],
     fragment: HEATMAP.fragment,
-};
+});
 
-pub(crate) const HEATMAP_TEXTURE: HlslSource = HlslSource {
+pub(crate) const HEATMAP_TEXTURE: HlslSource = mln_gfx::minify_hlsl_source!(HlslSource {
     shared: r"
 struct Varyings {
     float4 position : SV_Position;
@@ -181,9 +181,9 @@ float4 main(Varyings input) : SV_Target {
 }
 ",
     ],
-};
+});
 
-pub(crate) const HEATMAP_SHAPE: HlslSource = HlslSource {
+pub(crate) const HEATMAP_SHAPE: HlslSource = mln_gfx::minify_hlsl_source!(HlslSource {
     shared: r"
 struct Varyings {
     float4 position : SV_Position;
@@ -390,4 +390,4 @@ float4 main(
     return float4(0.0, whole, density - whole, 0.0);
 }
 "],
-};
+});

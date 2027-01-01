@@ -189,17 +189,116 @@ macro_rules! glsl_es_source {
     }};
 }
 
+/// Minifies an MSL snippet at compile time when the `msl` feature and
+/// [`shaders::minify::ENABLED`] are on, returns it verbatim in debug builds
+/// with `msl` enabled, or yields `""` when `msl` is disabled.
+#[macro_export]
+#[doc(hidden)]
+macro_rules! minify_msl {
+    ($source:expr) => {{
+        const __RAW: &str = $source;
+        const __MINIFY: bool = $crate::shaders::source::Sources::MSL_ENABLED && $crate::shaders::minify::ENABLED;
+        const __LEN: usize = if __MINIFY { $crate::shaders::minify::minified_len(__RAW, false) } else { 0 };
+        const __BYTES: [u8; __LEN] =
+            if __MINIFY { $crate::shaders::minify::minify_bytes(__RAW, false) } else { [0; __LEN] };
+        if __MINIFY {
+            $crate::shaders::minify::from_utf8(&__BYTES)
+        } else if $crate::shaders::source::Sources::MSL_ENABLED {
+            __RAW
+        } else {
+            ""
+        }
+    }};
+}
+
+/// Minifies an [`shaders::source::MslSource`] at compile time when the `msl`
+/// feature and [`shaders::minify::ENABLED`] are on.
+#[macro_export]
+#[doc(hidden)]
+macro_rules! minify_msl_source {
+    ($source:expr) => {{
+        const __SRC: &$crate::shaders::source::MslSource = &$source;
+        $crate::shaders::source::MslSource {
+            vertex_main_function: __SRC.vertex_main_function,
+            fragment_main_function: __SRC.fragment_main_function,
+            source: $crate::minify_msl!(__SRC.source),
+            fast_math: __SRC.fast_math,
+        }
+    }};
+}
+
+/// Minifies an HLSL snippet at compile time when the `hlsl` feature and
+/// [`shaders::minify::ENABLED`] are on, returns it verbatim in debug builds
+/// with `hlsl` enabled, or yields `""` when `hlsl` is disabled.
+#[macro_export]
+#[doc(hidden)]
+macro_rules! minify_hlsl {
+    ($source:expr) => {{
+        const __RAW: &str = $source;
+        const __MINIFY: bool = $crate::shaders::source::Sources::HLSL_ENABLED && $crate::shaders::minify::ENABLED;
+        const __LEN: usize = if __MINIFY { $crate::shaders::minify::minified_len(__RAW, false) } else { 0 };
+        const __BYTES: [u8; __LEN] =
+            if __MINIFY { $crate::shaders::minify::minify_bytes(__RAW, false) } else { [0; __LEN] };
+        if __MINIFY {
+            $crate::shaders::minify::from_utf8(&__BYTES)
+        } else if $crate::shaders::source::Sources::HLSL_ENABLED {
+            __RAW
+        } else {
+            ""
+        }
+    }};
+}
+
+/// Minifies an [`shaders::source::HlslSource`] at compile time when the `hlsl`
+/// feature and [`shaders::minify::ENABLED`] are on, folding each stage's
+/// sections into a single minified slice entry.
+#[macro_export]
+#[doc(hidden)]
+macro_rules! minify_hlsl_source {
+    ($source:expr) => {{
+        const __SRC: &$crate::shaders::source::HlslSource = &$source;
+        const __MINIFY: bool = $crate::shaders::source::Sources::HLSL_ENABLED && $crate::shaders::minify::ENABLED;
+        const __V_LEN: usize =
+            if __MINIFY { $crate::shaders::minify::minified_sections_len(__SRC.vertex, false) } else { 0 };
+        const __V_BYTES: [u8; __V_LEN] =
+            if __MINIFY { $crate::shaders::minify::minify_sections_bytes(__SRC.vertex, false) } else { [0; __V_LEN] };
+        const __V_SLICE: &[&str] = &[$crate::shaders::minify::from_utf8(&__V_BYTES)];
+        const __F_LEN: usize =
+            if __MINIFY { $crate::shaders::minify::minified_sections_len(__SRC.fragment, false) } else { 0 };
+        const __F_BYTES: [u8; __F_LEN] =
+            if __MINIFY { $crate::shaders::minify::minify_sections_bytes(__SRC.fragment, false) } else { [0; __F_LEN] };
+        const __F_SLICE: &[&str] = &[$crate::shaders::minify::from_utf8(&__F_BYTES)];
+        $crate::shaders::source::HlslSource {
+            shared: $crate::minify_hlsl!(__SRC.shared),
+            vertex: if __MINIFY {
+                if __SRC.vertex.is_empty() { &[] } else { __V_SLICE }
+            } else if $crate::shaders::source::Sources::HLSL_ENABLED {
+                __SRC.vertex
+            } else {
+                &[]
+            },
+            fragment: if __MINIFY {
+                if __SRC.fragment.is_empty() { &[] } else { __F_SLICE }
+            } else if $crate::shaders::source::Sources::HLSL_ENABLED {
+                __SRC.fragment
+            } else {
+                &[]
+            },
+        }
+    }};
+}
+
 /// Builds a [`shaders::source::VertexPrelude`] with compile-time minified
-/// `wgsl` and `glsl_es` stages, leaving `glsl` untouched for offline Vulkan
-/// SPIR-V generation.
+/// `wgsl`, `msl`, `hlsl`, and `glsl_es` stages, leaving `glsl` untouched for
+/// offline Vulkan SPIR-V generation.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! vertex_prelude {
     ($wgsl:expr, $msl:expr, $hlsl:expr, $glsl:expr) => {
         $crate::shaders::source::VertexPrelude {
             wgsl: $crate::minify_wgsl!($wgsl),
-            msl: if $crate::shaders::source::Sources::MSL_ENABLED { $msl } else { "" },
-            hlsl: if $crate::shaders::source::Sources::HLSL_ENABLED { $hlsl } else { "" },
+            msl: $crate::minify_msl!($msl),
+            hlsl: $crate::minify_hlsl!($hlsl),
             glsl: if $crate::shaders::source::Sources::GLSL_ENABLED { $glsl } else { "" },
             glsl_es: $crate::minify_glsl_es!($glsl),
         }

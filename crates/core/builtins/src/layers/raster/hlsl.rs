@@ -1,6 +1,6 @@
 use mln_gfx::shaders::source::HlslSource;
 
-pub(crate) const RASTER: HlslSource = HlslSource {
+pub(crate) const RASTER: HlslSource = mln_gfx::minify_hlsl_source!(HlslSource {
     shared: r"
 struct Varyings {
     float4 position : SV_Position;
@@ -104,4 +104,4 @@ float4 main(Varyings input) : SV_Target {
     return mln_fog(mln_light(out_color, ndotl, props.lighting_mix), input.position);
 }
 "],
-};
+});

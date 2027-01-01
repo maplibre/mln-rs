@@ -1,6 +1,6 @@
 use mln_gfx::shaders::source::HlslSource;
 
-pub(crate) const CLIPPING_MASK: HlslSource = HlslSource {
+pub(crate) const CLIPPING_MASK: HlslSource = mln_gfx::minify_hlsl_source!(HlslSource {
     shared: r"
 struct Varyings {
     float4 position : SV_Position;
@@ -18,9 +18,9 @@ float4 main(Varyings input) : SV_Target {
     return (float4)1.0;
 }
 "],
-};
+});
 
-pub(crate) const GLOBE_DEPTH: HlslSource = HlslSource {
+pub(crate) const GLOBE_DEPTH: HlslSource = mln_gfx::minify_hlsl_source!(HlslSource {
     shared: CLIPPING_MASK.shared,
     vertex: &[r"
 Varyings main(VertexInput input) {
@@ -34,9 +34,9 @@ float4 main(Varyings input) : SV_Target {
     return (float4)0.0;
 }
 "],
-};
+});
 
-pub(crate) const SKY: HlslSource = HlslSource {
+pub(crate) const SKY: HlslSource = mln_gfx::minify_hlsl_source!(HlslSource {
     shared: r"
 struct Varyings {
     float4 position : SV_Position;
@@ -92,9 +92,9 @@ float4 main(Varyings input) : SV_Target {
     return color * lerp(1.0, opacity, sky.sky_blend);
 }
 "],
-};
+});
 
-pub(crate) const ATMOSPHERE: HlslSource = HlslSource {
+pub(crate) const ATMOSPHERE: HlslSource = mln_gfx::minify_hlsl_source!(HlslSource {
     shared: r"
 struct Varyings {
     float4 position : SV_Position;
@@ -246,9 +246,9 @@ float4 main(Varyings input) : SV_Target {
     return float4(rgb, alpha);
 }
 "],
-};
+});
 
-pub(crate) const LAYER_COMPOSITE: HlslSource = HlslSource {
+pub(crate) const LAYER_COMPOSITE: HlslSource = mln_gfx::minify_hlsl_source!(HlslSource {
     shared: GLOBE_DEPTH.shared,
     vertex: &[r"
 Varyings main(VertexInput input) {
@@ -352,9 +352,9 @@ float4 main(Varyings input) : SV_Target {
     return fragColor;
 }
 "],
-};
+});
 
-pub(crate) const VIDEO_FRAME: HlslSource = HlslSource {
+pub(crate) const VIDEO_FRAME: HlslSource = mln_gfx::minify_hlsl_source!(HlslSource {
     shared: CLIPPING_MASK.shared,
     vertex: &[r"
 Varyings main(VertexInput input) {
@@ -385,4 +385,4 @@ float4 main(Varyings input) : SV_Target {
 #endif
 }
 "],
-};
+});

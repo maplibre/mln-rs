@@ -225,9 +225,9 @@ float4 main(Varyings input) : SV_Target {
 }
 
 /// Shared grid projection and varyings for terrain surface programs.
-pub const TERRAIN: HlslSource = terrain_hlsl_surface!();
+pub const TERRAIN: HlslSource = mln_gfx::minify_hlsl_source!(terrain_hlsl_surface!());
 
-pub(crate) const TERRAIN_DEPTH: HlslSource = HlslSource {
+pub(crate) const TERRAIN_DEPTH: HlslSource = mln_gfx::minify_hlsl_source!(HlslSource {
     shared: r"
 struct Varyings {
     float4 position : SV_Position;
@@ -257,4 +257,4 @@ float4 main(Varyings input) : SV_Target {
     return float4(bytes) / 255.0;
 }
 "],
-};
+});

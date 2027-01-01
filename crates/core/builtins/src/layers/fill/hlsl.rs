@@ -246,7 +246,7 @@ float4 main(Varyings input) : SV_Target {
     };
 }
 
-pub(crate) const FILL: HlslSource = HlslSource {
+pub(crate) const FILL: HlslSource = mln_gfx::minify_hlsl_source!(HlslSource {
     shared: r"
 struct Varyings {
     float4 position : SV_Position;
@@ -309,9 +309,9 @@ float4 main(Varyings input) : SV_Target {
     return mln_fog(mln_light(color * opacity, ndotl, props.lighting_mix), input.position);
 }
 "],
-};
+});
 
-pub(crate) const FILL_OUTLINE: HlslSource = HlslSource {
+pub(crate) const FILL_OUTLINE: HlslSource = mln_gfx::minify_hlsl_source!(HlslSource {
     shared: r"
 struct Varyings {
     float4 position : SV_Position;
@@ -380,16 +380,16 @@ float4 main(Varyings input) : SV_Target {
     return mln_fog(mln_light(color * (alpha * opacity), ndotl, props.lighting_mix), input.position);
 }
 "],
-};
+});
 
-pub(crate) const FILL_PATTERN: HlslSource = fill_pattern_shader!(
+pub(crate) const FILL_PATTERN: HlslSource = mln_gfx::minify_hlsl_source!(fill_pattern_shader!(
     shared: pattern_varyings!(),
     vertex_outline: "",
     fragment_alpha: "",
     alpha_mul: "",
-);
+));
 
-pub(crate) const FILL_OUTLINE_PATTERN: HlslSource = fill_pattern_shader!(
+pub(crate) const FILL_OUTLINE_PATTERN: HlslSource = mln_gfx::minify_hlsl_source!(fill_pattern_shader!(
     shared: pattern_varyings!("    float2 pos : TEXCOORD6;\n"),
     vertex_outline: r"    // Pixel coordinates start at the top left.
     output.pos = (float2(1.0, -1.0) * output.position.xy / output.position.w + 1.0) / 2.0 * paintParams.world_size;
@@ -399,9 +399,9 @@ pub(crate) const FILL_OUTLINE_PATTERN: HlslSource = fill_pattern_shader!(
     float alpha = 1.0 - smoothstep(0.0, 1.0, dist);
 ",
     alpha_mul: " * alpha",
-);
+));
 
-pub(crate) const FILL_OUTLINE_INSTANCED: HlslSource = HlslSource {
+pub(crate) const FILL_OUTLINE_INSTANCED: HlslSource = mln_gfx::minify_hlsl_source!(HlslSource {
     shared: FILL_OUTLINE.shared,
     vertex: &[
         OUTLINE_CORNER,
@@ -446,9 +446,9 @@ Varyings main(VertexInput input) {
 ",
     ],
     fragment: FILL_OUTLINE.fragment,
-};
+});
 
-pub(crate) const FILL_OUTLINE_PULLED: HlslSource = HlslSource {
+pub(crate) const FILL_OUTLINE_PULLED: HlslSource = mln_gfx::minify_hlsl_source!(HlslSource {
     shared: FILL_OUTLINE_INSTANCED.shared,
     vertex: &[
         r"
@@ -499,9 +499,9 @@ Varyings main(uint vertex_id : SV_VertexID, uint instance_id : SV_InstanceID) {
 ",
     ],
     fragment: FILL_OUTLINE_INSTANCED.fragment,
-};
+});
 
-pub(crate) const FILL_OUTLINE_PATTERN_INSTANCED: HlslSource = HlslSource {
+pub(crate) const FILL_OUTLINE_PATTERN_INSTANCED: HlslSource = mln_gfx::minify_hlsl_source!(HlslSource {
     shared: FILL_OUTLINE_PATTERN.shared,
     vertex: &[
         HLSL_PATTERN_POS,
@@ -545,4 +545,4 @@ Varyings main(VertexInput input) {
         ),
     ],
     fragment: FILL_OUTLINE_PATTERN.fragment,
-};
+});

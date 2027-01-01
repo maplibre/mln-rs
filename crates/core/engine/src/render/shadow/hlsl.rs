@@ -40,7 +40,7 @@ float3 shadow_coord_3d(
 
 pub const SHADOW_SAMPLE: &str = mln_plugin::shadow_sample_hlsl_body!();
 
-pub(crate) const GROUND_SHADOW: HlslSource = HlslSource {
+pub(crate) const GROUND_SHADOW: HlslSource = mln_gfx::minify_hlsl_source!(HlslSource {
     shared: r"
 struct Varyings {
     float4 position : SV_Position;
@@ -89,4 +89,4 @@ float4 main(Varyings input) : SV_Target {
 }
 ",
     ],
-};
+});

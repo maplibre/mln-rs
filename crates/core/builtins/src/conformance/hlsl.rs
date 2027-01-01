@@ -1,7 +1,7 @@
 use mln_engine::shaders::terrain::hlsl::GROUND_HEIGHT;
 use mln_gfx::shaders::source::HlslSource;
 
-pub(crate) const VERTEX_TEXEL: HlslSource = HlslSource {
+pub(crate) const VERTEX_TEXEL: HlslSource = mln_gfx::minify_hlsl_source!(HlslSource {
     shared: r"
 struct Varyings {
     float4 position : SV_Position;
@@ -21,9 +21,9 @@ float4 main(Varyings input) : SV_Target {
     return input.color;
 }
 "],
-};
+});
 
-pub(crate) const TERRAIN_PROBE: HlslSource = HlslSource {
+pub(crate) const TERRAIN_PROBE: HlslSource = mln_gfx::minify_hlsl_source!(HlslSource {
     shared: r"
 struct Varyings {
     float4 position : SV_Position;
@@ -49,9 +49,9 @@ float4 main(Varyings input) : SV_Target {
     return float4(bytes) / 255.0;
 }
 "],
-};
+});
 
-pub(crate) const DEPTH_COMPARE: HlslSource = HlslSource {
+pub(crate) const DEPTH_COMPARE: HlslSource = mln_gfx::minify_hlsl_source!(HlslSource {
     shared: r"
 struct Varyings {
     float4 position : SV_Position;
@@ -72,4 +72,4 @@ float4 main(Varyings input) : SV_Target {
     return float4(lit, lit, lit, 1.0);
 }
 "],
-};
+});

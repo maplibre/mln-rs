@@ -478,8 +478,8 @@ mod tests {
     }
 
     #[test]
-    fn every_program_minifies_its_wgsl_and_glsl_es_sources() {
-        use mln_gfx::shaders::minify::minified_len;
+    fn every_program_minifies_its_shader_sources() {
+        use mln_gfx::shaders::minify::{minified_len, minified_sections_len};
 
         assert_eq!(minified_len(mln_gfx::webgpu::PRELUDE, true), mln_gfx::webgpu::PRELUDE.len(), "webgpu::PRELUDE");
         assert_eq!(
@@ -501,6 +501,8 @@ mod tests {
                 "{} vertex_prelude.glsl_es",
                 program.name
             );
+            assert_eq!(minified_len(helpers.msl, false), helpers.msl.len(), "{} vertex_prelude.msl", program.name);
+            assert_eq!(minified_len(helpers.hlsl, false), helpers.hlsl.len(), "{} vertex_prelude.hlsl", program.name);
             if let Some(wgsl) = program.sources.wgsl {
                 for (stage, text) in [("prelude", wgsl.prelude), ("vertex", wgsl.vertex), ("fragment", wgsl.fragment)] {
                     if let Some(text) = text {
@@ -519,6 +521,24 @@ mod tests {
                     minified_len(glsl_es.fragment, false),
                     glsl_es.fragment.len(),
                     "{} glsl_es.fragment",
+                    program.name
+                );
+            }
+            if let Some(msl) = program.sources.msl {
+                assert_eq!(minified_len(msl.source, false), msl.source.len(), "{} msl.source", program.name);
+            }
+            if let Some(hlsl) = program.sources.hlsl {
+                assert_eq!(minified_len(hlsl.shared, false), hlsl.shared.len(), "{} hlsl.shared", program.name);
+                assert_eq!(
+                    minified_sections_len(hlsl.vertex, false),
+                    hlsl.vertex.iter().map(|s| s.len()).sum::<usize>(),
+                    "{} hlsl.vertex",
+                    program.name
+                );
+                assert_eq!(
+                    minified_sections_len(hlsl.fragment, false),
+                    hlsl.fragment.iter().map(|s| s.len()).sum::<usize>(),
+                    "{} hlsl.fragment",
                     program.name
                 );
             }

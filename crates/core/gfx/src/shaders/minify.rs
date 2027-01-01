@@ -1,16 +1,16 @@
-//! Compile-time WGSL and GLSL ES shader minification.
+//! Compile-time shader minification for WGSL, GLSL ES, MSL, and HLSL.
 //!
 //! Strips comments and redundant whitespace at compile time while keeping
 //! preprocessor directives (`#ifdef`, `#ifndef`, `#if`, `#elif`, `#else`,
-//! `#endif`, `#define`, `#extension`, …) on their own lines and preserving
-//! token boundaries. Identifiers are left intact: per-shader renaming breaks
-//! cross-shader Brotli matches across variants and layers, and keeping names
-//! preserves readable GPU driver diagnostics.
+//! `#endif`, `#define`, `#include`, `#extension`, `#pragma`, …) on their own
+//! lines and preserving token boundaries. Identifiers are left intact:
+//! per-shader renaming breaks cross-shader Brotli matches across variants and
+//! layers, and keeping names preserves readable GPU driver diagnostics.
 
-/// Whether this build minifies WGSL and GLSL ES shaders at compile time:
-/// always on in release builds (`!debug_assertions`), and opt-in for debug
-/// builds via the `minify-shaders` feature so shader test suites exercise the
-/// minified output while local debug builds keep readable shader sources.
+/// Whether this build minifies shaders at compile time: always on in release
+/// builds (`!debug_assertions`), and opt-in for debug builds via the
+/// `minify-shaders` feature so shader test suites exercise the minified output
+/// while local debug builds keep readable shader sources.
 pub const ENABLED: bool = !cfg!(debug_assertions) || cfg!(feature = "minify-shaders");
 
 /// Whether `b` can appear in a WGSL or GLSL identifier or numeric token.
@@ -27,7 +27,7 @@ const fn is_space(b: u8) -> bool {
 }
 
 /// Whether dropping whitespace between `prev` and `next` outside preprocessor
-/// directives could merge two tokens in WGSL or GLSL.
+/// directives could merge two tokens in WGSL, GLSL, MSL, or HLSL.
 const fn needs_space(prev: u8, next: u8) -> bool {
     if is_ident_byte(prev) && is_ident_byte(next) {
         return true;
@@ -46,16 +46,18 @@ const fn needs_space(prev: u8, next: u8) -> bool {
             | (b'&', b'&')
             | (b'|', b'|')
             | (b'#', b'#')
+            | (b':', b':')
             | (b'+' | b'-' | b'*' | b'/' | b'%' | b'<' | b'>' | b'=' | b'!' | b'&' | b'|' | b'^', b'=')
     )
 }
 
-const fn minify_impl<const N: usize, const WRITE: bool>(src: &[u8], nested_block_comments: bool) -> (usize, [u8; N]) {
+const fn minify_sections_impl<const N: usize, const WRITE: bool>(
+    sections: &[&str],
+    nested_block_comments: bool,
+) -> (usize, [u8; N]) {
     let mut out = [0u8; N];
     let mut out_len = 0usize;
     let mut last = 0u8;
-    let mut i = 0usize;
-    let len = src.len();
     let mut at_line_start = true;
     let mut in_directive = false;
     let mut pending_space = false;
@@ -70,121 +72,140 @@ const fn minify_impl<const N: usize, const WRITE: bool>(src: &[u8], nested_block
         }};
     }
 
-    while i < len {
-        let b = src[i];
+    let mut sec = 0usize;
+    while sec < sections.len() {
+        let src = sections[sec].as_bytes();
+        let len = src.len();
+        let mut i = 0usize;
 
-        // Line comment: skip until (but not including) '\n'.
-        if b == b'/' && i + 1 < len && src[i + 1] == b'/' {
-            i += 2;
-            while i < len && src[i] != b'\n' {
-                i += 1;
-            }
-            continue;
-        }
+        while i < len {
+            let b = src[i];
 
-        // Block comment: nested in WGSL, flat in GLSL.
-        if b == b'/' && i + 1 < len && src[i + 1] == b'*' {
-            i += 2;
-            let mut depth = 1usize;
-            while i < len && depth > 0 {
-                if nested_block_comments && src[i] == b'/' && i + 1 < len && src[i + 1] == b'*' {
-                    depth += 1;
-                    i += 2;
-                } else if src[i] == b'*' && i + 1 < len && src[i + 1] == b'/' {
-                    depth -= 1;
-                    i += 2;
-                } else {
-                    if src[i] == b'\n' && !in_directive {
-                        at_line_start = true;
-                    }
+            // Line comment: skip until (but not including) '\n'.
+            if b == b'/' && i + 1 < len && src[i + 1] == b'/' {
+                i += 2;
+                while i < len && src[i] != b'\n' {
                     i += 1;
                 }
+                continue;
             }
-            pending_space = true;
-            continue;
-        }
 
-        if in_directive {
-            if b == b'\\' {
-                if i + 1 < len && src[i + 1] == b'\n' {
-                    if pending_space && last != b'#' && last != b'\n' {
-                        push!(b' ');
+            // Block comment: nested in WGSL, flat in GLSL/MSL/HLSL.
+            if b == b'/' && i + 1 < len && src[i + 1] == b'*' {
+                i += 2;
+                let mut depth = 1usize;
+                while i < len && depth > 0 {
+                    if nested_block_comments && src[i] == b'/' && i + 1 < len && src[i + 1] == b'*' {
+                        depth += 1;
+                        i += 2;
+                    } else if src[i] == b'*' && i + 1 < len && src[i + 1] == b'/' {
+                        depth -= 1;
+                        i += 2;
+                    } else {
+                        if src[i] == b'\n' && !in_directive {
+                            at_line_start = true;
+                        }
+                        i += 1;
                     }
-                    push!(b'\\');
-                    push!(b'\n');
-                    last = b'\n';
-                    pending_space = false;
-                    i += 2;
-                    continue;
                 }
-                if i + 2 < len && src[i + 1] == b'\r' && src[i + 2] == b'\n' {
-                    if pending_space && last != b'#' && last != b'\n' {
-                        push!(b' ');
-                    }
-                    push!(b'\\');
-                    push!(b'\n');
-                    last = b'\n';
-                    pending_space = false;
-                    i += 3;
-                    continue;
-                }
+                pending_space = true;
+                continue;
             }
-            if b == b'\n' {
-                push!(b'\n');
-                last = b'\n';
-                in_directive = false;
-                at_line_start = true;
+
+            if in_directive {
+                if b == b'\\' {
+                    if i + 1 < len && src[i + 1] == b'\n' {
+                        if pending_space && last != b'#' && last != b'\n' {
+                            push!(b' ');
+                        }
+                        push!(b'\\');
+                        push!(b'\n');
+                        last = b'\n';
+                        pending_space = false;
+                        i += 2;
+                        continue;
+                    }
+                    if i + 2 < len && src[i + 1] == b'\r' && src[i + 2] == b'\n' {
+                        if pending_space && last != b'#' && last != b'\n' {
+                            push!(b' ');
+                        }
+                        push!(b'\\');
+                        push!(b'\n');
+                        last = b'\n';
+                        pending_space = false;
+                        i += 3;
+                        continue;
+                    }
+                }
+                if b == b'\n' {
+                    push!(b'\n');
+                    last = b'\n';
+                    in_directive = false;
+                    at_line_start = true;
+                    pending_space = false;
+                    i += 1;
+                    continue;
+                }
+                if is_horizontal_space(b) {
+                    pending_space = true;
+                    i += 1;
+                    continue;
+                }
+                if pending_space && last != b'#' && last != b'\n' {
+                    push!(b' ');
+                }
                 pending_space = false;
+                push!(b);
+                last = b;
                 i += 1;
                 continue;
             }
-            if is_horizontal_space(b) {
+
+            if is_space(b) {
+                if b == b'\n' {
+                    at_line_start = true;
+                }
                 pending_space = true;
                 i += 1;
                 continue;
             }
-            if pending_space && last != b'#' && last != b'\n' {
-                push!(b' ');
+
+            if at_line_start && b == b'#' {
+                if out_len > 0 && last != b'\n' {
+                    push!(b'\n');
+                }
+                push!(b'#');
+                last = b'#';
+                in_directive = true;
+                at_line_start = false;
+                pending_space = false;
+                i += 1;
+                continue;
             }
-            pending_space = false;
+
+            at_line_start = false;
+            if pending_space {
+                if out_len > 0 && last != b'\n' && needs_space(last, b) {
+                    push!(b' ');
+                }
+                pending_space = false;
+            }
             push!(b);
             last = b;
             i += 1;
-            continue;
         }
 
-        if is_space(b) {
-            if b == b'\n' {
-                at_line_start = true;
-            }
+        // Logical newline boundary between sections (matching `hlsl::compose`).
+        if in_directive {
+            push!(b'\n');
+            last = b'\n';
+            in_directive = false;
+            pending_space = false;
+        } else {
             pending_space = true;
-            i += 1;
-            continue;
         }
-
-        if at_line_start && b == b'#' {
-            if out_len > 0 && last != b'\n' {
-                push!(b'\n');
-            }
-            push!(b'#');
-            last = b'#';
-            in_directive = true;
-            at_line_start = false;
-            pending_space = false;
-            i += 1;
-            continue;
-        }
-
-        at_line_start = false;
-        if pending_space {
-            if out_len > 0 && last != b'\n' && needs_space(last, b) {
-                push!(b' ');
-            }
-            pending_space = false;
-        }
-        push!(b);
-        last = b;
-        i += 1;
+        at_line_start = true;
+        sec += 1;
     }
 
     if out_len > 0 && last != b'\n' {
@@ -197,13 +218,26 @@ const fn minify_impl<const N: usize, const WRITE: bool>(src: &[u8], nested_block
 /// Byte length of `source` after minification.
 #[must_use]
 pub const fn minified_len(source: &str, nested_block_comments: bool) -> usize {
-    minify_impl::<0, false>(source.as_bytes(), nested_block_comments).0
+    minify_sections_impl::<0, false>(&[source], nested_block_comments).0
 }
 
 /// Minified bytes of `source`, sized to [`minified_len`].
 #[must_use]
 pub const fn minify_bytes<const N: usize>(source: &str, nested_block_comments: bool) -> [u8; N] {
-    minify_impl::<N, true>(source.as_bytes(), nested_block_comments).1
+    minify_sections_impl::<N, true>(&[source], nested_block_comments).1
+}
+
+/// Byte length of `sections` joined by newlines and minified.
+#[must_use]
+pub const fn minified_sections_len(sections: &[&str], nested_block_comments: bool) -> usize {
+    minify_sections_impl::<0, false>(sections, nested_block_comments).0
+}
+
+/// Minified bytes of `sections` joined by newlines, sized to
+/// [`minified_sections_len`].
+#[must_use]
+pub const fn minify_sections_bytes<const N: usize>(sections: &[&str], nested_block_comments: bool) -> [u8; N] {
+    minify_sections_impl::<N, true>(sections, nested_block_comments).1
 }
 
 /// Reinterprets minified UTF-8 bytes as `&str`.
@@ -297,5 +331,21 @@ struct Out {
     #[test]
     fn glsl_block_comments_do_not_nest() {
         assert_eq!(minify("/* a /* b */ int x = 1;", false), "int x=1;\n");
+    }
+
+    #[test]
+    fn preserves_msl_and_hlsl_syntax_and_multi_section_boundaries() {
+        assert_eq!(minify("a : : b", false), "a: :b\n");
+        let msl = "#include <metal_stdlib>\nusing namespace metal;\nvertex float4 v(float2 p [[attribute(0)]]) {\n    return float4(metal::floor(p), 0.0, 1.0);\n}\n";
+        assert_eq!(
+            minify(msl, false),
+            "#include <metal_stdlib>\nusing namespace metal;vertex float4 v(float2 p[[attribute(0)]]){return float4(metal::floor(p),0.0,1.0);}\n"
+        );
+        let sections =
+            ["#define A 1", "float f(float x) { return x + A; }", "#ifdef B\nfloat g() { return 0.0; }\n#endif"];
+        let len = minified_sections_len(&sections, false);
+        let bytes = minify_sections_bytes::<4096>(&sections, false);
+        let out = core::str::from_utf8(&bytes[..len]).expect("valid utf8");
+        assert_eq!(out, "#define A 1\nfloat f(float x){return x+A;}\n#ifdef B\nfloat g(){return 0.0;}\n#endif\n");
     }
 }

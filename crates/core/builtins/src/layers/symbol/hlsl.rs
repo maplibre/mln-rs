@@ -345,7 +345,7 @@ float4 main(Varyings input) : SV_Target {
     };
 }
 
-pub(crate) const SYMBOL_ICON: HlslSource = HlslSource {
+pub(crate) const SYMBOL_ICON: HlslSource = mln_gfx::minify_hlsl_source!(HlslSource {
     shared: r"
 struct Varyings {
     float4 position : SV_Position;
@@ -389,9 +389,9 @@ float4 main(Varyings input) : SV_Target {
     return mln_fog_at(mln_light(texture_texture.Sample(texture_sampler, atlas_pos(input.tex_origin, input.tex)) * opacity, ndotl, props.lighting_mix), input.anchor_inv_w, input.position.xy);
 }
 "],
-};
+});
 
-pub(crate) const SYMBOL_SDF: HlslSource = HlslSource {
+pub(crate) const SYMBOL_SDF: HlslSource = mln_gfx::minify_hlsl_source!(HlslSource {
     shared: symbol_sdf_varyings!(),
     vertex: &[
         UNPACK_OPACITY,
@@ -410,7 +410,7 @@ pub(crate) const SYMBOL_SDF: HlslSource = HlslSource {
         r"    float4 texel = texture_texture.Sample(texture_sampler, uv);
     float dist = is_text ? texel.r : texel.a;"
     )],
-};
+});
 
 macro_rules! text_and_icon_cull {
     () => {
@@ -482,7 +482,7 @@ macro_rules! text_and_icon_branch {
     };
 }
 
-pub(crate) const SYMBOL_TEXT_AND_ICON: HlslSource = HlslSource {
+pub(crate) const SYMBOL_TEXT_AND_ICON: HlslSource = mln_gfx::minify_hlsl_source!(HlslSource {
     shared: concat!(
         r"float4 linear_paint(float4 color) {
     float3 fg = float4(color).rgb / max(float(color.a), 0.000001);
@@ -527,4 +527,4 @@ pub(crate) const SYMBOL_TEXT_AND_ICON: HlslSource = HlslSource {
         text_and_icon_branch!(),
         "    float dist = input.plane_step > 0.0 ? texture_icon_texture.SampleLevel(texture_icon_sampler, uv, 0.0).a : texture_texture.SampleLevel(texture_sampler, uv, 0.0).r;"
     )],
-};
+});

@@ -340,8 +340,8 @@ float4 main(Varyings input) : SV_Target {",
     };
 }
 
-pub(crate) const LINE: HlslSource = line_source!(Map);
-pub(crate) const LINE_VIEWPORT: HlslSource = line_source!(Viewport);
+pub(crate) const LINE: HlslSource = mln_gfx::minify_hlsl_source!(line_source!(Map));
+pub(crate) const LINE_VIEWPORT: HlslSource = mln_gfx::minify_hlsl_source!(line_source!(Viewport));
 
 const LINE_PHASE: &str = r"
 // Each block holds 256 * 256 tile units. Reduce between multiplies
@@ -548,8 +548,8 @@ float4 main(Varyings input) : SV_Target {",
     };
 }
 
-pub(crate) const LINE_PATTERN: HlslSource = line_pattern_source!(Map);
-pub(crate) const LINE_PATTERN_VIEWPORT: HlslSource = line_pattern_source!(Viewport);
+pub(crate) const LINE_PATTERN: HlslSource = mln_gfx::minify_hlsl_source!(line_pattern_source!(Map));
+pub(crate) const LINE_PATTERN_VIEWPORT: HlslSource = mln_gfx::minify_hlsl_source!(line_pattern_source!(Viewport));
 
 macro_rules! line_sdf_source {
     ($kind:ident) => {
@@ -737,5 +737,5 @@ float4 main(Varyings input) : SV_Target {",
     };
 }
 
-pub(crate) const LINE_SDF: HlslSource = line_sdf_source!(Map);
-pub(crate) const LINE_SDF_VIEWPORT: HlslSource = line_sdf_source!(Viewport);
+pub(crate) const LINE_SDF: HlslSource = mln_gfx::minify_hlsl_source!(line_sdf_source!(Map));
+pub(crate) const LINE_SDF_VIEWPORT: HlslSource = mln_gfx::minify_hlsl_source!(line_sdf_source!(Viewport));

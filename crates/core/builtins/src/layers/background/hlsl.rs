@@ -2,7 +2,7 @@ use mln_gfx::shaders::source::HlslSource;
 
 use crate::layers::pattern::HLSL_PATTERN_POS;
 
-pub(crate) const BACKGROUND: HlslSource = HlslSource {
+pub(crate) const BACKGROUND: HlslSource = mln_gfx::minify_hlsl_source!(HlslSource {
     shared: r"
 struct Varyings {
     float4 position : SV_Position;
@@ -31,9 +31,9 @@ float4 main(Varyings input) : SV_Target {
     return mln_fog(mln_light(props.color * props.opacity, ndotl, props.lighting_mix), input.position);
 }
 "],
-};
+});
 
-pub(crate) const BACKGROUND_PATTERN: HlslSource = HlslSource {
+pub(crate) const BACKGROUND_PATTERN: HlslSource = mln_gfx::minify_hlsl_source!(HlslSource {
     shared: r"
 struct Varyings {
     float4 position : SV_Position;
@@ -92,4 +92,4 @@ float4 main(Varyings input) : SV_Target {
     return mln_fog(mln_light(lerp(color1, color2, props.mix) * props.opacity, ndotl, props.lighting_mix), input.position);
 }
 "],
-};
+});

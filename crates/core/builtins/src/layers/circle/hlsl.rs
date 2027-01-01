@@ -135,7 +135,7 @@ Varyings main(VertexInput input) {
 }
 ";
 
-pub(crate) const CIRCLE: HlslSource = HlslSource {
+pub(crate) const CIRCLE: HlslSource = mln_gfx::minify_hlsl_source!(HlslSource {
     shared: r"
 struct Varyings {
     float4 position : SV_Position;
@@ -228,4 +228,4 @@ float4 main(Varyings input) : SV_Target {
     return mln_fog(mln_light(fragColor, ndotl, props.lighting_mix), input.position);
 }
 "],
-};
+});
