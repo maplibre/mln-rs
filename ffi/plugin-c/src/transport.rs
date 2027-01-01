@@ -752,7 +752,7 @@ mod imp {
             Ok(Err(err)) => {
                 // SAFETY: Host provides `out_meta_ptr`.
                 unsafe { write_wasm_output(out_meta_ptr, &[], &[], err.message()) };
-                status_to_raw(err.status)
+                status_to_raw(err.status())
             }
             Err(_) => {
                 // SAFETY: Host provides `out_meta_ptr`.
@@ -804,7 +804,7 @@ mod imp {
             Ok(Err(err)) => {
                 // SAFETY: Host provides `out_meta_ptr`.
                 unsafe { write_wasm_output(out_meta_ptr, &[], &[], err.message()) };
-                status_to_raw(err.status)
+                status_to_raw(err.status())
             }
             Err(_) => {
                 // SAFETY: Host provides `out_meta_ptr`.
