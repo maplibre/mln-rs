@@ -394,6 +394,8 @@ fn prepare_world_geometry(geom: &Geometry<f64>, valid: WorldBox, wraps: bool) ->
     let prepare_poly = |poly: &Polygon<f64>| -> Option<Polygon<f64>> {
         let shift = poly.exterior().0.first().map_or(0.0, |c| c.x.floor());
         let mut rings = Vec::with_capacity(1 + poly.interiors().len());
+        let (mut min_x, mut max_x) = (f64::INFINITY, f64::NEG_INFINITY);
+        let (mut min_y, mut max_y) = (f64::INFINITY, f64::NEG_INFINITY);
         for ring in std::iter::once(poly.exterior()).chain(poly.interiors()) {
             if !ring.0.iter().all(|c| c.x.is_finite() && c.y.is_finite()) {
                 return None;
@@ -403,7 +405,21 @@ fn prepare_world_geometry(geom: &Geometry<f64>, valid: WorldBox, wraps: bool) ->
             if distinct < 3 {
                 continue;
             }
-            rings.push(LineString(ring.0.iter().map(|c| Coord { x: shift_x(c.x, shift), y: c.y }).collect()));
+            let coords: Vec<Coord<f64>> = ring
+                .0
+                .iter()
+                .map(|c| {
+                    min_x = min_x.min(c.x);
+                    max_x = max_x.max(c.x);
+                    min_y = min_y.min(c.y);
+                    max_y = max_y.max(c.y);
+                    Coord { x: shift_x(c.x, shift), y: c.y }
+                })
+                .collect();
+            rings.push(LineString(coords));
+        }
+        if max_y <= valid.min.y || min_y >= valid.max.y || (!wraps && (max_x <= valid.min.x || min_x >= valid.max.x)) {
+            return None;
         }
         let mut iter = rings.into_iter();
         let exterior = iter.next()?;
@@ -617,9 +633,49 @@ impl ScanCover {
                 }
             }
             if self.tile_x_spans.is_empty() {
-                self.tile_y += 1;
+                self.tile_y = self.next_excluded_row();
             }
         }
+    }
+
+    /// Next row to inspect after a row produced no spans. When active closed
+    /// bounds all lie outside `x_bounds`, jumps straight to the earliest row
+    /// where a bound turns, crosses into `x_bounds`, or a new bound starts,
+    /// avoiding row-by-row scans across tall excluded regions at high zooms.
+    fn next_excluded_row(&mut self) -> u64 {
+        let next = self.tile_y + 1;
+        let Some((x_min, x_max)) = self.x_bounds else {
+            return next;
+        };
+        if !self.is_closed || self.active_bounds.is_empty() {
+            return next;
+        }
+        let mut jump = self.current_bounds.peek().map_or(self.max_tile, |&(first, _)| first);
+        if let Some((_, y_max)) = self.y_bounds {
+            jump = jump.min(y_max.ceil().max(0.0) as u64);
+        }
+        let next_y_f = next as f64;
+        for b in &self.active_bounds {
+            let (Some(&p0), Some(&p1)) = (b.points.get(b.current_point), b.points.get(b.current_point + 1)) else {
+                return next;
+            };
+            let x_next = b.interpolate(next_y_f);
+            let event_y = if (x_next <= x_min && p1.x <= x_min) || (x_next >= x_max && p1.x >= x_max) {
+                p1.y
+            } else if x_next < x_min && p1.x > x_min {
+                p0.y + (x_min - p0.x) * (p1.y - p0.y) / (p1.x - p0.x)
+            } else if x_next > x_max && p1.x < x_max {
+                p0.y + (x_max - p0.x) * (p1.y - p0.y) / (p1.x - p0.x)
+            } else {
+                return next;
+            };
+            let row = event_y.floor().max(0.0) as u64;
+            jump = jump.min(row);
+            if jump <= next {
+                return next;
+            }
+        }
+        jump.max(next)
     }
 
     fn merge_open_spans(&mut self, first: &FloatSpan, rest: &[FloatSpan]) {
@@ -972,6 +1028,23 @@ mod tests {
         assert!(covered.contains(&(5, 4)));
         assert!(!covered.iter().any(|&(_, y)| y == 2 || y == 3), "middle gap rows must stay empty");
         assert!(!covered.iter().any(|&(x, _)| x < 2), "columns west of x_min must be excluded");
+
+        // At high zoom, a tall excluded gap between arms jumps past excluded
+        // rows without walking O(2^z) rows.
+        let s = f64::from(1u32 << 22);
+        let tall_c = Geometry::Polygon(polygon(vec![line(&[
+            (-10.0, 1.0),
+            (3.0, 1.0),
+            (3.0, 2.0),
+            (-1.0, 2.0),
+            (-1.0, s - 2.0),
+            (3.0, s - 2.0),
+            (3.0, s - 1.0),
+            (-10.0, s - 1.0),
+            (-10.0, 1.0),
+        ])]));
+        let tall: Vec<_> = ScanCover::build(22, &tall_c, Some((0.0, s)), Some((0.0, s)), |p| p).collect();
+        assert_eq!(tall, vec![(0, 1), (1, 1), (2, 1), (0, (1 << 22) - 2), (1, (1 << 22) - 2), (2, (1 << 22) - 2)]);
     }
 
     #[test]
