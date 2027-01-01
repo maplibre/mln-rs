@@ -741,6 +741,8 @@ workspace = true
 # Dependencies with a fix not yet released (patches/README.md).
 [patch.crates-io]
 fsst-rs = { path = "patches/fsst-rs" }
+# Temporary draft patch tracking fast-pack/FastPFOR-rs#131 and #132.
+fastpfor = { git = "https://github.com/sargunv/FastPFOR-rs", rev = "9cdad9c06b7ffdd6faf0f27cbe3d8ed4fa6a6d2e" }
 
 # Debug builds, the tests' among them, keep line tables only: backtraces keep
 # their files and lines, but a debugger shows no variables
