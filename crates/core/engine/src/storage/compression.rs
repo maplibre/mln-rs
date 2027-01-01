@@ -69,30 +69,43 @@ pub(crate) fn decompress(raw: &[u8]) -> Result<Vec<u8>, String> {
     }
 }
 
-/// Inflates `raw` from a gzip or zlib stream and passes the result to `then`.
-///
-/// Natively this runs inline via `flate2`/`zlib-rs`. On WebAssembly it runs
-/// asynchronously through the browser's `DecompressionStream` so `zlib-rs`
-/// does not need to be linked into the browser bundle; `DecompressionStream`
-/// rejects trailing bytes after the compressed stream, which matches PMTiles v3
-/// exact byte ranges.
+/// Callback invoked with the inflated bytes or an error message.
 #[cfg(feature = "pmtiles")]
-pub(crate) fn decompress_async(raw: &[u8], then: impl FnOnce(Result<Vec<u8>, String>) + 'static) {
-    #[cfg(not(target_family = "wasm"))]
-    {
-        then(decompress(raw));
-    }
-    #[cfg(target_family = "wasm")]
-    {
-        let format = if raw.len() >= 2 && raw[0] == 0x1f && raw[1] == 0x8b { "gzip" } else { "deflate" };
-        let bytes = (!raw.is_empty()).then(|| js_sys::Uint8Array::from(raw));
-        wasm_bindgen_futures::spawn_local(async move {
-            let result = match bytes {
-                Some(bytes) => web::decompress_bytes(&bytes, format).await,
-                None => Err("decompression error".to_owned()),
-            };
-            then(result);
-        });
+pub(crate) type DecompressCallback = Box<dyn FnOnce(Result<Vec<u8>, String>) + Send>;
+
+/// Inflates a gzip or zlib stream and delivers the result to `then` (either
+/// inline or asynchronously).
+#[cfg(feature = "pmtiles")]
+pub(crate) trait Decompressor: Send + Sync {
+    fn decompress(&self, raw: &[u8], then: DecompressCallback);
+}
+
+/// The platform's default decompressor: inline `flate2`/`zlib-rs` natively,
+/// and the browser's `DecompressionStream` on WebAssembly (rejecting trailing
+/// bytes after the compressed stream, which matches PMTiles v3 exact byte
+/// ranges).
+#[cfg(feature = "pmtiles")]
+pub(crate) struct PlatformDecompressor;
+
+#[cfg(feature = "pmtiles")]
+impl Decompressor for PlatformDecompressor {
+    fn decompress(&self, raw: &[u8], then: DecompressCallback) {
+        #[cfg(not(target_family = "wasm"))]
+        {
+            then(decompress(raw));
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            let format = if raw.len() >= 2 && raw[0] == 0x1f && raw[1] == 0x8b { "gzip" } else { "deflate" };
+            let bytes = (!raw.is_empty()).then(|| js_sys::Uint8Array::from(raw));
+            wasm_bindgen_futures::spawn_local(async move {
+                let result = match bytes {
+                    Some(bytes) => web::decompress_bytes(&bytes, format).await,
+                    None => Err("decompression error".to_owned()),
+                };
+                then(result);
+            });
+        }
     }
 }
 

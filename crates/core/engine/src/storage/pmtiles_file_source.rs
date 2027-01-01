@@ -11,6 +11,7 @@
 use std::fmt::Write as _;
 use std::ops::Range;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use bytes::Bytes;
 use mln_wire::json;
@@ -21,7 +22,7 @@ use pmtiles::{Compression, Directory, Header, PmtError, TileCoord, TileId, TileT
 use crate::exec::pool::Pool;
 use crate::lru::Lru;
 use crate::storage::archive_tilejson::archive_tilejson;
-use crate::storage::compression::{decompress_async, is_compressed};
+use crate::storage::compression::{Decompressor, PlatformDecompressor, is_compressed};
 use crate::storage::constants::{FILE_PROTOCOL, PMTILES_PROTOCOL};
 use crate::storage::file_source::FileSource;
 use crate::storage::request::{Request, Responder};
@@ -106,20 +107,33 @@ fn wrap_error(prefix: &str, err: &ResourceError) -> Response {
     Response::error(ResourceError::with_retry_after(err.reason, format!("{prefix}: {}", err.message), err.retry_after))
 }
 
-/// What a PMTiles file source's requests share: the upstream file source and
-/// bounded in-memory parse caches for headers, TileJSON metadata, and
-/// directories.
+/// Sends `response` to the caller. For a `CacheOnly` request, an error at any
+/// step means the cache lacks what the request needs, so answer as a cache
+/// miss (`Reason::NotFound`).
+fn send_answer(responder: &Responder, cache_only: bool, response: Response) {
+    if cache_only && response.is_error() {
+        responder.send(Response::not_found("PMTiles archive data not in the cache"));
+    } else {
+        responder.send(response);
+    }
+}
+
+/// What a PMTiles file source's requests share: the upstream file source,
+/// async decompressor, and bounded in-memory parse caches for headers,
+/// TileJSON metadata, and directories.
 struct State {
     file_source: Arc<dyn FileSource>,
+    decompressor: Arc<dyn Decompressor>,
     header_cache: Mutex<Lru<Arc<str>, Arc<Header>>>,
     metadata_cache: Mutex<Lru<Arc<str>, Data>>,
     directory_cache: Mutex<Lru<DirectoryKey, Arc<Directory>>>,
 }
 
 impl State {
-    fn new(file_source: Arc<dyn FileSource>) -> Self {
+    fn new(file_source: Arc<dyn FileSource>, decompressor: Arc<dyn Decompressor>) -> Self {
         State {
             file_source,
+            decompressor,
             header_cache: Mutex::new(Lru::with_capacity(HEADER_CACHE_CAPACITY)),
             metadata_cache: Mutex::new(Lru::with_capacity(METADATA_CACHE_CAPACITY)),
             directory_cache: Mutex::new(Lru::with_capacity(DIRECTORY_CACHE_CAPACITY)),
@@ -170,7 +184,6 @@ enum Step {
     Header,
     Metadata { header: Arc<Header>, range: (u64, u64) },
     Directory(DirectoryWalk),
-    Tile(Arc<Header>),
     Done,
 }
 
@@ -178,12 +191,12 @@ enum DecompressStep {
     RootDirectory { header: Arc<Header>, offset: u64, length: u64 },
     Metadata(Arc<Header>),
     Directory(DirectoryWalk),
-    Tile { response: Response, tile_gen: u64 },
 }
 
 enum Next {
     Fetch(Box<(Step, Resource)>),
     Decompress(Box<(DecompressStep, Data, Option<Range<usize>>)>),
+    StreamTile(Box<(Arc<Header>, Resource)>),
     Deliver(Response),
     Finish(Response),
     Ignore,
@@ -197,12 +210,15 @@ impl Next {
     fn decompress(step: DecompressStep, data: Data, range: Option<Range<usize>>) -> Self {
         Next::Decompress(Box::new((step, data, range)))
     }
+
+    fn stream_tile(header: Arc<Header>, sub: Resource) -> Self {
+        Next::StreamTile(Box::new((header, sub)))
+    }
 }
 
 struct RunnerInner {
     step: Step,
     seq: u64,
-    tile_gen: u64,
     active: Option<Request>,
     cancelled: bool,
 }
@@ -224,7 +240,7 @@ impl Runner {
             url: extract_url(&resource.url),
             resource,
             responder: responder.clone(),
-            inner: Mutex::new(RunnerInner { step: Step::Done, seq: 0, tile_gen: 0, active: None, cancelled: false }),
+            inner: Mutex::new(RunnerInner { step: Step::Done, seq: 0, active: None, cancelled: false }),
         });
         let cancel_runner = Arc::downgrade(&runner);
         responder.on_cancel(move || {
@@ -315,19 +331,14 @@ impl Runner {
             }
             Next::Decompress(boxed) => {
                 let (step, data, range) = *boxed;
-                let keep_active = matches!(step, DecompressStep::Tile { .. });
                 let (seq, previous) = {
                     let mut inner = self.inner.lock();
                     if inner.cancelled || self.responder.is_cancelled() {
                         return;
                     }
-                    if keep_active {
-                        (inner.seq, None)
-                    } else {
-                        inner.seq = inner.seq.wrapping_add(1);
-                        inner.step = Step::Done;
-                        (inner.seq, inner.active.take())
-                    }
+                    inner.seq = inner.seq.wrapping_add(1);
+                    inner.step = Step::Done;
+                    (inner.seq, inner.active.take())
                 };
                 drop(previous);
 
@@ -336,9 +347,41 @@ impl Runner {
                     Some(range) => &data[range],
                     None => data.as_slice(),
                 };
-                decompress_async(slice, move |result| {
-                    runner.on_decompressed(seq, step, result);
+                self.state.decompressor.decompress(
+                    slice,
+                    Box::new(move |result| {
+                        runner.on_decompressed(seq, step, result);
+                    }),
+                );
+            }
+            Next::StreamTile(boxed) => {
+                let (header, sub) = *boxed;
+                let previous = {
+                    let mut inner = self.inner.lock();
+                    if inner.cancelled || self.responder.is_cancelled() {
+                        return;
+                    }
+                    inner.step = Step::Done;
+                    inner.active.take()
+                };
+                drop(previous);
+
+                let stream = Arc::new(TileStream {
+                    state: Arc::clone(&self.state),
+                    header,
+                    responder: self.responder.clone(),
+                    cache_only: self.resource.loading_method == LoadingMethod::CacheOnly,
+                    latest: AtomicU64::new(0),
                 });
+                let (request, responder) = Request::new(move |response| {
+                    stream.on_response(response);
+                });
+                // Transfer ownership of the upstream tile request to the caller's
+                // cancel hook (replacing `Runner`'s); Phase 1 is complete.
+                self.responder.on_cancel(move || drop(request));
+                if !self.responder.is_cancelled() {
+                    self.state.file_source.load(&sub, responder);
+                }
             }
         }
     }
@@ -347,11 +390,6 @@ impl Runner {
         {
             let inner = self.inner.lock();
             if inner.cancelled || inner.seq != seq || self.responder.is_cancelled() {
-                return;
-            }
-            if let DecompressStep::Tile { tile_gen, .. } = &step
-                && inner.tile_gen != *tile_gen
-            {
                 return;
             }
         }
@@ -372,44 +410,26 @@ impl Runner {
                 Ok(directory_data) => self.finish_directory(walk, directory_data),
                 Err(e) => Next::Finish(err_response(format!("Error decompressing PMTiles directory: {e}"))),
             },
-            DecompressStep::Tile { mut response, .. } => match result {
-                Ok(decompressed) => {
-                    response.body = ResponseBody::Data(Arc::new(decompressed));
-                    Next::Deliver(response)
-                }
-                Err(e) => Next::Deliver(err_response(format!("Error decompressing PMTiles tile: {e}"))),
-            },
         };
         self.apply(next);
     }
 
-    /// Sends `response` to the caller. For a `CacheOnly` request, an error at
-    /// any step means the cache lacks what the request needs, so answer as a
-    /// cache miss (`Reason::NotFound`).
     fn send_answer(&self, response: Response) {
-        if self.resource.loading_method == LoadingMethod::CacheOnly && response.is_error() {
-            self.responder.send(Response::not_found("PMTiles archive data not in the cache"));
-        } else {
-            self.responder.send(response);
-        }
+        send_answer(&self.responder, self.resource.loading_method == LoadingMethod::CacheOnly, response);
     }
 
     fn on_response(self: &Arc<Self>, seq: u64, response: Response) {
-        let (step, tile_gen) = {
-            let mut inner = self.inner.lock();
+        let step = {
+            let inner = self.inner.lock();
             if inner.cancelled || inner.seq != seq {
                 return;
             }
-            if matches!(inner.step, Step::Tile(_)) {
-                inner.tile_gen = inner.tile_gen.wrapping_add(1);
-            }
-            (inner.step.clone(), inner.tile_gen)
+            inner.step.clone()
         };
         let next = match step {
             Step::Header => self.on_header_response(response),
             Step::Metadata { header, range } => self.on_metadata_response(header, range, response),
             Step::Directory(walk) => self.on_directory_response(walk, response),
-            Step::Tile(header) => on_tile_response(&header, response, tile_gen),
             Step::Done => Next::Ignore,
         };
         self.apply(next);
@@ -623,26 +643,77 @@ impl Runner {
         sub.priority = self.resource.priority;
         sub.order = self.resource.order.clone();
         sub.data_range = Some(range);
-        Next::fetch(Step::Tile(header), sub)
+        Next::stream_tile(header, sub)
     }
 }
 
-fn on_tile_response(header: &Header, mut response: Response, tile_gen: u64) -> Next {
-    match response.body {
-        ResponseBody::Error(ref e) => Next::Deliver(wrap_error("Error fetching PMTiles tile", e)),
-        ResponseBody::NotModified => Next::Deliver(response),
-        ResponseBody::Data(ref data) => {
-            // Support uncompressed tiles even when the archive header says gzip.
-            if header.tile_compression == Compression::Gzip && is_compressed(data) {
-                let compressed = Arc::clone(data);
-                response.body = ResponseBody::NoContent;
-                Next::decompress(DecompressStep::Tile { response, tile_gen }, compressed, None)
-            } else {
-                Next::Deliver(response)
-            }
+/// Forwards upstream tile range responses (including later revalidations) to
+/// the caller, inflating compressed payloads asynchronously while ensuring an
+/// earlier in-flight decompression cannot overwrite a newer response.
+struct TileStream {
+    state: Arc<State>,
+    header: Arc<Header>,
+    responder: Responder,
+    cache_only: bool,
+    latest: AtomicU64,
+}
+
+impl TileStream {
+    fn on_response(self: &Arc<Self>, response: Response) {
+        if self.responder.is_cancelled() {
+            return;
         }
-        ResponseBody::NoContent | ResponseBody::AbsentTile => {
-            Next::Deliver(err_response("Error fetching PMTiles tile: response has no data"))
+        let generation = self.latest.fetch_add(1, Ordering::AcqRel) + 1;
+        let Response { body, modified, etag, caching, no_store, total_size } = response;
+        match body {
+            ResponseBody::Error(e) => {
+                send_answer(&self.responder, self.cache_only, wrap_error("Error fetching PMTiles tile", &e));
+            }
+            ResponseBody::NotModified => {
+                send_answer(
+                    &self.responder,
+                    self.cache_only,
+                    Response { body: ResponseBody::NotModified, modified, etag, caching, no_store, total_size },
+                );
+            }
+            // Support uncompressed tiles even when the archive header says gzip.
+            ResponseBody::Data(data) if self.header.tile_compression == Compression::Gzip && is_compressed(&data) => {
+                let stream = Arc::clone(self);
+                self.state.decompressor.decompress(
+                    &data,
+                    Box::new(move |result| {
+                        if stream.responder.is_cancelled() || stream.latest.load(Ordering::Acquire) != generation {
+                            return;
+                        }
+                        let response = match result {
+                            Ok(decompressed) => Response {
+                                body: ResponseBody::Data(Arc::new(decompressed)),
+                                modified,
+                                etag,
+                                caching,
+                                no_store,
+                                total_size,
+                            },
+                            Err(e) => err_response(format!("Error decompressing PMTiles tile: {e}")),
+                        };
+                        send_answer(&stream.responder, stream.cache_only, response);
+                    }),
+                );
+            }
+            ResponseBody::Data(data) => {
+                send_answer(
+                    &self.responder,
+                    self.cache_only,
+                    Response { body: ResponseBody::Data(data), modified, etag, caching, no_store, total_size },
+                );
+            }
+            ResponseBody::NoContent | ResponseBody::AbsentTile => {
+                send_answer(
+                    &self.responder,
+                    self.cache_only,
+                    err_response("Error fetching PMTiles tile: response has no data"),
+                );
+            }
         }
     }
 }
@@ -658,7 +729,12 @@ impl PMTilesFileSource {
     /// starts its requests on `pool`.
     #[must_use]
     pub(crate) fn new(archives: Arc<dyn FileSource>, pool: Pool) -> Self {
-        PMTilesFileSource { state: Arc::new(State::new(archives)), pool }
+        PMTilesFileSource { state: Arc::new(State::new(archives, Arc::new(PlatformDecompressor))), pool }
+    }
+
+    #[cfg(test)]
+    fn with_decompressor(archives: Arc<dyn FileSource>, decompressor: Arc<dyn Decompressor>, pool: Pool) -> Self {
+        PMTilesFileSource { state: Arc::new(State::new(archives, decompressor)), pool }
     }
 }
 
@@ -887,5 +963,123 @@ mod tests {
         let answers = answers.lock();
         assert_eq!(answers.len(), 2);
         assert!(answers[1].data().is_some());
+    }
+
+    /// Holds async decompressions so tests can drive completion order and
+    /// cancellation deterministically without a browser event loop.
+    #[derive(Default)]
+    struct ManualDecompressor {
+        pending: Mutex<std::collections::VecDeque<(Vec<u8>, crate::storage::compression::DecompressCallback)>>,
+    }
+
+    impl ManualDecompressor {
+        fn len(&self) -> usize {
+            self.pending.lock().len()
+        }
+
+        fn inflate_next(&self) {
+            let (raw, then) = self.pending.lock().pop_front().expect("pending decompression");
+            then(decompress(&raw));
+        }
+
+        fn finish_first(&self, result: Result<Vec<u8>, String>) {
+            let (_, then) = self.pending.lock().pop_front().expect("pending decompression");
+            then(result);
+        }
+
+        fn finish_last(&self, result: Result<Vec<u8>, String>) {
+            let (_, then) = self.pending.lock().pop_back().expect("pending decompression");
+            then(result);
+        }
+    }
+
+    impl Decompressor for ManualDecompressor {
+        fn decompress(&self, raw: &[u8], then: crate::storage::compression::DecompressCallback) {
+            self.pending.lock().push_back((raw.to_vec(), then));
+        }
+    }
+
+    fn manual_source() -> (Held, Arc<ManualDecompressor>, PMTilesFileSource) {
+        let held = Arc::new(StubFileSource::new(ResponseType::Manual));
+        let file_source: Arc<dyn FileSource> = Arc::<StubFileSource>::clone(&held);
+        let decompressor = Arc::new(ManualDecompressor::default());
+        let source = PMTilesFileSource::with_decompressor(
+            file_source,
+            Arc::<ManualDecompressor>::clone(&decompressor),
+            crate::storage::tests::pool(),
+        );
+        (Held(held), decompressor, source)
+    }
+
+    /// Dropping the caller's request while an async decompression is in flight
+    /// stops the runner from issuing further reads or delivering an answer.
+    #[test]
+    fn cancelling_request_during_async_decompression_stops_progress() {
+        let (held, decompressor, archive) = manual_source();
+        let (request, answers) = request_tile(&archive, 0, 0, LoadingMethod::All);
+        held.answer(None);
+        assert_eq!(decompressor.len(), 1);
+
+        drop(request);
+        decompressor.inflate_next();
+
+        assert_eq!(held.waiting(), []);
+        assert!(answers.lock().is_empty());
+    }
+
+    /// If decompressing the opportunistic root directory slice from the first
+    /// 16 KiB read fails asynchronously, the runner falls back to fetching the
+    /// root directory explicitly.
+    #[test]
+    fn failed_async_root_directory_decompression_falls_back_to_directory_read() {
+        let (held, decompressor, archive) = manual_source();
+        let (_request, answers) = request_tile(&archive, 0, 0, LoadingMethod::All);
+        held.answer(None);
+        assert_eq!(decompressor.len(), 1);
+
+        decompressor.finish_first(Err("corrupt".to_owned()));
+
+        let waiting = held.waiting();
+        assert_eq!(waiting.len(), 1);
+        assert!(waiting[0].0.0 < 16_384, "explicit root directory read: {waiting:?}");
+        held.answer(None);
+        assert_eq!(decompressor.len(), 1);
+        decompressor.inflate_next();
+        // Now the tile range fetch is queued.
+        let tile = held.waiting();
+        assert!(matches!(tile[..], [((first, _), _)] if first > 16_383), "{tile:?}");
+        held.answer(None);
+        assert!(answers.lock()[0].data().is_some());
+    }
+
+    /// A newer tile response arriving while an earlier compressed tile is still
+    /// decompressing supersedes it so stale bytes never overwrite fresher data.
+    #[test]
+    fn newer_tile_response_supersedes_earlier_in_flight_decompression() {
+        let (held, decompressor, archive) = manual_source();
+        let (_request, answers) = request_tile(&archive, 0, 0, LoadingMethod::All);
+
+        // Answer header + root directory with tile_compression = Gzip (2).
+        let mut archive_bytes = std::fs::read(path()).unwrap();
+        archive_bytes[98] = 2;
+        let (sub, header_responder) = held.0.take_newest().unwrap();
+        let (start, end) = sub.data_range.unwrap();
+        header_responder.send(Response::ok(Arc::new(archive_bytes[start as usize..=end as usize].to_vec())));
+        decompressor.inflate_next();
+
+        let (_, tile_responder) = held.0.take_newest().unwrap();
+        // Two compressed tile payloads (gzip magic header) delivered back to back.
+        let gzip_placeholder = Arc::new(vec![0x1f, 0x8b, 0x08, 0x00]);
+        tile_responder.send(Response::ok(Arc::clone(&gzip_placeholder)));
+        tile_responder.send(Response::ok(gzip_placeholder));
+        assert_eq!(decompressor.len(), 2);
+
+        // Complete the newer response first, then the older one.
+        decompressor.finish_last(Ok(b"fresh".to_vec()));
+        decompressor.finish_first(Ok(b"stale".to_vec()));
+
+        let answers = answers.lock();
+        assert_eq!(answers.len(), 1);
+        assert_eq!(answers[0].data().map(|d| d.as_slice()), Some(b"fresh".as_slice()));
     }
 }
