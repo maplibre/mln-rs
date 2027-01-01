@@ -6,6 +6,11 @@
 # features, leave out wgpu: natively it is a feature for hosts to turn on.
 set -euo pipefail
 cargo clippy --workspace --all-targets "$@"
+guest="$(cargo tree -p mln-rs-plugin-guest --edges normal --prefix none)"
+if grep -Eq '^mln-rs-(c|wasm|runtime|engine|style|gfx) ' <<< "$guest"; then
+    echo "error: the standalone plugin binding depends on the renderer" >&2
+    exit 1
+fi
 if [[ "$(uname -s)" == Linux ]]; then
     for backend in vulkan gl; do
         cargo clippy -p mln-rs-c --all-targets --no-default-features --features "$backend" "$@"

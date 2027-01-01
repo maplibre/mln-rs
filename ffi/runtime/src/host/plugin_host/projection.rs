@@ -1,0 +1,154 @@
+//! Custom planar CRS projection registration and coordinate conversion
+//! (`HOST_OP_REGISTER_PROJECTION`, `GUEST_OP_PROJECTION_FORWARD`,
+//! `GUEST_OP_PROJECTION_INVERSE`).
+
+use std::sync::Arc;
+
+use mln_rpc::plugin::{GuestOp, descriptor as desc};
+use mln_style::crs::{Crs, CrsBounds, CrsConverter, CrsLatLng, CrsPoint, DistanceMetric, TileMatrixSet};
+use mln_style::error::ErrorKind;
+use mln_style::expression::functions::RegisterError;
+
+use crate::host::error::Error;
+use crate::host::plugin_host::{
+    GuestTarget, HandleOwner, HostReply, ScratchBuf, next_handle, parse_registration_target, with_registration,
+};
+use crate::host::process_exit;
+
+struct PluginProjectionConverter {
+    registration_id: u64,
+    target: Arc<GuestTarget>,
+}
+
+impl PluginProjectionConverter {
+    fn convert_batch<In, Out: Copy>(
+        &self,
+        op: GuestOp,
+        input: &[In],
+        out: &mut [Out],
+        invalid: Out,
+        to_pair: impl Fn(&In) -> [f64; 2],
+        from_pair: impl Fn(f64, f64) -> Out,
+    ) {
+        let len = input.len().min(out.len());
+        if len == 0 {
+            return;
+        }
+        if process_exit::exiting() {
+            out[..len].fill(invalid);
+            return;
+        }
+        let mut payload = ScratchBuf::take();
+        let buf = payload.vec_mut();
+        buf.reserve(len * 16);
+        for item in &input[..len] {
+            let [a, b] = to_pair(item);
+            buf.extend_from_slice(&a.to_le_bytes());
+            buf.extend_from_slice(&b.to_le_bytes());
+        }
+        let outcome = self.target.invoke_isolated_with(op, self.registration_id, &[], &payload, |_, reply_payload| {
+            let (chunks, rem) = reply_payload.as_chunks::<16>();
+            if !rem.is_empty() {
+                return Err(Error::invalid_argument("invalid projection payload stride"));
+            }
+            for (i, dst) in out[..len].iter_mut().enumerate() {
+                *dst = match chunks.get(i) {
+                    Some(c) => {
+                        let a = f64::from_le_bytes([c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]]);
+                        let b = f64::from_le_bytes([c[8], c[9], c[10], c[11], c[12], c[13], c[14], c[15]]);
+                        from_pair(a, b)
+                    }
+                    None => invalid,
+                };
+            }
+            Ok(())
+        });
+        if outcome.is_err() {
+            out[..len].fill(invalid);
+        }
+    }
+}
+
+impl CrsConverter for PluginProjectionConverter {
+    fn forward(&self, coords: &[CrsLatLng], out: &mut [CrsPoint]) {
+        self.convert_batch(
+            GuestOp::ProjectionForward,
+            coords,
+            out,
+            CrsPoint::INVALID,
+            |c| [c.latitude, c.longitude],
+            CrsPoint::new,
+        );
+    }
+
+    fn inverse(&self, points: &[CrsPoint], out: &mut [CrsLatLng]) {
+        self.convert_batch(GuestOp::ProjectionInverse, points, out, CrsLatLng::INVALID, |p| [p.x, p.y], CrsLatLng::new);
+    }
+}
+
+fn map_register_error(err: RegisterError) -> Error {
+    match err {
+        RegisterError::Duplicate(name) => {
+            Error::new(ErrorKind::AlreadyExists, format!("projection '{name}' is already registered"))
+        }
+        other => Error::invalid_argument(other.to_string()),
+    }
+}
+
+pub(crate) fn register_projection(
+    owner: HandleOwner,
+    desc: desc::ProjectionDesc,
+    payload: &[u8],
+) -> Result<HostReply<u64>, Error> {
+    let registration_id = next_handle();
+    let target = parse_registration_target(owner, payload, registration_id, true)?;
+
+    let tile_matrix_set = TileMatrixSet::new(
+        CrsPoint::new(desc.tile_matrix_set.origin.x, desc.tile_matrix_set.origin.y),
+        desc.tile_matrix_set.extent_at_zoom0,
+    );
+    let valid_bounds = match desc.valid_bounds {
+        Some(b) => CrsBounds::new(CrsPoint::new(b.min.x, b.min.y), CrsPoint::new(b.max.x, b.max.y)),
+        None => tile_matrix_set.full_bounds(),
+    };
+    let distance_metric = match desc.distance_metric {
+        desc::DistanceMetric::Spherical { radius_m } => DistanceMetric::Spherical { radius_m },
+        desc::DistanceMetric::Planar => DistanceMetric::Planar,
+    };
+
+    let crs = Crs {
+        name: desc.name,
+        converter: Box::new(PluginProjectionConverter { registration_id, target: Arc::clone(&target) }),
+        tile_matrix_set,
+        valid_bounds,
+        latitude_range: desc.latitude_range,
+        meters_per_unit: desc.meters_per_unit,
+        wraps: desc.wraps,
+        distance_metric,
+    };
+    crs.validate().map_err(map_register_error)?;
+
+    with_registration(|builder, staged| {
+        if builder.has_projection(&crs.name) || staged.has_projection(&crs.name) {
+            return Err(Error::new(
+                ErrorKind::AlreadyExists,
+                format!("projection '{}' is already registered", crs.name),
+            ));
+        }
+        Ok(())
+    })?;
+
+    Ok(HostReply::wire(&registration_id)?.with_on_commit(move || {
+        with_registration(|builder, staged| {
+            if builder.has_projection(&crs.name) || staged.has_projection(&crs.name) {
+                return Err(Error::new(
+                    ErrorKind::AlreadyExists,
+                    format!("projection '{}' is already registered", crs.name),
+                ));
+            }
+            target.accept();
+            staged.stage_projection(crs, target);
+            Ok(())
+        })
+    }))
+}

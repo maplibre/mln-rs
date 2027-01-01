@@ -13,8 +13,8 @@ mln_clip::register(&mut builder)?;
 ```
 
 `register` accepts any `mln_plugin::PluginRegistrar` (either in-process
-`mln_engine::RegistryBuilder` or C Plugin ABI `mln_plugin_c::PluginRegistrar`)
-and registers:
+`mln_engine::RegistryBuilder` or C Plugin ABI
+`mln_plugin_guest::PluginRegistrar`) and registers:
 
 - Layer type `org.maplibre.mlnrs.plugin.clip` (a data-only geometry layer that
   draws nothing of its own).

@@ -644,6 +644,17 @@ impl<T> TileMap<T> {
         }
     }
 
+    /// Current tile values and the changes still pending for each. A reader
+    /// must acknowledge only the changes it actually applied.
+    pub fn states(&self) -> impl Iterator<Item = (OverscaledTileID, Option<&T>, BucketChanges)> {
+        self.set
+            .ids
+            .iter()
+            .zip(&self.set.states)
+            .zip(&self.values)
+            .map(|((&id, state), slot)| (id, slot.value(), state.changes))
+    }
+
     /// The tiles, in order, each with its entry handle.
     pub(crate) fn entries(&mut self) -> impl Iterator<Item = (OverscaledTileID, TileEntry<'_, T>)> {
         let TileSet { ids, states, .. } = &mut self.set;

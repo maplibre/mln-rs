@@ -96,3 +96,28 @@ impl CustomLayerPass {
         self.web_framebuffer.as_ref()
     }
 }
+
+impl mln_gfx::gpu::Commands for CustomLayerEncoder {
+    #[cfg(not(target_arch = "wasm32"))]
+    fn plugin_stage(&self, _: f64) -> Option<mln_plugin::LendStage<'_>> {
+        Some(mln_plugin::LendStage::BeforePasses {
+            backend: mln_plugin::RenderBackend::OpenGl,
+            encoder: mln_plugin::LendEncoder::OpenGl(mln_plugin::OpenGlEncoder { web_context: 0 }),
+        })
+    }
+}
+
+impl mln_gfx::gpu::Commands for CustomLayerPass {
+    #[cfg(not(target_arch = "wasm32"))]
+    fn plugin_stage(&self, layer_depth: f64) -> Option<mln_plugin::LendStage<'_>> {
+        Some(mln_plugin::LendStage::Pass {
+            backend: mln_plugin::RenderBackend::OpenGl,
+            pass: mln_plugin::LendPass::OpenGl(mln_plugin::OpenGlPass {
+                framebuffer: self.framebuffer.map_or(0, |fb| fb.0.get()),
+                web_context: 0,
+                web_framebuffer: 0,
+            }),
+            layer_depth,
+        })
+    }
+}

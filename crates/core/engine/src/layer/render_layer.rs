@@ -34,7 +34,7 @@ use crate::geo::ScreenCoordinate;
 use crate::image::image_store::{ImageDependencies, ImageStore, ImageType};
 use crate::layer::bucket::ErasedBucket;
 use crate::layer::dynamic::DynamicLayerType;
-use crate::layer::layer_drawing::{ChangedBuckets, TileMap};
+use crate::layer::layer_drawing::{ChangedBuckets, MadeFrom, TileMap};
 use crate::layer::layer_resource::{DrawResourceRef, HeldResources};
 use crate::layer::layer_type::{ErasedEvaluatedLayer, EvaluatedLayer, entry};
 use crate::layer::tile_input::input::Find;
@@ -545,11 +545,20 @@ impl<T: StyleLayerType> LayerValues<T> {
         evaluated
     }
 
-    /// Makes `evaluated` the layer's values, drawing in `base`'s passes.
-    pub(crate) fn set_evaluated(&mut self, base: &mut RenderLayerBase, mut evaluated: EvaluatedLayer<T>) {
+    /// Returns whether this evaluation replaced the layer's shared values.
+    pub(crate) fn set_evaluated(&mut self, base: &mut RenderLayerBase, mut evaluated: EvaluatedLayer<T>) -> bool {
         evaluated.render_passes = base.passes;
+        if !base.evaluation.changed
+            && Arc::ptr_eq(&self.style, &self.evaluated.style)
+            && evaluated.paint == self.evaluated.paint
+            && evaluated.crossfade == self.evaluated.crossfade
+            && evaluated.render_passes == self.evaluated.render_passes
+        {
+            return false;
+        }
         self.evaluated = Arc::new(evaluated);
         base.evaluated_properties = Arc::<EvaluatedLayer<T>>::clone(&self.evaluated);
+        true
     }
 }
 
@@ -1234,22 +1243,16 @@ impl<'a, L: Layer> FrameQuery<'a, L> {
     }
 }
 
-/// A render layer of a [`Layer`] `L`: the layer, and what the engine
-/// keeps of it, its base, its values, its tile values and its draws of the
-/// map's frame.
-pub(crate) struct Hosted<L: Layer> {
+/// The engine owns scheduling and retention for both statically typed and
+/// runtime-registered layers. Only the views of the style and tile data differ.
+pub(crate) struct LayerExecutor<H: LayerHooks> {
     base: RenderLayerBase,
-    values: LayerValues<L::Style>,
-    tiles: TileMap<L::Tile>,
-    /// The tiles that a layer that picks its tiles picked in its update,
-    /// in id order, which it draws in the map's frame.
+    hooks: H,
+    tiles: TileMap<H::Tile>,
     picked: Vec<OverscaledTileID>,
     draws: Draws,
-    /// Whether the layer's map draws must be rebuilt on the next frame.
     draws_dirty: bool,
-    /// The relevant frame epochs that `draws` was last prepared against.
     prepared_epochs: Option<DrawFrameEpochs>,
-    /// The uncovered-region occluders last merged into `draws`'s stencil masks.
     clip_occluders: Vec<UnwrappedTileID>,
     /// The shader environment whose shaders the layer added while active
     /// ([`Layer::shaders`]), until a restyle.
@@ -1263,17 +1266,403 @@ pub(crate) struct Hosted<L: Layer> {
     offscreen_eviction_epoch: u64,
     /// Whether the last frame allowed offscreen tile retention in `tiles`.
     retain_offscreen: bool,
+    paint_revision: (u64, u64),
+}
+
+pub(crate) type Hosted<L> = LayerExecutor<Typed<L>>;
+
+pub(crate) struct Typed<L: Layer> {
     layer: L,
+    values: LayerValues<L::Style>,
+}
+
+pub(crate) struct Preparation<'a, 'f, T> {
+    pub base: &'a mut RenderLayerBase,
+    pub tiles: &'a mut TileMap<T>,
+    pub picked: &'a [OverscaledTileID],
+    pub res: Resources<'a>,
+    pub frame: &'a LayerFrame<'f>,
+    pub targets: Option<&'a mut SharedTargets>,
+    pub stores: FrameStores<'a>,
+}
+
+pub(crate) trait TileView {
+    fn id(&self) -> OverscaledTileID;
+    fn draw_id(&self) -> OverscaledTileID;
+    fn made_from(&self) -> Option<MadeFrom>;
+    fn has_data(&self) -> bool;
+    fn passes(&self) -> Passes;
+    fn fading(&self) -> bool {
+        false
+    }
+    fn shadow_only(&self) -> bool {
+        false
+    }
+}
+
+impl<L: Layer> TileView for FrameTile<'_, L> {
+    fn id(&self) -> OverscaledTileID {
+        (*self).id()
+    }
+    fn draw_id(&self) -> OverscaledTileID {
+        (*self).draw_id()
+    }
+    fn made_from(&self) -> Option<MadeFrom> {
+        (*self).made_from()
+    }
+    fn has_data(&self) -> bool {
+        self.data().is_some()
+    }
+    fn passes(&self) -> Passes {
+        self.data().map_or(Passes::EMPTY, <L::Input as Find<L::Style>>::passes)
+    }
+    fn fading(&self) -> bool {
+        self.fade().is_some()
+    }
+    fn shadow_only(&self) -> bool {
+        (*self).shadow_only()
+    }
+}
+
+pub(crate) trait LayerHooks: 'static {
+    type Tile: 'static;
+    type Frame<'a>: TileView;
+    fn tile_order(&self) -> TileOrder;
+    fn has_tiles(&self) -> bool;
+    fn picks_tiles(&self) -> bool;
+    fn renders_source(&self) -> bool {
+        true
+    }
+    fn retain_draws(&self) -> bool;
+    fn restyle_keeps_tiles(&self) -> bool {
+        false
+    }
+    fn terrain(&self) -> OnTerrain;
+    fn volume(&self) -> bool;
+    fn draws_heights(&self) -> bool {
+        false
+    }
+    fn routes(&self) -> bool;
+    fn clear_image_dependencies_on_update(&self) -> bool {
+        true
+    }
+    fn on_hidden(&mut self) {}
+    fn restyle(&mut self, base: &mut RenderLayerBase, style: &Arc<dyn ErasedLayerStyle>) -> bool;
+    fn transition(&mut self, base: &mut RenderLayerBase, parameters: &TransitionParameters);
+    /// Returns whether the layer published new values that invalidate cached tile builds.
+    fn evaluate(&mut self, base: &mut RenderLayerBase, parameters: &PropertyEvaluationParameters) -> bool;
+    fn has_transition(&self) -> bool;
+    fn uses_crossfade(&self) -> bool {
+        false
+    }
+    fn has_crossfade(&self) -> bool {
+        false
+    }
+    /// Record tile locations and passes directly when no update is needed.
+    /// Return `None` to run the full update with tile views.
+    fn find_without_update(
+        &self,
+        _source: Option<(FrameSourceTiles<'_>, &[usize])>,
+        _id: &str,
+        _found: &mut Vec<FoundTile>,
+    ) -> Option<Passes> {
+        None
+    }
+    fn find<'a>(
+        &self,
+        source: FrameSourceTiles<'a>,
+        order: &[usize],
+        id: &str,
+        placements: &'a Placements,
+        found: &mut Vec<FoundTile>,
+    ) -> SmallVec<[Self::Frame<'a>; 64]>;
+    fn at<'a>(
+        &self,
+        source: FrameSourceTiles<'a>,
+        found: Range<usize>,
+        id: &str,
+        placements: &'a Placements,
+        drape: Option<(UnwrappedTileID, bool)>,
+    ) -> SmallVec<[Self::Frame<'a>; 64]>;
+    fn update(
+        &mut self,
+        base: &mut RenderLayerBase,
+        parameters: &mut LayerUpdateParameters<'_>,
+        picked: &mut Vec<OverscaledTileID>,
+        draws_dirty: &mut bool,
+        tiles: &[Self::Frame<'_>],
+    );
+    fn shaders(
+        &mut self,
+        base: &RenderLayerBase,
+        res: Resources<'_>,
+        projection: ProjectionVariant,
+        env: ShaderEnv,
+        keys: &mut Vec<ShaderKey>,
+    );
+    fn keeps<'a>(
+        &'a self,
+        base: &'a RenderLayerBase,
+        res: Resources<'a>,
+        frame: &'a LayerFrame<'_>,
+        value: &Self::Tile,
+    ) -> bool;
+    fn tile<'a>(
+        &'a mut self,
+        base: &'a RenderLayerBase,
+        res: Resources<'a>,
+        frame: &'a LayerFrame<'_>,
+        tile: &Self::Frame<'_>,
+        previous: Option<Self::Tile>,
+    ) -> Option<Self::Tile>;
+    fn prepare<'a>(&'a mut self, cx: Preparation<'a, '_, Self::Tile>, tiles: &[Self::Frame<'_>], draws: &mut Draws);
+    fn surface_shading(&mut self, frame: &LayerFrame<'_>) -> Option<&mut dyn SurfaceShading>;
+    fn lend(&mut self, at: LendAt, lent: Lent<'_>);
+    fn update_paint_resources(
+        &mut self,
+        _drawn: bool,
+        _retry_failed: bool,
+        _hold: &mut dyn FnMut(&DynamicLayerType, &[DrawResourceRef]) -> HeldResources,
+    ) -> bool {
+        true
+    }
+    fn paint_resources_revision(&self) -> (u64, u64) {
+        (0, 0)
+    }
+    fn hit(
+        &self,
+        region: &QueryRegion<'_>,
+        feature: &dyn mln_style::feature::GeometryTileFeature,
+        geometry: mln_style::feature::GeometryRef<'_>,
+        feature_state: &mln_style::feature::FeatureState,
+    ) -> Hit;
+    fn hit_frame(
+        &self,
+        view: &View,
+        geometry: &[ScreenCoordinate],
+        ground: Option<&TerrainElevation>,
+        hits: &mut Vec<Feature>,
+    );
+}
+
+impl<L: Layer> LayerHooks for Typed<L> {
+    type Tile = L::Tile;
+    type Frame<'a> = FrameTile<'a, L>;
+    fn tile_order(&self) -> TileOrder {
+        L::TILE_ORDER
+    }
+    fn has_tiles(&self) -> bool {
+        has_tiles::<L>()
+    }
+    fn picks_tiles(&self) -> bool {
+        L::PICKS_TILES
+    }
+    fn retain_draws(&self) -> bool {
+        L::RETAIN_DRAWS
+    }
+    fn restyle_keeps_tiles(&self) -> bool {
+        L::RESTYLE_KEEPS_TILES
+    }
+    fn terrain(&self) -> OnTerrain {
+        L::TERRAIN
+    }
+    fn volume(&self) -> bool {
+        L::VOLUME
+    }
+    fn draws_heights(&self) -> bool {
+        L::DRAWS_HEIGHTS
+    }
+    fn routes(&self) -> bool {
+        L::ROUTES
+    }
+    fn restyle(&mut self, _: &mut RenderLayerBase, style: &Arc<dyn ErasedLayerStyle>) -> bool {
+        let Some(style) = LayerStyle::recover(style) else { return false };
+        self.values.style = style;
+        true
+    }
+    fn transition(&mut self, base: &mut RenderLayerBase, parameters: &TransitionParameters) {
+        let values = &mut self.values;
+        let prior = std::mem::take(&mut values.transitioning);
+        values.transitioning = L::Style::paint_for_evaluation(&values.style).transitioned(parameters, prior);
+        base.style_dependencies = <L::Style as StyleLayerType>::PaintProperties::dependencies(&values.transitioning);
+    }
+
+    fn evaluate(&mut self, base: &mut RenderLayerBase, parameters: &PropertyEvaluationParameters) -> bool {
+        let mut evaluated = self.values.evaluate(parameters, L::crossfades(&self.values));
+        let mut evaluation =
+            self.layer.evaluate(EvaluateCx { values: &self.values, parameters, evaluated: &mut evaluated });
+        evaluation.blend = L::Style::layer_blend(&evaluated.paint);
+        base.passes = evaluation.passes();
+        base.evaluation = evaluation;
+        self.values.set_evaluated(base, evaluated)
+    }
+
+    fn has_transition(&self) -> bool {
+        <L::Style as StyleLayerType>::PaintProperties::has_transition(&self.values.transitioning)
+    }
+
+    fn uses_crossfade(&self) -> bool {
+        L::crossfades(&self.values)
+    }
+
+    fn has_crossfade(&self) -> bool {
+        L::crossfades(&self.values) && self.values.evaluated.crossfade.t != 1.0
+    }
+
+    fn find_without_update(
+        &self,
+        source: Option<(FrameSourceTiles<'_>, &[usize])>,
+        id: &str,
+        found: &mut Vec<FoundTile>,
+    ) -> Option<Passes> {
+        if self.layer.wants_update(&self.values) {
+            return None;
+        }
+        let passes = source.and_then(|(tiles, order)| tiles.find_found::<L>(order, id, found));
+        Some(passes.unwrap_or(Passes::EMPTY))
+    }
+
+    fn find<'a>(
+        &self,
+        source: FrameSourceTiles<'a>,
+        order: &[usize],
+        id: &str,
+        _: &'a Placements,
+        found: &mut Vec<FoundTile>,
+    ) -> FrameTiles<'a, L> {
+        source.find::<L>(order, id, found)
+    }
+    fn at<'a>(
+        &self,
+        source: FrameSourceTiles<'a>,
+        found: Range<usize>,
+        id: &str,
+        _: &'a Placements,
+        drape: Option<(UnwrappedTileID, bool)>,
+    ) -> FrameTiles<'a, L> {
+        match drape {
+            Some((tile, globe)) => source.overlapping::<L>(found, id, tile, globe),
+            None => source.at::<L>(source.found(found), id),
+        }
+    }
+    fn update(
+        &mut self,
+        base: &mut RenderLayerBase,
+        parameters: &mut LayerUpdateParameters<'_>,
+        picked: &mut Vec<OverscaledTileID>,
+        draws_dirty: &mut bool,
+        tiles: &[Self::Frame<'_>],
+    ) {
+        self.layer.update(
+            UpdateCx {
+                values: &self.values,
+                parameters,
+                picked,
+                draws_dirty,
+                image_dependencies: &mut base.image_dependencies,
+            },
+            tiles,
+        );
+    }
+    fn shaders(
+        &mut self,
+        base: &RenderLayerBase,
+        res: Resources<'_>,
+        projection: ProjectionVariant,
+        env: ShaderEnv,
+        keys: &mut Vec<ShaderKey>,
+    ) {
+        self.layer.shaders(&mut ShadersCx { base, values: &self.values, res, projection, env, keys });
+    }
+    fn keeps<'a>(
+        &'a self,
+        base: &'a RenderLayerBase,
+        res: Resources<'a>,
+        frame: &'a LayerFrame<'_>,
+        value: &Self::Tile,
+    ) -> bool {
+        self.layer.keeps(&TileCx { base, values: &self.values, res, frame }, value)
+    }
+    fn tile<'a>(
+        &'a mut self,
+        base: &'a RenderLayerBase,
+        res: Resources<'a>,
+        frame: &'a LayerFrame<'_>,
+        tile: &Self::Frame<'_>,
+        previous: Option<Self::Tile>,
+    ) -> Option<Self::Tile> {
+        self.layer.tile(&mut TileCx { base, values: &self.values, res, frame }, *tile, tile.data()?, previous)
+    }
+    fn prepare<'a>(&'a mut self, cx: Preparation<'a, '_, Self::Tile>, tiles: &[Self::Frame<'_>], draws: &mut Draws) {
+        let Preparation { base, tiles: map, picked, res, frame, targets, stores } = cx;
+        self.layer.prepare(
+            &mut PrepareCx {
+                base,
+                values: &self.values,
+                tiles: map,
+                picked,
+                res,
+                frame,
+                targets,
+                placements: stores.placements,
+                atlas: stores.atlas,
+            },
+            tiles,
+            draws,
+        );
+    }
+    fn lend(&mut self, at: LendAt, lent: Lent<'_>) {
+        self.layer.lend(at, lent);
+    }
+    fn surface_shading(&mut self, frame: &LayerFrame<'_>) -> Option<&mut dyn SurfaceShading> {
+        self.layer.surface_shading(&self.values, frame)
+    }
+
+    fn hit(
+        &self,
+        region: &QueryRegion<'_>,
+        feature: &dyn mln_style::feature::GeometryTileFeature,
+        geometry: mln_style::feature::GeometryRef<'_>,
+        feature_state: &mln_style::feature::FeatureState,
+    ) -> Hit {
+        self.layer.hit(&self.values, region, feature, geometry, feature_state)
+    }
+
+    fn hit_frame(
+        &self,
+        view: &View,
+        geometry: &[ScreenCoordinate],
+        ground: Option<&TerrainElevation>,
+        hits: &mut Vec<Feature>,
+    ) {
+        self.layer.hit_frame(&FrameQuery { values: &self.values, view, geometry, ground }, hits);
+    }
 }
 
 impl<L: Layer> Hosted<L> {
-    /// The render layer of the layer `style`, before its values transition.
     pub(crate) fn new(style: Arc<LayerStyle<L::Style>>) -> Self {
         let (base, values) = LayerValues::new(style, entry::<L>());
         let layer = L::new(&values);
-        Hosted {
+        Self::from_hooks(base, Typed { layer, values })
+    }
+    /// [`new`](Self::new), boxed as a [`RenderLayer`].
+    pub(crate) fn boxed(style: Arc<LayerStyle<L::Style>>) -> Box<dyn RenderLayer> {
+        Box::new(Self::new(style))
+    }
+
+    /// The layer and its values, which benchmarks fill as the layer's
+    /// update would.
+    #[cfg(feature = "bench")]
+    pub(crate) fn layer_mut(&mut self) -> (&mut L, &LayerValues<L::Style>) {
+        (&mut self.hooks.layer, &self.hooks.values)
+    }
+}
+
+impl<H: LayerHooks> LayerExecutor<H> {
+    pub(crate) fn from_hooks(base: RenderLayerBase, hooks: H) -> Self {
+        Self {
             base,
-            values,
+            hooks,
             tiles: TileMap::default(),
             picked: Vec::new(),
             draws: Draws::default(),
@@ -1284,11 +1673,9 @@ impl<L: Layer> Hosted<L> {
             deferred_shaders_added: None,
             offscreen_eviction_epoch: 0,
             retain_offscreen: true,
-            layer,
+            paint_revision: (0, 0),
         }
     }
-
-    /// The subset of `epochs` that affect layers of type `L`.
     fn relevant_epochs(&self, epochs: DrawFrameEpochs) -> DrawFrameEpochs {
         DrawFrameEpochs {
             base: epochs.base,
@@ -1297,18 +1684,6 @@ impl<L: Layer> Hosted<L> {
             shadow: epochs.shadow,
             images: epochs.images,
         }
-    }
-
-    /// [`new`](Self::new), boxed as a [`RenderLayer`].
-    pub(crate) fn boxed(style: Arc<LayerStyle<L::Style>>) -> Box<dyn RenderLayer> {
-        Box::new(Self::new(style))
-    }
-
-    /// The layer and its values, which benchmarks fill as the layer's
-    /// update would.
-    #[cfg(feature = "bench")]
-    pub(crate) fn layer_mut(&mut self) -> (&mut L, &LayerValues<L::Style>) {
-        (&mut self.layer, &self.values)
     }
 
     /// Makes `variant` the projection the layer draws in: where its draws
@@ -1347,25 +1722,25 @@ impl<L: Layer> Hosted<L> {
         gpu: &mut dyn Gpu,
         context: &mut Context,
         frame: &LayerFrame<'_>,
-        tiles: &[FrameTile<'_, L>],
+        tiles: &[H::Frame<'_>],
         can_skip_empty: bool,
     ) -> (bool, bool) {
-        let Hosted { base, values, tiles: map, layer, .. } = self;
+        let Self { base, hooks, tiles: map, .. } = self;
         let mut changed = false;
         let mut fading = false;
-        let mut cx = TileCx { base, values, res: Resources::new(gpu, context), frame };
-        if !has_tiles::<L>() {
+
+        if !hooks.has_tiles() {
             for (_, mut entry) in map.entries() {
-                if entry.get().is_some_and(|value| !layer.keeps(&cx, value)) {
+                if entry.get().is_some_and(|value| !hooks.keeps(base, Resources::new(gpu, context), frame, value)) {
                     entry.retire();
                     changed = true;
                 }
             }
             return (changed, false);
         }
-        for &tile in tiles {
+        for tile in tiles {
             let Some(mut entry) = map.entry(&tile.id()) else { continue };
-            if tile.fade().is_some() {
+            if tile.fading() {
                 changed = true;
                 fading = true;
             }
@@ -1375,18 +1750,15 @@ impl<L: Layer> Hosted<L> {
             if entry.has_changes() {
                 changed = true;
             }
-            if entry.get().is_some_and(|value| !layer.keeps(&cx, value)) {
+            if entry.get().is_some_and(|value| !hooks.keeps(base, Resources::new(gpu, context), frame, value)) {
                 entry.retire();
                 changed = true;
             }
-            if entry.get().is_none()
-                && (!can_skip_empty || !entry.tile_built())
-                && let Some(data) = tile.data()
-            {
+            if entry.get().is_none() && (!can_skip_empty || !entry.tile_built()) && tile.has_data() {
                 // A new value copies its bucket as it is.
                 entry.take_changes();
                 let previous = entry.take_previous();
-                let built = layer.tile(&mut cx, tile, data, previous);
+                let built = hooks.tile(base, Resources::new(gpu, context), frame, tile, previous);
                 let built_some = built.is_some();
                 entry.set(built);
                 entry.mark_tile_built();
@@ -1410,14 +1782,20 @@ impl<L: Layer> Hosted<L> {
         &mut self,
         gpu: &mut dyn Gpu,
         parameters: &mut PaintParameters<'_>,
-        tiles: &[FrameTile<'_, L>],
+        tiles: &[H::Frame<'_>],
         occluders: &[UnwrappedTileID],
         into: DrawsFor<'_>,
         stores: FrameStores<'_>,
     ) {
+        // Tile state can refer to resources acquired by the layer's paint.
+        let revision = self.hooks.paint_resources_revision();
+        if revision != self.paint_revision {
+            self.paint_revision = revision;
+            self.retire_draws();
+        }
         let epochs = self.relevant_epochs(parameters.draw_epochs);
         let is_map = matches!(into, DrawsFor::Map(_));
-        let can_retain = L::RETAIN_DRAWS
+        let can_retain = self.hooks.retain_draws()
             && matches!(into, DrawsFor::Map(ref targets) if !targets.is_active())
             && !self.draws_dirty
             && self.prepared_epochs == Some(epochs)
@@ -1447,28 +1825,14 @@ impl<L: Layer> Hosted<L> {
         if can_retain && !tiles_changed {
             return;
         }
-        let Hosted { base, values, tiles: map, picked, draws, layer, .. } = self;
+        let Self { base, hooks, tiles: map, picked, draws, .. } = self;
         let (draws, picked, targets) = match into {
             DrawsFor::Map(targets) => (draws, &picked[..], Some(targets)),
             DrawsFor::Drape(draws, tile) => (draws, std::slice::from_ref(tile), None),
         };
         draws.begin();
         let res = Resources::new(&mut *gpu, &mut *parameters.context);
-        layer.prepare(
-            &mut PrepareCx {
-                base,
-                values,
-                tiles: map,
-                picked,
-                res,
-                frame: &frame,
-                targets,
-                placements: stores.placements,
-                atlas: stores.atlas,
-            },
-            tiles,
-            draws,
-        );
+        hooks.prepare(Preparation { base, tiles: map, picked, res, frame: &frame, targets, stores }, tiles, draws);
         let camera_tiles = tiles.iter().filter(|tile| !tile.shadow_only()).map(|tile| tile.draw_id().to_unwrapped());
         finish_layer_draws(draws, gpu, parameters, camera_tiles, occluders);
         if is_map {
@@ -1484,7 +1848,7 @@ impl<L: Layer> Hosted<L> {
 
 /// Finalizes `draws` after a layer's `prepare` hook, attaching the frame's
 /// paint parameters and deduplicated clip tiles when `occluders` are present.
-pub(crate) fn finish_layer_draws(
+fn finish_layer_draws(
     draws: &mut Draws,
     gpu: &mut dyn Gpu,
     parameters: &mut PaintParameters<'_>,
@@ -1508,7 +1872,7 @@ pub(crate) fn finish_layer_draws(
 /// Lends the backend's commands of `gpu` `at` its time in the frame of
 /// `parameters` to `callback`, where the frame has them to lend: in a pass,
 /// the open one. A lend that fails fails the frame.
-pub(crate) fn lend_layer_commands(
+fn lend_layer_commands(
     gpu: &mut dyn Gpu,
     parameters: &mut PaintParameters<'_>,
     at: LendAt,
@@ -1531,12 +1895,6 @@ pub(crate) fn lend_layer_commands(
     if let Err(error) = lent {
         parameters.context.fail(format!("Lending a layer the frame's commands failed: {error}"));
     }
-}
-
-/// Lends `layer` the backend's commands of `gpu` `at` its time in the frame
-/// of `parameters`.
-fn lend<L: Layer>(layer: &mut L, gpu: &mut dyn Gpu, parameters: &mut PaintParameters<'_>, at: LendAt) {
-    lend_layer_commands(gpu, parameters, at, |lent| layer.lend(at, lent));
 }
 
 /// Whether layers of `L`'s type draw from their source's tiles: false for a
@@ -1876,19 +2234,19 @@ pub trait RenderLayer {
     }
 }
 
-impl<L: Layer> RenderLayer for Hosted<L> {
+impl<H: LayerHooks> RenderLayer for LayerExecutor<H> {
     fn base(&self) -> &RenderLayerBase {
         &self.base
     }
 
     fn tile_order(&self) -> TileOrder {
-        L::TILE_ORDER
+        self.hooks.tile_order()
     }
 
     fn restyle(&mut self, parameters: &TransitionParameters, style: &Arc<dyn ErasedLayerStyle>) {
         self.shaders_added = None;
         self.deferred_shaders_added = None;
-        if L::RESTYLE_KEEPS_TILES {
+        if self.hooks.restyle_keeps_tiles() {
             self.draws.clear();
             self.draws_dirty = true;
             self.prepared_epochs = None;
@@ -1896,139 +2254,65 @@ impl<L: Layer> RenderLayer for Hosted<L> {
         } else {
             self.retire_draws();
         }
-        if let Some(recovered) = LayerStyle::recover(style) {
-            self.values.style = recovered;
+        if self.hooks.restyle(&mut self.base, style) {
             self.base.style = Arc::clone(style);
         }
         self.transition(parameters);
     }
-
+    fn renders_source(&self) -> bool {
+        self.hooks.renders_source()
+    }
     fn transition(&mut self, parameters: &TransitionParameters) {
-        let values = &mut self.values;
-        let prior = std::mem::take(&mut values.transitioning);
-        values.transitioning = L::Style::paint_for_evaluation(&values.style).transitioned(parameters, prior);
-        self.base.style_dependencies =
-            <L::Style as StyleLayerType>::PaintProperties::dependencies(&values.transitioning);
+        self.hooks.transition(&mut self.base, parameters);
     }
-
     fn evaluate(&mut self, parameters: &PropertyEvaluationParameters) {
-        let mut evaluated = self.values.evaluate(parameters, L::crossfades(&self.values));
-        let mut evaluation =
-            self.layer.evaluate(EvaluateCx { values: &self.values, parameters, evaluated: &mut evaluated });
-        evaluation.blend = L::Style::layer_blend(&evaluated.paint);
-        let changed = evaluation.changed;
-        let passes = evaluation.passes();
-        self.base.passes = passes;
-        self.base.evaluation = evaluation;
-        self.draws_dirty = true;
-        evaluated.render_passes = passes;
-        if !changed
-            && Arc::ptr_eq(&self.values.style, &self.values.evaluated.style)
-            && evaluated.paint == self.values.evaluated.paint
-            && evaluated.crossfade == self.values.evaluated.crossfade
-            && evaluated.render_passes == self.values.evaluated.render_passes
-        {
-            return;
+        if self.hooks.evaluate(&mut self.base, parameters) {
+            self.tiles.reset_built();
         }
-        self.values.set_evaluated(&mut self.base, evaluated);
-        self.tiles.reset_built();
+        self.draws_dirty = true;
     }
-
     fn has_transition(&self) -> bool {
-        <L::Style as StyleLayerType>::PaintProperties::has_transition(&self.values.transitioning)
+        self.hooks.has_transition()
     }
-
     fn uses_crossfade(&self) -> bool {
-        L::crossfades(&self.values)
+        self.hooks.uses_crossfade()
     }
-
     fn has_crossfade(&self) -> bool {
-        L::crossfades(&self.values) && self.values.evaluated.crossfade.t != 1.0
+        self.hooks.has_crossfade()
     }
 
     fn update(&mut self, parameters: &mut LayerUpdateParameters<'_>) {
         let casts_shadow = self.casts_shadow();
-        let Hosted {
-            base,
-            values,
-            tiles: map,
-            picked,
-            draws_dirty,
-            offscreen_eviction_epoch,
-            retain_offscreen,
-            layer,
-            ..
-        } = self;
+        let Self { base, hooks, tiles: map, picked, draws_dirty, offscreen_eviction_epoch, retain_offscreen, .. } =
+            self;
         *retain_offscreen = parameters.retain_offscreen;
-        base.image_dependencies.clear();
-        if !has_tiles::<L>() {
+        if hooks.clear_image_dependencies_on_update() {
+            base.image_dependencies.clear();
+        }
+        if !hooks.has_tiles() {
             if !parameters.retain_offscreen {
                 map.clear_offscreen();
             }
-            layer.update(
-                UpdateCx { values, parameters, picked, draws_dirty, image_dependencies: &mut base.image_dependencies },
-                &[],
-            );
+            hooks.update(base, parameters, picked, draws_dirty, &[]);
             return;
         }
         let start = parameters.found.len();
         let prev_passes = base.passes;
         base.passes = base.evaluation.passes();
-        if !layer.wants_update(values) {
-            let found_tiles = parameters.tiles(L::TILE_ORDER, casts_shadow).and_then(|(source_tiles, order)| {
-                let tile_passes = source_tiles.find_found::<L>(order, &base.style.base().id, parameters.found)?;
-                Some((source_tiles, tile_passes))
-            });
-            let Some((source_tiles, tile_passes)) = found_tiles else {
-                base.found = start..start;
-                if base.passes != prev_passes {
-                    *draws_dirty = true;
-                }
-                if !map.is_empty() {
-                    map.set_tiles_with_cache(std::iter::empty(), parameters.retain_offscreen);
-                    *draws_dirty = true;
-                } else if !parameters.retain_offscreen {
-                    map.clear_offscreen();
-                }
-                prune_evicted_offscreen(map, parameters, offscreen_eviction_epoch);
-                return;
-            };
-            base.found = start..parameters.found.len();
-            base.passes |= tile_passes;
-            if base.passes != prev_passes {
-                *draws_dirty = true;
-            }
-            if map.set_tiles_with_cache(
-                parameters.found[start..]
-                    .iter()
-                    .filter_map(|found| source_tiles.tile(found.tile).map(RenderTile::overscaled_tile_id)),
-                parameters.retain_offscreen,
-            ) {
-                *draws_dirty = true;
-            }
-            prune_evicted_offscreen(map, parameters, offscreen_eviction_epoch);
-            return;
-        }
-        let tiles = match parameters.tiles(L::TILE_ORDER, casts_shadow) {
-            Some((tiles, order)) => tiles.find::<L>(order, &base.style.base().id, parameters.found),
-            None => FrameTiles::new(),
-        };
-        base.found = start..parameters.found.len();
-        if tiles.is_empty() {
-            if base.passes != prev_passes {
-                *draws_dirty = true;
-            }
-            if !map.is_empty() {
-                layer.update(
-                    UpdateCx {
-                        values,
-                        parameters,
-                        picked,
-                        draws_dirty,
-                        image_dependencies: &mut base.image_dependencies,
-                    },
-                    &[],
+        let source = parameters.tiles(hooks.tile_order(), casts_shadow);
+        let id = &base.style.base().id;
+        if let Some(passes) = hooks.find_without_update(source, id, parameters.found) {
+            base.set_found(start..parameters.found.len());
+            base.passes |= passes;
+            *draws_dirty |= base.passes != prev_passes;
+            if source.is_some() {
+                *draws_dirty |= map.set_tiles_with_cache(
+                    parameters.found[start..]
+                        .iter()
+                        .filter_map(|found| source?.0.tile(found.tile).map(RenderTile::overscaled_tile_id)),
+                    parameters.retain_offscreen,
                 );
+            } else if !map.is_empty() {
                 map.set_tiles_with_cache(std::iter::empty(), parameters.retain_offscreen);
                 *draws_dirty = true;
             } else if !parameters.retain_offscreen {
@@ -2037,19 +2321,29 @@ impl<L: Layer> RenderLayer for Hosted<L> {
             prune_evicted_offscreen(map, parameters, offscreen_eviction_epoch);
             return;
         }
-        for data in tiles.iter().filter_map(|tile| tile.data()) {
-            base.passes |= <L::Input as Find<L::Style>>::passes(data);
+        let tiles = match source {
+            Some((tiles, order)) => hooks.find(tiles, order, id, parameters.placements, parameters.found),
+            None => SmallVec::new(),
+        };
+        base.set_found(start..parameters.found.len());
+        if tiles.is_empty() {
+            *draws_dirty |= base.passes != prev_passes;
+            if !map.is_empty() {
+                hooks.update(base, parameters, picked, draws_dirty, &[]);
+                map.set_tiles_with_cache(std::iter::empty(), parameters.retain_offscreen);
+                *draws_dirty = true;
+            } else if !parameters.retain_offscreen {
+                map.clear_offscreen();
+            }
+            prune_evicted_offscreen(map, parameters, offscreen_eviction_epoch);
+            return;
         }
-        if base.passes != prev_passes {
-            *draws_dirty = true;
+        for tile in &tiles {
+            base.passes |= tile.passes();
         }
-        layer.update(
-            UpdateCx { values, parameters, picked, draws_dirty, image_dependencies: &mut base.image_dependencies },
-            &tiles,
-        );
-        if map.set_tiles_with_cache(tiles.iter().map(|tile| tile.id()), parameters.retain_offscreen) {
-            *draws_dirty = true;
-        }
+        *draws_dirty |= base.passes != prev_passes;
+        hooks.update(base, parameters, picked, draws_dirty, &tiles);
+        *draws_dirty |= map.set_tiles_with_cache(tiles.iter().map(TileView::id), parameters.retain_offscreen);
         prune_evicted_offscreen(map, parameters, offscreen_eviction_epoch);
     }
 
@@ -2062,20 +2356,19 @@ impl<L: Layer> RenderLayer for Hosted<L> {
         if deferred {
             if self.shaders_added == Some((projection, env))
                 || self.deferred_shaders_added == Some((projection, env))
-                || (self.values.evaluated.render_passes.is_empty()
+                || (self.base.evaluation.passes().is_empty()
                     && !self.base.style_dependencies.intersects(Dependency::ZOOM))
             {
                 return;
             }
             self.deferred_shaders_added = Some((projection, env));
         } else {
-            if self.shaders_added == Some((projection, env)) || self.values.evaluated.render_passes.is_empty() {
+            if self.shaders_added == Some((projection, env)) || self.base.evaluation.passes().is_empty() {
                 return;
             }
             self.shaders_added = Some((projection, env));
         }
-        let Hosted { base, values, layer, .. } = self;
-        layer.shaders(&mut ShadersCx { base, values, res, projection, env, keys });
+        self.hooks.shaders(&self.base, res, projection, env, keys);
     }
 
     fn update_draws(
@@ -2086,29 +2379,29 @@ impl<L: Layer> RenderLayer for Hosted<L> {
         targets: &mut SharedTargets,
         stores: FrameStores<'_>,
     ) {
-        if !has_tiles::<L>() {
+        if !self.hooks.has_tiles() {
             let stands = self.terrain().stands() && parameters.ground.is_some();
             self.use_projection_variant(ProjectionVariant::new(parameters.view().is_globe(), stands));
             // A layer that picks tiles draws those its update picked.
-            if L::PICKS_TILES && self.tiles.set_tiles_with_cache(self.picked.iter().copied(), self.retain_offscreen) {
+            if self.hooks.picks_tiles()
+                && self.tiles.set_tiles_with_cache(self.picked.iter().copied(), self.retain_offscreen)
+            {
                 self.draws_dirty = true;
             }
-            if L::PICKS_TILES && self.tiles.is_empty() {
+            if self.hooks.picks_tiles() && self.tiles.is_empty() {
                 self.remove_frame_draws();
             } else {
                 self.draw(gpu, parameters, &[], &[], DrawsFor::Map(targets), stores);
             }
             return;
         }
-        let Some((source, found)) =
-            source.map(|source| (source, source.found(self.base.found.clone()))).filter(|(_, found)| !found.is_empty())
-        else {
+        let Some(source) = source.filter(|source| !source.found(self.base.found.clone()).is_empty()) else {
             self.remove_frame_draws();
             return;
         };
         let stands = self.terrain().stands() && parameters.ground.is_some();
         self.use_projection_variant(ProjectionVariant::new(parameters.view().is_globe(), stands));
-        let tiles = source.at::<L>(found, self.id());
+        let tiles = self.hooks.at(source, self.base.found.clone(), self.id(), stores.placements, None);
         self.draw(gpu, parameters, &tiles, source.occluders(), DrawsFor::Map(targets), stores);
     }
 
@@ -2128,7 +2421,7 @@ impl<L: Layer> RenderLayer for Hosted<L> {
     }
 
     fn terrain(&self) -> OnTerrain {
-        if self.base.raised { OnTerrain::Stands(GroundDepth::None) } else { L::TERRAIN }
+        if self.base.raised { OnTerrain::Stands(GroundDepth::None) } else { self.hooks.terrain() }
     }
 
     fn draws_on_ground(&self) -> bool {
@@ -2136,11 +2429,11 @@ impl<L: Layer> RenderLayer for Hosted<L> {
     }
 
     fn casts_shadow(&self) -> bool {
-        self.base.evaluation.casts_shadow && (!L::DRAWS_HEIGHTS || self.base.raised)
+        self.base.evaluation.casts_shadow && (!self.hooks.draws_heights() || self.base.raised)
     }
 
     fn geometry(&self) -> SceneGeometry {
-        if L::VOLUME {
+        if self.hooks.volume() {
             SceneGeometry::Volume
         } else if self.base.raised {
             SceneGeometry::Raised
@@ -2150,7 +2443,7 @@ impl<L: Layer> RenderLayer for Hosted<L> {
     }
 
     fn routes(&self) -> bool {
-        L::ROUTES && !self.base.raised
+        self.hooks.routes() && !self.base.raised
     }
 
     fn set_route(&mut self, route: Option<usize>) {
@@ -2169,11 +2462,11 @@ impl<L: Layer> RenderLayer for Hosted<L> {
     }
 
     fn surface_shading(&mut self, frame: &LayerFrame<'_>) -> Option<&mut dyn SurfaceShading> {
-        self.layer.surface_shading(&self.values, frame)
+        self.hooks.surface_shading(frame)
     }
 
     fn found(&self) -> Option<Range<usize>> {
-        has_tiles::<L>().then(|| self.base.found.clone())
+        self.hooks.has_tiles().then(|| self.base.found.clone())
     }
 
     fn update_drape_draws(
@@ -2193,8 +2486,8 @@ impl<L: Layer> RenderLayer for Hosted<L> {
             debug_assert!(false, "a layer that doesn't drape in a drape");
             return;
         }
-        if !has_tiles::<L>() {
-            if L::PICKS_TILES {
+        if !self.hooks.has_tiles() {
+            if self.hooks.picks_tiles() {
                 self.tiles.set_tiles(drape.tiles.iter().copied());
             }
             self.draw(gpu, parameters, &[], &[], DrawsFor::Drape(draws, &drape.tile), drape.stores);
@@ -2203,7 +2496,13 @@ impl<L: Layer> RenderLayer for Hosted<L> {
         let (tiles, occluders) = match source {
             Some(source) => {
                 let drape_id = drape.tile.to_unwrapped();
-                let tiles = source.overlapping::<L>(self.base.found.clone(), self.id(), drape_id, drape.globe);
+                let tiles = self.hooks.at(
+                    source,
+                    self.base.found.clone(),
+                    self.id(),
+                    drape.stores.placements,
+                    Some((drape_id, drape.globe)),
+                );
                 let occluders: SmallVec<[UnwrappedTileID; 16]> = if source.occluders().is_empty() {
                     SmallVec::new()
                 } else {
@@ -2211,7 +2510,7 @@ impl<L: Layer> RenderLayer for Hosted<L> {
                 };
                 (tiles, occluders)
             }
-            None => (FrameTiles::new(), SmallVec::new()),
+            None => (SmallVec::new(), SmallVec::new()),
         };
         if tiles.is_empty() {
             draws.clear();
@@ -2231,12 +2530,25 @@ impl<L: Layer> RenderLayer for Hosted<L> {
         self.draws_dirty = true;
     }
 
+    fn update_paint_resources(
+        &mut self,
+        drawn: bool,
+        retry_failed: bool,
+        hold: &mut dyn FnMut(&DynamicLayerType, &[DrawResourceRef]) -> HeldResources,
+    ) -> bool {
+        self.hooks.update_paint_resources(drawn, retry_failed, hold)
+    }
+    fn paint_resources_revision(&self) -> (u64, u64) {
+        self.hooks.paint_resources_revision()
+    }
+
     fn set_renderable(&mut self, renderable: bool) {
         self.base.is_renderable = renderable;
         self.draws_dirty = true;
         self.prepared_epochs = None;
         if !renderable {
             self.base.image_dependencies.clear();
+            self.hooks.on_hidden();
             self.tiles.clear_tiles();
             self.draws.clear();
             self.clip_occluders.clear();
@@ -2286,13 +2598,13 @@ impl<L: Layer> RenderLayer for Hosted<L> {
     }
 
     fn render(&mut self, gpu: &mut dyn Gpu, parameters: &mut PaintParameters<'_>, order: DrawOrder, routed: bool) {
-        let Hosted { base, draws, layer, .. } = self;
+        let Self { base, draws, hooks, .. } = self;
         if base.is_renderable && base.route.is_some() != routed {
             draws.skip(parameters, order);
         } else if base.is_renderable {
             let lends = draws.lends(LendAt::Pass) && parameters.pass_state.pass == Pass::Translucent;
             let mut lend_pass = |gpu: &mut dyn Gpu, parameters: &mut PaintParameters<'_>| {
-                lend(layer, gpu, parameters, LendAt::Pass);
+                lend_layer_commands(gpu, parameters, LendAt::Pass, |lent| hooks.lend(LendAt::Pass, lent));
             };
             draws.render(gpu, parameters, order, lends.then_some(&mut lend_pass));
         }
@@ -2302,7 +2614,9 @@ impl<L: Layer> RenderLayer for Hosted<L> {
         if self.base.is_renderable {
             self.draws.render_targets(gpu, parameters);
             if self.draws.lends(LendAt::BeforePasses) {
-                lend(&mut self.layer, gpu, parameters, LendAt::BeforePasses);
+                lend_layer_commands(gpu, parameters, LendAt::BeforePasses, |lent| {
+                    self.hooks.lend(LendAt::BeforePasses, lent);
+                });
             }
         }
     }
@@ -2314,7 +2628,7 @@ impl<L: Layer> RenderLayer for Hosted<L> {
         geometry: mln_style::feature::GeometryRef<'_>,
         feature_state: &mln_style::feature::FeatureState,
     ) -> Hit {
-        self.layer.hit(&self.values, region, feature, geometry, feature_state)
+        self.hooks.hit(region, feature, geometry, feature_state)
     }
 
     fn hit_frame(
@@ -2326,7 +2640,7 @@ impl<L: Layer> RenderLayer for Hosted<L> {
     ) {
         if self.base.is_renderable {
             let ground = ground.filter(|_| self.terrain() != OnTerrain::Flat);
-            self.layer.hit_frame(&FrameQuery { values: &self.values, view, geometry, ground }, hits);
+            self.hooks.hit_frame(view, geometry, ground, hits);
         }
     }
 }

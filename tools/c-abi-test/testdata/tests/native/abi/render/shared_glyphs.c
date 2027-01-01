@@ -55,9 +55,9 @@ static mln_test_provider* install_glyph_provider(mln_runtime runtime) {
   resources[0] = (mln_test_provided_resource){
     .url = "test://fonts/TestFont/0-255.pbf",
     .response = {
-      .status = MLN_RESOURCE_RESPONSE_STATUS_OK,
-      .bytes = glyph_pbf,
-      .byte_count = sizeof(glyph_pbf),
+      .metadata.outcome.kind = MLN_RESOURCE_OUTCOME_DATA,
+      .body.data = glyph_pbf,
+      .body.size = sizeof(glyph_pbf),
     },
   };
   mln_test_provider* provider = mln_test_provider_create(resources, 1);
@@ -73,9 +73,9 @@ static void render_text(
     mln_test_map_set_style_json(map, MLN_BUFFER_LITERAL(text_style_json))
   );
   mln_test_render_until_idle(runtime, map, fixture);
-  mln_texture_image_info info = {0};
+  mln_msg_pixel_layout info = {0};
   MLN_TEST_OK(mln_test_render_read_back(fixture, &info, pixels, pixel_bytes));
-  TEST_ASSERT_EQUAL_size_t(pixel_bytes, info.byte_length);
+  TEST_ASSERT_EQUAL_size_t(pixel_bytes, (size_t)info.stride * info.height);
 }
 
 static bool all_white(const uint8_t* pixels) {
@@ -120,8 +120,8 @@ static void maps_of_one_runtime_render_the_glyphs_they_share(void) {
   mln_test_render_fixture_destroy(&first);
   mln_test_destroy_map(first_map);
   mln_test_render_demand_forced(&second, 1);
-  mln_handle_dispose(mln_test_render_wait_for_results(&second), NULL);
-  mln_texture_image_info info = {0};
+  mln_test_free_frames(mln_test_render_wait_for_results(&second));
+  mln_msg_pixel_layout info = {0};
   MLN_TEST_OK(mln_test_render_read_back(&second, &info, actual, pixel_bytes));
   TEST_ASSERT_EQUAL_MEMORY(expected, actual, pixel_bytes);
 

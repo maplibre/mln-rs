@@ -27,11 +27,12 @@ use crate::tile::feature::Feature;
 pub(super) mod build;
 pub(super) mod convert;
 mod frame;
+mod lend;
 pub(super) mod query;
 pub(crate) mod resources;
 mod validate;
 
-use self::build::{EngineTileBuildCx, EngineTileGeometryBuilder};
+use self::build::build_plugin_bucket;
 use self::convert::{
     EngineArcEvaluatedLayer, EngineHost, EngineRefEvaluatedLayer, from_projection_variant, to_evaluation,
 };
@@ -86,24 +87,11 @@ impl<P: LayerPlugin> DynamicLayerHandler for PluginLayerHandler<P> {
     }
 
     fn build_bucket(&self, cx: &mut DynamicBuildCx<'_>) -> Result<Option<DynamicBucket>, StyleError> {
-        let source_layer = cx.source_layer()?;
-        let mut build_cx = EngineTileBuildCx::new(cx, &source_layer);
-        let mut builder = EngineTileGeometryBuilder::new();
-        let res = {
-            let mut api_cx = TileBuildCx::from_backend(&mut build_cx);
-            let mut api_builder = TileGeometryBuilder::from_backend(&mut builder);
+        build_plugin_bucket(cx, &self.name, |cx, builder| {
+            let mut api_cx = TileBuildCx::from_backend(cx);
+            let mut api_builder = TileGeometryBuilder::from_backend(builder);
             self.plugin.build_tile_geometry(&mut api_cx, &mut api_builder)
-        };
-        builder.bucket.draw_resources = build_cx.take_draw_resources();
-        drop(build_cx);
-        if let Err(err) = res {
-            return Err(StyleError::failed(format!("plugin layer '{}' build_tile_geometry failed: {err}", self.name)));
-        }
-        if builder.bucket.is_empty() {
-            return Ok(None);
-        }
-        builder.bucket.binders = cx.take_binders();
-        Ok(Some(builder.bucket))
+        })
     }
 
     fn decode_resource(
@@ -231,6 +219,12 @@ impl<I: LayerInstance> DynamicLayerInstance for PluginLayerInstance<I> {
         }
     }
 
+    fn lend(&mut self, _at: crate::draw::LendAt, lent: crate::draw::Lent<'_>) {
+        if let Some(params) = lent.plugin_parameters() {
+            self.instance.lend(&params);
+        }
+    }
+
     fn hit(
         &self,
         values: &DynamicLayerValues,
@@ -249,7 +243,7 @@ impl<I: LayerInstance> DynamicLayerInstance for PluginLayerInstance<I> {
 
     fn hit_frame(&self, query: &DynamicFrameQuery<'_>, hits: &mut Vec<Feature>) {
         let ro = EngineFrameQueryCxRo::new(query);
-        let mut rw = EngineFrameQueryCxRw { hits };
+        let mut rw = EngineFrameQueryCxRw::new(hits);
         let mut api_cx = FrameQueryCx::from_backends(&ro, &mut rw);
         self.instance.hit_frame(&mut api_cx);
     }

@@ -6,83 +6,82 @@
 #include "support/style.h"
 #include "support/test_support.h"
 
-static mln_feature_state_selector selector_with_id(
-  const char* source_id, mln_feature_id feature_id
+static mln_msg_feature_selector selector_with_id(
+  const char* source_id, mln_msg_wire_feature_id feature_id
 ) {
-  return (mln_feature_state_selector){
-    .size = sizeof(mln_feature_state_selector),
-    .fields = MLN_FEATURE_STATE_SELECTOR_FEATURE_ID,
+  return (mln_msg_feature_selector){
     .source_id = mln_buffer_view_from_cstr(source_id),
-    .feature_id = feature_id,
+    .feature_id = {true, feature_id},
   };
 }
 
-static mln_feature_id string_id(const char* text) {
-  return (mln_feature_id){
-    .type = MLN_FEATURE_ID_TYPE_STRING,
+static mln_msg_wire_feature_id string_id(const char* text) {
+  return (mln_msg_wire_feature_id){
+    .kind = MLN_WIRE_FEATURE_ID_STRING,
     .data.string_value = mln_buffer_view_from_cstr(text),
   };
 }
 
-static mln_feature_id uint_id(uint64_t value) {
-  return (mln_feature_id){
-    .type = MLN_FEATURE_ID_TYPE_UINT, .data.uint_value = value
+static mln_msg_wire_feature_id uint_id(uint64_t value) {
+  return (mln_msg_wire_feature_id){
+    .kind = MLN_WIRE_FEATURE_ID_U64, .data.u64_value = value
   };
 }
 
-static mln_feature_id int_id(int64_t value) {
-  return (mln_feature_id){
-    .type = MLN_FEATURE_ID_TYPE_INT, .data.int_value = value
+static mln_msg_wire_feature_id int_id(int64_t value) {
+  return (mln_msg_wire_feature_id){
+    .kind = MLN_WIRE_FEATURE_ID_I64, .data.i64_value = value
   };
 }
 
-static mln_feature_id double_id(double value) {
-  return (mln_feature_id){
-    .type = MLN_FEATURE_ID_TYPE_DOUBLE, .data.double_value = value
+static mln_msg_wire_feature_id double_id(double value) {
+  return (mln_msg_wire_feature_id){
+    .kind = MLN_WIRE_FEATURE_ID_F64, .data.f64_value = value
   };
 }
 
-static mln_feature_state_selector selector_for(
+static mln_msg_feature_selector selector_for(
   const char* source_id, const char* source_layer_id, const char* feature_id
 ) {
-  mln_feature_state_selector selector = {
-    .size = sizeof(mln_feature_state_selector),
+  mln_msg_feature_selector selector = {
     .source_id = mln_buffer_view_from_cstr(source_id),
   };
   if (source_layer_id != NULL) {
-    selector.source_layer_id = mln_buffer_view_from_cstr(source_layer_id);
+    selector.source_layer_id =
+      (mln_msg_option_string){true, mln_buffer_view_from_cstr(source_layer_id)};
   }
   if (feature_id != NULL) {
-    selector.fields |= MLN_FEATURE_STATE_SELECTOR_FEATURE_ID;
-    selector.feature_id = string_id(feature_id);
+    selector.feature_id.present = true;
+    selector.feature_id.value = string_id(feature_id);
   }
   return selector;
 }
 
 static void set_state(
-  mln_map map, mln_feature_state_selector selector, const char* state
+  mln_map map, mln_msg_feature_selector selector, const char* state
 ) {
-  MLN_TEST_AWAIT_OK(mln_map_set_feature_state(
-    map, &selector, MLN_TEST_JSON_VALUE(mln_buffer_view_from_cstr(state)), &completion.descriptor,
-    MLN_TEST_DIAGNOSTIC
+  MLN_TEST_RPC_OK(mln_rpc_set_feature_state(
+    &rpc.client, map,
+    (mln_msg_set_feature_state){selector, mln_json_cstr(state)},
+    rpc.mailbox, 1, NULL
   ));
 }
 
-static void remove_state(mln_map map, mln_feature_state_selector selector) {
-  MLN_TEST_AWAIT_OK(mln_map_remove_feature_state(
-    map, &selector, &completion.descriptor, MLN_TEST_DIAGNOSTIC
+static void remove_state(mln_map map, mln_msg_feature_selector selector) {
+  MLN_TEST_RPC_OK(mln_rpc_remove_feature_state(
+    &rpc.client, map, selector, rpc.mailbox, 1, NULL
   ));
 }
 
 static void read_state(
-  mln_map map, mln_feature_state_selector selector, char* out, size_t capacity
+  mln_map map, mln_msg_feature_selector selector, char* out, size_t capacity
 ) {
-  mln_test_completion completion = mln_test_completion_buffer_view();
-  MLN_TEST_OK(mln_map_get_feature_state(
-    map, &selector, &completion.descriptor, MLN_TEST_DIAGNOSTIC
+  mln_test_rpc rpc = mln_test_rpc_open();
+  MLN_TEST_OK(mln_rpc_feature_state(
+    &rpc.client, map, selector, rpc.mailbox, 1, MLN_TEST_DIAGNOSTIC
   ));
   bool found = false;
-  MLN_TEST_OK(mln_test_style_finish_text(&completion, out, capacity, &found));
+  MLN_TEST_OK(mln_test_rpc_text(&rpc, out, capacity, &found));
   TEST_ASSERT_TRUE(found);
 }
 
@@ -96,7 +95,7 @@ static void read_state(
 static void state_merges_on_set_and_prunes_on_remove(void) {
   mln_runtime runtime = mln_test_create_runtime();
   mln_map map = mln_test_create_map(runtime);
-  const mln_feature_state_selector feature =
+  const mln_msg_feature_selector feature =
     selector_for("points", NULL, "feature-1");
 
   // State belongs to the map store, so no style or source needs to exist.
@@ -110,12 +109,12 @@ static void state_merges_on_set_and_prunes_on_remove(void) {
   TEST_ASSERT_NOT_NULL(strstr(merged, "\"count\":4"));
   TEST_ASSERT_NULL(strstr(merged, "\"count\":3"));
 
-  mln_feature_state_selector hover = feature;
-  hover.state_key = MLN_BUFFER_LITERAL("hover");
+  mln_msg_feature_selector hover = feature;
+  hover.state_key = (mln_msg_option_string){true, MLN_BUFFER_LITERAL("hover")};
   remove_state(map, hover);
   EXPECT_STATE("{\"count\":4}", map, feature);
-  mln_feature_state_selector count = hover;
-  count.state_key = MLN_BUFFER_LITERAL("count");
+  mln_msg_feature_selector count = hover;
+  count.state_key = (mln_msg_option_string){true, MLN_BUFFER_LITERAL("count")};
   remove_state(map, count);
   EXPECT_STATE("{}", map, feature);
   set_state(map, feature, "{\"label\":\"a\"}");
@@ -124,14 +123,13 @@ static void state_merges_on_set_and_prunes_on_remove(void) {
   EXPECT_STATE("{}", map, feature);
   // An empty state key selects every key, as no key does.
   set_state(map, feature, "{\"label\":\"b\",\"n\":1}");
-  mln_feature_state_selector every_key = feature;
-  every_key.state_key = (mln_buffer_view){.data = "label", .size = 0};
+  mln_msg_feature_selector every_key = feature;
+  every_key.state_key = (mln_msg_option_string){true, MLN_BUFFER_LITERAL("")};
   remove_state(map, every_key);
   EXPECT_STATE("{}", map, feature);
 
-  // The empty feature ID is an ID of its own, which its field bit tells from
-  // no ID.
-  const mln_feature_state_selector empty_id = selector_for("points", NULL, "");
+  // An empty string selects a single feature. An absent ID selects them all.
+  const mln_msg_feature_selector empty_id = selector_for("points", NULL, "");
   set_state(map, empty_id, "{\"empty\":true}");
   set_state(map, feature, "{\"named\":true}");
   EXPECT_STATE("{\"empty\":true}", map, empty_id);
@@ -140,14 +138,14 @@ static void state_merges_on_set_and_prunes_on_remove(void) {
   EXPECT_STATE("{}", map, empty_id);
   EXPECT_STATE("{}", map, feature);
 
-  const mln_feature_state_selector roads_one =
+  const mln_msg_feature_selector roads_one =
     selector_for("tiles", "roads", "1");
-  const mln_feature_state_selector roads_two =
+  const mln_msg_feature_selector roads_two =
     selector_for("tiles", "roads", "2");
-  const mln_feature_state_selector water_one =
+  const mln_msg_feature_selector water_one =
     selector_for("tiles", "water", "1");
-  const mln_feature_state_selector bare_one = selector_for("tiles", NULL, "1");
-  const mln_feature_state_selector other_one = selector_for("other", NULL, "1");
+  const mln_msg_feature_selector bare_one = selector_for("tiles", NULL, "1");
+  const mln_msg_feature_selector other_one = selector_for("other", NULL, "1");
   set_state(map, roads_one, "{\"n\":1}");
   set_state(map, roads_two, "{\"n\":2}");
   set_state(map, water_one, "{\"n\":3}");
@@ -194,6 +192,12 @@ static void a_string_and_a_number_with_the_same_text_name_one_feature(void) {
     selector_with_id("points", string_id("18446744073709551615"))
   );
 
+  set_state(map, selector_with_id("points", int_id(INT64_MIN)), "{\"n\":6}");
+  EXPECT_STATE(
+    "{\"n\":6}", map,
+    selector_with_id("points", string_id("-9223372036854775808"))
+  );
+
   // A double's text is its shortest form, which printf's formats don't give.
   set_state(map, selector_with_id("points", double_id(0.1)), "{\"n\":4}");
   EXPECT_STATE("{\"n\":4}", map, selector_with_id("points", string_id("0.1")));
@@ -208,185 +212,66 @@ static void a_string_and_a_number_with_the_same_text_name_one_feature(void) {
   mln_test_destroy_runtime(runtime);
 }
 
-enum feature_state_call_kind {
-  FEATURE_STATE_SET,
-  FEATURE_STATE_GET,
-  FEATURE_STATE_REMOVE,
-};
-
-// One call a validation row submits: which entry point, its selector, and the
-// state that a set carries.
-typedef struct feature_state_call {
-  enum feature_state_call_kind kind;
-  bool null_selector;
-  mln_feature_state_selector selector;
-  mln_buffer_view state;
-} feature_state_call;
-
-static mln_status submit_feature_state_call(
-  void* context, const void* descriptor, mln_diagnostic* diagnostic
-) {
-  const mln_map map = *(const mln_map*)context;
-  const feature_state_call* call = descriptor;
-  const mln_feature_state_selector* selector =
-    call->null_selector ? NULL : &call->selector;
-  const mln_completion completion = mln_test_discard_completion();
-  switch (call->kind) {
-    case FEATURE_STATE_SET:
-      return mln_map_set_feature_state(
-        map, selector, MLN_TEST_JSON_VALUE(call->state), &completion, diagnostic
-      );
-    case FEATURE_STATE_GET:
-      return mln_map_get_feature_state(map, selector, &completion, diagnostic);
-    case FEATURE_STATE_REMOVE:
-      return mln_map_remove_feature_state(
-        map, selector, &completion, diagnostic
-      );
-  }
-  return MLN_STATUS_NATIVE_ERROR;
-}
-
-static void null_selector(void* descriptor) {
-  ((feature_state_call*)descriptor)->null_selector = true;
-}
-static void undersized_selector(void* descriptor) {
-  ((feature_state_call*)descriptor)->selector.size -= 1;
-}
-static void unknown_selector_field(void* descriptor) {
-  ((feature_state_call*)descriptor)->selector.fields |= UINT32_C(1) << 31;
-}
-static void empty_source_id(void* descriptor) {
-  ((feature_state_call*)descriptor)->selector.source_id = (mln_buffer_view){0};
-}
-static void null_source_id_bytes(void* descriptor) {
-  ((feature_state_call*)descriptor)->selector.source_id =
-    (mln_buffer_view){.data = NULL, .size = 4};
-}
-static void no_feature_id(void* descriptor) {
-  ((feature_state_call*)descriptor)->selector.fields &=
-    ~(uint32_t)MLN_FEATURE_STATE_SELECTOR_FEATURE_ID;
-}
-static void remove_key_without_feature_id(void* descriptor) {
-  feature_state_call* call = descriptor;
-  no_feature_id(descriptor);
-  call->kind = FEATURE_STATE_REMOVE;
-  call->selector.state_key = MLN_BUFFER_LITERAL("hover");
-}
-static void remove_empty_key_without_feature_id(void* descriptor) {
-  feature_state_call* call = descriptor;
-  no_feature_id(descriptor);
-  call->kind = FEATURE_STATE_REMOVE;
-  call->selector.state_key = (mln_buffer_view){.data = "hover", .size = 0};
-}
-static void null_source_layer_id_bytes(void* descriptor) {
-  ((feature_state_call*)descriptor)->selector.source_layer_id =
-    (mln_buffer_view){.data = NULL, .size = 4};
-}
-static void null_state_key_bytes(void* descriptor) {
-  feature_state_call* call = descriptor;
-  call->kind = FEATURE_STATE_REMOVE;
-  call->selector.state_key = (mln_buffer_view){.data = NULL, .size = 4};
-}
-static void remove_everything_under_a_source(void* descriptor) {
-  no_feature_id(descriptor);
-  ((feature_state_call*)descriptor)->kind = FEATURE_STATE_REMOVE;
-}
-static void unset_feature_id_type(void* descriptor) {
-  ((feature_state_call*)descriptor)->selector.feature_id.type = 0;
-}
-static void unknown_feature_id_type(void* descriptor) {
-  ((feature_state_call*)descriptor)->selector.feature_id.type = 99;
-}
-static void remove_with_unknown_feature_id_type(void* descriptor) {
-  unknown_feature_id_type(descriptor);
-  ((feature_state_call*)descriptor)->kind = FEATURE_STATE_REMOVE;
-}
-static void get_with_unknown_feature_id_type(void* descriptor) {
-  unknown_feature_id_type(descriptor);
-  ((feature_state_call*)descriptor)->kind = FEATURE_STATE_GET;
-}
-static void null_feature_id_bytes(void* descriptor) {
-  ((feature_state_call*)descriptor)->selector.feature_id.data.string_value =
-    (mln_buffer_view){.data = NULL, .size = 4};
-}
-static void nan_feature_id(void* descriptor) {
-  ((feature_state_call*)descriptor)->selector.feature_id = double_id(NAN);
-}
-static void infinite_feature_id(void* descriptor) {
-  ((feature_state_call*)descriptor)->selector.feature_id = double_id(-INFINITY);
-}
-static void unknown_feature_id_type_without_its_field(void* descriptor) {
-  unknown_feature_id_type(descriptor);
-  remove_everything_under_a_source(descriptor);
-}
-static void empty_state(void* descriptor) {
-  ((feature_state_call*)descriptor)->state = (mln_buffer_view){0};
-}
-static void unparsable_state(void* descriptor) {
-  ((feature_state_call*)descriptor)->state = MLN_BUFFER_LITERAL("{\"hover\":");
-}
-static void array_state(void* descriptor) {
-  ((feature_state_call*)descriptor)->state = MLN_BUFFER_LITERAL("[true]");
-}
-
 static void malformed_selectors_are_rejected_at_submission(void) {
   mln_runtime runtime = mln_test_create_runtime();
   mln_map map = mln_test_create_map(runtime);
-  static const mln_test_validation_case cases[] = {
-    {"set with defaults", NULL, MLN_STATUS_OK, NULL},
-    {"remove everything under a source", remove_everything_under_a_source,
-     MLN_STATUS_OK, NULL},
-    {"null selector", null_selector, MLN_STATUS_INVALID_ARGUMENT,
-     "must not be null"},
-    {"undersized selector", undersized_selector, MLN_STATUS_INVALID_ARGUMENT,
-     "size is too small"},
-    {"unknown selector field", unknown_selector_field,
-     MLN_STATUS_INVALID_ARGUMENT, "unknown fields"},
-    {"empty source_id", empty_source_id, MLN_STATUS_INVALID_ARGUMENT,
-     "source_id must not be empty"},
-    {"null source_id bytes", null_source_id_bytes, MLN_STATUS_INVALID_ARGUMENT,
-     NULL},
-    {"set without feature_id", no_feature_id, MLN_STATUS_INVALID_ARGUMENT,
-     "requires feature_id"},
-    {"remove state_key without feature_id", remove_key_without_feature_id,
-     MLN_STATUS_INVALID_ARGUMENT, "state_key requires feature_id"},
-    {"remove empty state_key without feature_id",
-     remove_empty_key_without_feature_id, MLN_STATUS_OK, NULL},
-    {"null source_layer_id bytes", null_source_layer_id_bytes,
-     MLN_STATUS_INVALID_ARGUMENT, "must not be null"},
-    {"null state_key bytes", null_state_key_bytes, MLN_STATUS_INVALID_ARGUMENT,
-     "must not be null"},
-    {"unset feature_id type", unset_feature_id_type,
-     MLN_STATUS_INVALID_ARGUMENT, "unknown type"},
-    {"unknown feature_id type", unknown_feature_id_type,
-     MLN_STATUS_INVALID_ARGUMENT, "unknown type"},
-    {"get with unknown feature_id type", get_with_unknown_feature_id_type,
-     MLN_STATUS_INVALID_ARGUMENT, "unknown type"},
-    {"remove with unknown feature_id type", remove_with_unknown_feature_id_type,
-     MLN_STATUS_INVALID_ARGUMENT, "unknown type"},
-    {"unknown feature_id type without its field",
-     unknown_feature_id_type_without_its_field, MLN_STATUS_OK, NULL},
-    {"null feature_id bytes", null_feature_id_bytes,
-     MLN_STATUS_INVALID_ARGUMENT, "must not be null"},
-    {"NaN feature_id", nan_feature_id, MLN_STATUS_INVALID_ARGUMENT,
-     "must be finite"},
-    {"infinite feature_id", infinite_feature_id, MLN_STATUS_INVALID_ARGUMENT,
-     "must be finite"},
-    {"empty state", empty_state, MLN_STATUS_INVALID_ARGUMENT,
-     "must not be empty"},
-    {"unparsable state", unparsable_state, MLN_STATUS_INVALID_ARGUMENT, NULL},
-    {"array state", array_state, MLN_STATUS_INVALID_ARGUMENT,
-     "must be a JSON object"},
+  mln_test_rpc rpc = mln_test_rpc_open();
+  mln_msg_feature_selector all = selector_for("points", NULL, NULL);
+  mln_msg_feature_selector feature = selector_with_id("points", uint_id(7));
+  mln_msg_set_feature_state change = {
+    .selector = all, .json = MLN_JSON_LITERAL("{}")
   };
-  const feature_state_call defaults = {
-    .kind = FEATURE_STATE_SET,
-    .selector = selector_for("points", NULL, "feature-1"),
-    .state = MLN_BUFFER_LITERAL("{\"hover\":true}"),
-  };
-  mln_test_run_validation_table(
-    cases, sizeof(cases) / sizeof(cases[0]), &defaults, sizeof(defaults),
-    submit_feature_state_call, &map
+  MLN_TEST_INVALID(
+    mln_rpc_set_feature_state(&rpc.client, map, change, rpc.mailbox, 1, NULL)
   );
+  MLN_TEST_INVALID(
+    mln_rpc_feature_state(&rpc.client, map, all, rpc.mailbox, 1, NULL)
+  );
+  all.state_key = (mln_msg_option_string){true, MLN_BUFFER_LITERAL("hover")};
+  MLN_TEST_INVALID(
+    mln_rpc_remove_feature_state(&rpc.client, map, all, rpc.mailbox, 1, NULL)
+  );
+  all.state_key.value = MLN_BUFFER_LITERAL("");
+  remove_state(map, all);
+
+  const mln_msg_feature_selector invalid[] = {
+    selector_for("", NULL, "1"),
+    selector_with_id("points", double_id(NAN)),
+    selector_with_id("points", double_id(-INFINITY)),
+    selector_with_id("points", (mln_msg_wire_feature_id){.kind = 99}),
+  };
+  for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); ++i) {
+    MLN_TEST_INVALID(
+      mln_rpc_feature_state(&rpc.client, map, invalid[i], rpc.mailbox, 1, NULL)
+    );
+  }
+  const char* bad_json[] = {"", "{\"hover\":", "[true]"};
+  change.selector = feature;
+  for (size_t i = 0; i < sizeof(bad_json) / sizeof(bad_json[0]); ++i) {
+    change.json = mln_json_cstr(bad_json[i]);
+    MLN_TEST_INVALID(
+      mln_rpc_set_feature_state(&rpc.client, map, change, rpc.mailbox, 1, NULL)
+    );
+  }
+
+  // Bypass the client to send an unknown ID tag and a truncated integer.
+  const mln_buffer_view malformed[] = {
+    MLN_BUFFER_LITERAL("\1x\0\1\177\0"),
+    MLN_BUFFER_LITERAL("\1x\0\1\1\200"),
+  };
+  for (size_t i = 0; i < sizeof(malformed) / sizeof(malformed[0]); ++i) {
+    MLN_TEST_INVALID(mln_call_async(
+      MLN_OP_FEATURE_STATE, map, malformed[i], (mln_buffer_view){0}, NULL,
+      rpc.mailbox, 1, NULL, NULL
+    ));
+  }
+  // Rejected submissions leave the correlation available.
+  MLN_TEST_OK(
+    mln_rpc_feature_state(&rpc.client, map, feature, rpc.mailbox, 1, NULL)
+  );
+  char state[8];
+  MLN_TEST_OK(mln_test_rpc_text(&rpc, state, sizeof(state), NULL));
+  TEST_ASSERT_EQUAL_STRING("{}", state);
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
 }
@@ -419,7 +304,7 @@ static void rendered_features_carry_state_from_the_last_frame(void) {
   mln_runtime runtime = mln_test_create_runtime();
   mln_map map = mln_test_create_map(runtime);
   mln_test_load_style_and_wait(map, MLN_BUFFER_LITERAL(point_style_json));
-  const mln_feature_state_selector feature =
+  const mln_msg_feature_selector feature =
     selector_for("points", NULL, "feature-1");
   // Set before the source ever renders, so its first frame carries the state.
   set_state(map, feature, "{\"hover\":true}");
@@ -444,14 +329,14 @@ static void rendered_features_carry_state_from_the_last_frame(void) {
   TEST_ASSERT_TRUE(feature_rendered(&query));
   TEST_ASSERT_EQUAL_STRING("{\"hover\":true}", query.list.features[0].state);
   TEST_ASSERT_EQUAL_UINT32(
-    MLN_RENDER_RESULT_RENDERED, mln_test_style_render_frame(&fixture)
+    MLN_FRAME_DISPOSITION_RENDERED, mln_test_style_render_frame(&fixture)
   );
   TEST_ASSERT_TRUE(feature_rendered(&query));
   TEST_ASSERT_EQUAL_STRING("{\"hover\":false}", query.list.features[0].state);
 
   remove_state(map, feature);
   TEST_ASSERT_EQUAL_UINT32(
-    MLN_RENDER_RESULT_RENDERED, mln_test_style_render_frame(&fixture)
+    MLN_FRAME_DISPOSITION_RENDERED, mln_test_style_render_frame(&fixture)
   );
   TEST_ASSERT_TRUE(feature_rendered(&query));
   TEST_ASSERT_FALSE(query.list.features[0].has_state);
@@ -475,9 +360,9 @@ static void a_removed_source_takes_its_state_with_it(void) {
   mln_runtime runtime = mln_test_create_runtime();
   mln_map map = mln_test_create_map(runtime);
   mln_test_load_style_and_wait(map, MLN_BUFFER_LITERAL(point_style_json));
-  const mln_feature_state_selector feature =
+  const mln_msg_feature_selector feature =
     selector_for("points", NULL, "feature-1");
-  const mln_feature_state_selector other = selector_for("other", NULL, "1");
+  const mln_msg_feature_selector other = selector_for("other", NULL, "1");
   set_state(map, feature, "{\"hover\":true}");
   set_state(map, other, "{\"n\":1}");
   mln_test_render_fixture fixture = {0};
@@ -485,24 +370,28 @@ static void a_removed_source_takes_its_state_with_it(void) {
   rendered_query query = {.fixture = &fixture};
   render_point(&fixture, &query, true);
 
-  MLN_TEST_AWAIT_OK(mln_map_remove_style_layer(
-    map, MLN_BUFFER_LITERAL("circle"), &completion.descriptor, NULL
+  MLN_TEST_RPC_OK(mln_rpc_remove_style_layer(
+    &rpc.client, map, MLN_BUFFER_LITERAL("circle"), rpc.mailbox, 1, NULL
   ));
-  MLN_TEST_AWAIT_OK(mln_map_remove_style_source(
-    map, MLN_BUFFER_LITERAL("points"), &completion.descriptor, NULL
+  MLN_TEST_RPC_OK(mln_rpc_remove_style_source(
+    &rpc.client, map, MLN_BUFFER_LITERAL("points"), rpc.mailbox, 1, NULL
   ));
   EXPECT_STATE("{}", map, feature);
   EXPECT_STATE("{\"n\":1}", map, other);
 
   // No frame renders between the removal and the new source, so the renderer
   // keeps the source it drew under this ID.
-  MLN_TEST_AWAIT_OK(mln_map_add_style_source_json(
-    map, MLN_BUFFER_LITERAL("points"), MLN_TEST_JSON_VALUE(MLN_BUFFER_LITERAL(POINT_SOURCE_JSON)),
-    &completion.descriptor, NULL
+  MLN_TEST_RPC_OK(mln_rpc_add_style_source(
+    &rpc.client, map,
+    (mln_msg_add_source){
+      MLN_BUFFER_LITERAL("points"), MLN_JSON_LITERAL(POINT_SOURCE_JSON)
+    },
+    rpc.mailbox, 1, NULL
   ));
-  MLN_TEST_AWAIT_OK(mln_map_add_style_layer_json(
-    map, MLN_TEST_JSON_VALUE(MLN_BUFFER_LITERAL(CIRCLE_LAYER_JSON)), MLN_BUFFER_LITERAL(""),
-    &completion.descriptor, NULL
+  MLN_TEST_RPC_OK(mln_rpc_add_style_layer(
+    &rpc.client, map,
+    (mln_msg_add_layer){.json = MLN_JSON_LITERAL(CIRCLE_LAYER_JSON)},
+    rpc.mailbox, 1, NULL
   ));
   EXPECT_STATE("{}", map, feature);
   render_point(&fixture, &query, false);
@@ -516,9 +405,9 @@ static void a_style_load_clears_every_source_state(void) {
   mln_runtime runtime = mln_test_create_runtime();
   mln_map map = mln_test_create_map(runtime);
   mln_test_load_style_and_wait(map, MLN_BUFFER_LITERAL(point_style_json));
-  const mln_feature_state_selector feature =
+  const mln_msg_feature_selector feature =
     selector_for("points", NULL, "feature-1");
-  const mln_feature_state_selector other = selector_for("other", NULL, "1");
+  const mln_msg_feature_selector other = selector_for("other", NULL, "1");
   set_state(map, feature, "{\"hover\":true}");
   set_state(map, other, "{\"n\":1}");
   mln_test_render_fixture fixture = {0};

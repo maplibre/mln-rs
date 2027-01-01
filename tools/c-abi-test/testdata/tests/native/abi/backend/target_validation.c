@@ -1,5 +1,5 @@
-// Render target descriptors: what mln_map_attach_target() and
-// mln_map_set_target() reject before they reach a device. Every
+// Render target descriptors: what mln_test_attach_target() and
+// mln_test_set_target() reject before they reach a device. Every
 // build validates each kind's descriptor before it reports that it can't
 // render to the kind, so these tables run on every preset.
 
@@ -337,9 +337,9 @@ static void set_target_rejects_malformed_targets(void) {
 static void attach_refuses_the_kinds_that_the_device_lacks(void) {
   mln_gpu_device device = MLN_HANDLE_NULL;
   MLN_TEST_OK(mln_gpu_device_create(NULL, &device, MLN_TEST_DIAGNOSTIC));
-  mln_gpu_device_capabilities capabilities = {.size = sizeof(capabilities)};
+  mln_msg_gpu_device_capabilities capabilities = {0};
   MLN_TEST_OK(
-    mln_gpu_device_get_capabilities(device, &capabilities, MLN_TEST_DIAGNOSTIC)
+    mln_test_gpu_device_capabilities(device, &capabilities, MLN_TEST_DIAGNOSTIC)
   );
   // Only a browser build presents to a web canvas.
   TEST_ASSERT_EQUAL_UINT32(

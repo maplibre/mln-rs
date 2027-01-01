@@ -42,11 +42,9 @@ static mln_gpu_device create_device(mln_gpu_export_kind_flags* out_kinds) {
   if (mln_gpu_device_create(NULL, &device, NULL) != MLN_STATUS_OK) {
     return MLN_HANDLE_NULL;
   }
-  mln_gpu_device_capabilities capabilities = {
-    .size = sizeof(mln_gpu_device_capabilities)
-  };
+  mln_msg_gpu_device_capabilities capabilities = {0};
   MLN_TEST_OK(
-    mln_gpu_device_get_capabilities(device, &capabilities, MLN_TEST_DIAGNOSTIC)
+    mln_test_gpu_device_capabilities(device, &capabilities, MLN_TEST_DIAGNOSTIC)
   );
   TEST_ASSERT_EQUAL_HEX32(0, capabilities.export_kinds & ~every_kind);
   if (capabilities.export_kinds != 0) {
@@ -81,7 +79,7 @@ static mln_gpu_export_kind preferred_kind(mln_gpu_export_kind_flags kinds) {
 
 static mln_status start_attach(
   mln_map map, mln_gpu_device device, const mln_render_target* target,
-  mln_test_completion* completion, mln_test_render_fixture* fixture
+  mln_test_rpc* completion, mln_test_render_fixture* fixture
 ) {
   mln_render_attach_options options = {
     .size = sizeof(mln_render_attach_options),
@@ -90,12 +88,11 @@ static mln_status start_attach(
   options.frame_wake = mln_test_pulse_wake();
   fixture->map = map;
   fixture->driver = MLN_RENDER_DRIVER_CORE_WORKER;
-  const mln_status status = mln_map_attach_target(
-    map, target, device, &options, &completion->descriptor, MLN_TEST_DIAGNOSTIC
+  const mln_status status = mln_test_attach_target(
+    map, target, device, &options, completion, MLN_TEST_DIAGNOSTIC
   );
   if (status != MLN_STATUS_OK) {
     fixture->map = MLN_HANDLE_NULL;
-    mln_test_completion_reject(completion);
   }
   return status;
 }
@@ -105,11 +102,11 @@ static void expect_attach_status(
   const mln_render_target* target
 ) {
   mln_test_render_fixture fixture = {0};
-  mln_test_completion completion = mln_test_completion_default(0);
+  mln_test_rpc completion = mln_test_rpc_open();
   MLN_TEST_STATUS(
     expected, start_attach(map, device, target, &completion, &fixture)
   );
-  mln_test_completion_destroy(&completion);
+  mln_test_rpc_close(&completion);
   TEST_ASSERT_EQUAL_UINT64(MLN_HANDLE_NULL, fixture.map);
 }
 
@@ -141,25 +138,19 @@ static void a_ring_takes_the_first_kind_that_its_device_exports(void) {
     if (exported == 0) {
       expect_attach_status(MLN_STATUS_UNSUPPORTED, map, device, &target);
     } else {
-      mln_test_completion completion = mln_test_completion_default(0);
+      mln_test_rpc completion = mln_test_rpc_open();
       MLN_TEST_OK(start_attach(map, device, &target, &completion, &fixture));
-      MLN_TEST_OK(
-        mln_test_render_fixture_finish_operation(&fixture, &completion)
-      );
-      mln_test_completion_destroy(&completion);
-      mln_render_capabilities capabilities = {
-        .size = sizeof(mln_render_capabilities)
-      };
-      MLN_TEST_OK(mln_map_get_render_capabilities(
+      MLN_TEST_OK(mln_test_render_rpc_wait(&fixture, &completion));
+      mln_test_rpc_close(&completion);
+      mln_msg_render_capabilities capabilities = {0};
+      MLN_TEST_OK(mln_test_render_capabilities(
         fixture.map, &capabilities, MLN_TEST_DIAGNOSTIC
       ));
       TEST_ASSERT_EQUAL_UINT32(
         preferred_kind(exported), capabilities.export_kind
       );
       TEST_ASSERT_EQUAL_UINT32(buffer_count, capabilities.texture_ring_depth);
-      TEST_ASSERT_EQUAL_HEX32(
-        MLN_RENDER_CAPABILITY_FRAME_ACQUISITION, capabilities.flags
-      );
+      TEST_ASSERT_TRUE(capabilities.frame_acquisition);
 
       // The host chooses among fewer kinds: each one that the device exports
       // alone, and each pair of them, in either order of the bits.
@@ -169,15 +160,13 @@ static void a_ring_takes_the_first_kind_that_its_device_exports(void) {
           const mln_gpu_export_kind_flags kinds = (first | second) & exported;
           if (kinds == 0) continue;
           const mln_render_target subset = ring_target(kinds);
-          completion = mln_test_completion_default(0);
+          completion = mln_test_rpc_open();
           MLN_TEST_OK(
             start_attach(map, device, &subset, &completion, &fixture)
           );
-          MLN_TEST_OK(
-            mln_test_render_fixture_finish_operation(&fixture, &completion)
-          );
-          mln_test_completion_destroy(&completion);
-          MLN_TEST_OK(mln_map_get_render_capabilities(
+          MLN_TEST_OK(mln_test_render_rpc_wait(&fixture, &completion));
+          mln_test_rpc_close(&completion);
+          MLN_TEST_OK(mln_test_render_capabilities(
             fixture.map, &capabilities, MLN_TEST_DIAGNOSTIC
           ));
           TEST_ASSERT_EQUAL_UINT32(
@@ -262,36 +251,28 @@ static void an_exported_ring_releases_and_takes_its_images_again(void) {
   if (TEST_PROTECT()) {
     if (exported != 0) {
       const mln_render_target target = ring_target(exported);
-      mln_test_completion completion = mln_test_completion_default(0);
+      mln_test_rpc completion = mln_test_rpc_open();
       MLN_TEST_OK(start_attach(map, device, &target, &completion, &fixture));
-      MLN_TEST_OK(
-        mln_test_render_fixture_finish_operation(&fixture, &completion)
-      );
-      mln_test_completion_destroy(&completion);
+      MLN_TEST_OK(mln_test_render_rpc_wait(&fixture, &completion));
+      mln_test_rpc_close(&completion);
 
-      MLN_TEST_RENDER_AWAIT(
-        MLN_STATUS_OK, &fixture,
-        mln_map_release_target(
-          fixture.map, &completion.descriptor, MLN_TEST_DIAGNOSTIC
-        )
-      );
+      MLN_TEST_OK(mln_test_render_run(&fixture, mln_rpc_release_target));
 
       mln_render_target deeper = target;
       deeper.data.exported_ring.texture_count += 1U;
-      completion = mln_test_completion_default(0);
+      completion = mln_test_rpc_open();
       MLN_TEST_STATUS(
         MLN_STATUS_INVALID_ARGUMENT,
-        mln_map_set_target(
-          fixture.map, &deeper, &completion.descriptor, MLN_TEST_DIAGNOSTIC
+        mln_test_set_target(
+          fixture.map, &deeper, &completion, MLN_TEST_DIAGNOSTIC
         )
       );
-      mln_test_completion_reject(&completion);
-      mln_test_completion_destroy(&completion);
+      mln_test_rpc_close(&completion);
 
       MLN_TEST_RENDER_AWAIT(
         MLN_STATUS_OK, &fixture,
-        mln_map_set_target(
-          fixture.map, &target, &completion.descriptor, MLN_TEST_DIAGNOSTIC
+        mln_test_set_target(
+          fixture.map, &target, &completion, MLN_TEST_DIAGNOSTIC
         )
       );
     }

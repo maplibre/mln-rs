@@ -351,7 +351,7 @@ impl HitCxBackend for EngineHitCx<'_> {
     }
 }
 
-pub(super) struct EngineFrameQueryCxRo<'a> {
+pub struct EngineFrameQueryCxRo<'a> {
     pub(super) evaluated: EngineArcEvaluatedLayer,
     pub(super) view: EngineView<'a>,
     pub(super) query: &'a DynamicFrameQuery<'a>,
@@ -359,7 +359,8 @@ pub(super) struct EngineFrameQueryCxRo<'a> {
 }
 
 impl<'a> EngineFrameQueryCxRo<'a> {
-    pub(super) fn new(query: &'a DynamicFrameQuery<'a>) -> Self {
+    #[must_use]
+    pub fn new(query: &'a DynamicFrameQuery<'a>) -> Self {
         let screen_geometry = query.geometry().iter().map(|p| ScreenPoint { x: p.x, y: p.y }).collect();
         Self {
             evaluated: EngineArcEvaluatedLayer { inner: Arc::clone(&query.values().evaluated) },
@@ -402,8 +403,14 @@ impl FrameQueryCxReadBackend for EngineFrameQueryCxRo<'_> {
     }
 }
 
-pub(super) struct EngineFrameQueryCxRw<'a> {
+pub struct EngineFrameQueryCxRw<'a> {
     pub(super) hits: &'a mut Vec<Feature>,
+}
+
+impl<'a> EngineFrameQueryCxRw<'a> {
+    pub fn new(hits: &'a mut Vec<Feature>) -> Self {
+        Self { hits }
+    }
 }
 
 /// Parses a GeoJSON Feature object and appends it to `hits`.

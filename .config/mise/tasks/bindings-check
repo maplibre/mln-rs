@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+#MISE description="Verify every application binding and exercise the native clients"
+#MISE tools={"core:zig"="0.17.1"}
+set -euo pipefail
+target="${CARGO_TARGET_DIR:-target}"
+dir="$target/binding-tests"
+mkdir -p "$dir"
+
+case "$(uname -s)" in
+    Darwin) suffix=dylib ;;
+    Linux) suffix=so ;;
+    *) echo "Native binding checks run on macOS and Linux." >&2; exit 1 ;;
+esac
+export PYTHONPATH="$dir"
+PYO3_BUILD_EXTENSION_MODULE=1 cargo build -p mln-rs-python --features extension
+cp "$target/debug/lib_mln.$suffix" "$dir/_mln.so"
+cargo build -p mln-rs-c
+cargo run -q -p mln-rs-python-gen -- "$dir/mln.py"
+cargo run -q -p mln-rs-typescript-gen -- "$dir"
+cargo run -q -p mln-rs-zig-gen -- "$dir/mln.zig"
+zig translate-c -lc -Iffi/c/include ffi/c/include/maplibre_native_c.h > "$dir/c.zig"
+cp bindings/typescript/{owner.js,wire.js} crates/core/wire/src/json/json_wire.js "$dir/"
+python3 -B bindings/check.py "$dir"
+zig cc -std=c23 -Iffi/c/include -I"$dir" bindings/conformance.c -o "$dir/conformance-c"
+"$dir/conformance-c"
+node bindings/typescript/conformance.mjs "$dir"
+zig test "$dir/conformance.zig" -lc
+python3 bindings/python/test_client.py
+cp bindings/zig/test.zig "$dir/"
+zig test "$dir/test.zig" -lc -L"$target/debug" -rpath "$(cd "$target/debug" && pwd)" -lmaplibre_native_c

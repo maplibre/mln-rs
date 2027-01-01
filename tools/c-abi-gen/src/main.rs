@@ -1,42 +1,19 @@
-//! Generates `ffi/c/src/generated` from the C headers in
-//! `ffi/c/include` (`mise run generate:c-abi`):
-//!
-//! - `types.rs`: the headers' types and constants, from bindgen. A `#define`
-//!   constant is left out when its value uses a macro from outside the headers,
-//!   such as `UINT64_MAX`, whose definition depends on the system's C library.
-//! - `stubs.rs`: for each header function that `ffi/c` doesn't define
-//!   itself, an exported function with the header's signature that does
-//!   nothing and fails: it returns `MLN_STATUS_UNSUPPORTED` and writes a
-//!   diagnostic when the function takes one, returns zero, null or `None` when
-//!   it returns another value, and leaves every out-parameter as it found it.
-//! - `signatures.rs`: a compile-time check that each function `ffi/c`
-//!   defines itself has the header's signature.
-//! - `abi.rs`: `crate::abi::Versioned` implementations for every header struct
-//!   that begins with `uint32_t size`, and `KNOWN_*` bitmasks for every bitmask
-//!   enum (`T` paired with its plural `Ts` typedef).
-//! - `trampolines.rs`: for the browser build, a function for each callback
-//!   typedef, with its signature, that forwards its call to the JavaScript
-//!   host's dispatcher (`ffi/c/src/web.rs`) with the typedef's name, a
-//!   JavaScript string that each thread makes once: the host can't put its own
-//!   functions in the module's function table.
-//!
-//! Only `maplibre_native_c.h` and `include/maplibre_native_c/**/*.h` are
-//! scanned; the standalone plugin ABI header `include/maplibre_plugin_abi.h`
-//! is intentionally excluded so host stubs, signatures, and trampolines never
-//! bind plugin internals.
-//!
-//! A function counts as defined when a `#[unsafe(no_mangle)]` function of its
-//! name is in a file under `ffi/c/src` outside `generated/`, at the
-//! module path that the file's path names.
+//! Generates the native client and platform transport code.
+//! The C headers declare graphics descriptors and callbacks shared by the runtime
+//! and its transports. Handwritten native entries get signature checks. All other
+//! declarations must have a runtime implementation or the generated bindings fail
+//! to compile. The browser exports only the hooks usable in linear memory.
 //!
 //! Running it needs libclang, which bindgen loads at run time
 //! (`LIBCLANG_PATH` names its directory when the default search misses it).
+
+mod rpc;
 
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::fmt::Write as _;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use proc_macro2::TokenStream;
 use quote::{ToTokens, format_ident, quote};
@@ -50,17 +27,14 @@ fn main() -> Result<(), Box<dyn Error>> {
     // Windows break clang's search for the headers' includes.
     let crate_dir = std::path::absolute(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ffi/c"))?;
     let include_dir = crate_dir.join("include");
-    let src_dir = crate_dir.join("src");
-    let out_dir = src_dir.join("generated");
+    let out_dir = crate_dir.join("src/generated");
+    let host = crate_dir.join("../runtime/src/host/generated");
+    let browser = crate_dir.join("../wasm/src/generated");
 
+    plugin_ops(&include_dir)?;
     let headers = headers(&include_dir)?;
     let (types, functions) = bind(&include_dir, &headers)?;
-    let defined = defined_functions(&src_dir, &out_dir)?;
-
-    if let Some(name) = defined.keys().find(|name| !functions.iter().any(|f| f.ident == name.as_str())) {
-        return Err(format!("ffi/c defines {name}, which no header declares").into());
-    }
-
+    let rpc_checks = rpc::generate(&crate_dir, &types)?;
     let aliases: BTreeMap<String, Type> = types
         .iter()
         .filter_map(|item| match item {
@@ -68,36 +42,66 @@ fn main() -> Result<(), Box<dyn Error>> {
             _ => None,
         })
         .collect();
-    let mut stubs = Vec::new();
-    let mut checks = Vec::new();
+    let mut checks = rpc_checks;
+    let mut native = Vec::new();
+    let mut wasm = Vec::new();
     for function in &functions {
-        match defined.get(&function.ident.to_string()) {
-            Some(path) => checks.push(signature_check(function, path)?),
-            None => stubs.push(stub(function, &aliases)?),
+        let name = function.ident.to_string();
+        match name.as_str() {
+            "mln_call_sync" | "mln_call_async" | "mln_c_version" | "mln_rpc_compatibility_id" => {
+                checks.push(signature_check(function, "crate")?);
+            }
+            name if name.starts_with("mln_binding_") => {
+                checks.push(signature_check(function, "crate::binding_support")?);
+            }
+            _ => {
+                let export = platform_export(function)?;
+                if browser_hook(&name) {
+                    wasm.push(export.clone());
+                }
+                native.push(export);
+            }
         }
     }
 
     let abi_items = abi_items(&types, &aliases)?;
     let trampolines = trampolines(&types, &aliases)?;
-
-    let (function_count, stub_count) = (functions.len(), stubs.len());
-    fs::create_dir_all(&out_dir)?;
-    write(&out_dir.join("types.rs"), "", types)?;
-    write(&out_dir.join("abi.rs"), "use super::types::*;\n\n", abi_items)?;
-    // Without a stub, the import would be unused.
-    let stubs_prelude = if stubs.is_empty() { "" } else { "use super::types::*;\n\n" };
-    write(&out_dir.join("stubs.rs"), stubs_prelude, stubs)?;
-    write(&out_dir.join("signatures.rs"), "use super::types::*;\n\n", checks)?;
+    for path in [&out_dir, &host, &browser] {
+        fs::create_dir_all(path)?;
+    }
+    let imports = "use ::mln_runtime::host::types::*;\n\n";
+    write(&host.join("types.rs"), "", types)?;
+    write(&host.join("abi.rs"), "use super::types::*;\n\n", abi_items)?;
+    write(&out_dir.join("exports.rs"), imports, native)?;
+    write(&out_dir.join("signatures.rs"), imports, checks)?;
+    write(&browser.join("exports.rs"), imports, wasm)?;
     write(
-        &out_dir.join("trampolines.rs"),
-        "use super::types::*;\nuse wasm_bindgen::JsValue;\n\nuse crate::web::dispatch;\n\n",
+        &browser.join("trampolines.rs"),
+        "use ::mln_runtime::host::types::*;\nuse wasm_bindgen::JsValue;\n\nuse crate::upcalls::dispatch;\n\n",
         trampolines,
     )?;
-    println!(
-        "{function_count} functions from {} headers: {} defined, {stub_count} stubs",
-        headers.len(),
-        function_count - stub_count,
+    Ok(())
+}
+
+fn plugin_ops(dir: &Path) -> Result<(), Box<dyn Error>> {
+    use heck::ToShoutySnakeCase as _;
+    use mln_rpc::plugin::{GuestOp, HostOp};
+
+    let mut out = String::from(
+        "// Generated by tools/c-abi-gen. Do not edit.\n#ifndef MAPLIBRE_PLUGIN_OPS_H\n#define MAPLIBRE_PLUGIN_OPS_H\n#include <stdint.h>\n",
     );
+    for (side, ops) in [("host", HostOp::DECLARATIONS), ("guest", GuestOp::DECLARATIONS)] {
+        let ty = format!("mln_plugin_{side}_op");
+        writeln!(out, "\ntypedef enum {ty} : uint32_t {{")?;
+        for &(name, opcode, doc) in ops {
+            if !doc.is_empty() {
+                writeln!(out, "  /** {} */", doc.trim())?;
+            }
+            writeln!(out, "  {}_{} = 0x{opcode:04X}u,", ty.to_ascii_uppercase(), name.to_shouty_snake_case())?;
+        }
+        writeln!(out, "}} {ty};")?;
+    }
+    fs::write(dir.join("maplibre_plugin_ops.h"), format!("{out}\n#endif\n"))?;
     Ok(())
 }
 
@@ -211,66 +215,31 @@ fn regex_escape(text: &str) -> String {
     escaped
 }
 
-/// The `#[unsafe(no_mangle)]` functions under `src_dir`, outside `skip_dir`,
-/// by name, with the module path that holds each.
-fn defined_functions(src_dir: &Path, skip_dir: &Path) -> Result<BTreeMap<String, String>, Box<dyn Error>> {
-    let mut defined = BTreeMap::new();
-    let mut stack = vec![src_dir.to_path_buf()];
-    while let Some(dir) = stack.pop() {
-        for entry in fs::read_dir(&dir)? {
-            let path = entry?.path();
-            if path == skip_dir {
-                continue;
-            }
-            if path.is_dir() {
-                stack.push(path);
-            } else if path.extension().is_some_and(|extension| extension == "rs") {
-                let file = syn::parse_file(&fs::read_to_string(&path)?)?;
-                collect_defined(&file.items, &module_path(src_dir, &path)?, &mut defined)?;
-            }
-        }
-    }
-    Ok(defined)
+fn browser_hook(name: &str) -> bool {
+    name.starts_with("mln_gpu_texture_")
+        || matches!(name, "mln_gpu_device_wrap" | "mln_gpu_image_import")
+        || matches!(
+            name,
+            "mln_acquired_frame_get_texture" | "mln_acquired_frame_view_begin" | "mln_acquired_frame_view_end"
+        )
+        || matches!(name, "mln_handle_dispose" | "mln_mailbox_drain" | "mln_reply_free")
 }
 
-/// The module path of `file`: `crate::a::b` for `src/a/b.rs` or
-/// `src/a/b/mod.rs`, `crate` for `src/lib.rs`.
-fn module_path(src_dir: &Path, file: &Path) -> Result<String, Box<dyn Error>> {
-    let mut path = String::from("crate");
-    let relative: PathBuf = file.strip_prefix(src_dir)?.with_extension("");
-    for component in &relative {
-        let component = component.to_str().ok_or("a source path is not UTF-8")?;
-        if component != "lib" && component != "mod" {
-            path.push_str("::");
-            path.push_str(component);
-        }
+fn platform_export(function: &Signature) -> Result<Item, Box<dyn Error>> {
+    let ident = &function.ident;
+    let inputs = &function.inputs;
+    let output = &function.output;
+    let mut args = Vec::new();
+    for input in inputs {
+        let FnArg::Typed(arg) = input else { return Err("unexpected C receiver".into()) };
+        args.push(&arg.pat);
     }
-    Ok(path)
-}
-
-fn collect_defined(items: &[Item], module: &str, defined: &mut BTreeMap<String, String>) -> Result<(), Box<dyn Error>> {
-    for item in items {
-        match item {
-            Item::Fn(function) if function.attrs.iter().any(is_no_mangle) => {
-                let name = function.sig.ident.to_string();
-                if let Some(other) = defined.insert(name.clone(), module.to_owned()) {
-                    return Err(format!("{name} is defined in both {other} and {module}").into());
-                }
-            }
-            Item::Mod(inner) => {
-                if let Some((_, items)) = &inner.content {
-                    collect_defined(items, &format!("{module}::{}", inner.ident), defined)?;
-                }
-            }
-            _ => {}
+    Ok(syn::parse2(quote! {
+        #[unsafe(no_mangle)]
+        unsafe extern "C" fn #ident(#inputs) #output {
+            unsafe { ::mln_runtime::host::platform::#ident(#(#args),*) }
         }
-    }
-    Ok(())
-}
-
-fn is_no_mangle(attr: &syn::Attribute) -> bool {
-    attr.path().is_ident("no_mangle")
-        || (attr.path().is_ident("unsafe") && attr.meta.to_token_stream().to_string().contains("no_mangle"))
+    })?)
 }
 
 /// `ty` with its typedefs resolved.
@@ -282,58 +251,6 @@ fn resolve<'a>(mut ty: &'a Type, aliases: &'a BTreeMap<String, Type>) -> &'a Typ
         }
     }
     ty
-}
-
-fn stub(function: &Signature, aliases: &BTreeMap<String, Type>) -> Result<Item, Box<dyn Error>> {
-    let ident = &function.ident;
-    let inputs = &function.inputs;
-    let output = &function.output;
-    let name = ident.to_string();
-    let body = match output {
-        ReturnType::Default => quote! {},
-        ReturnType::Type(_, ty) if ty.to_token_stream().to_string().ends_with("_status") => {
-            if !matches!(ty.as_ref(), Type::Path(path) if path.path.is_ident("mln_status")) {
-                return Err(format!(
-                    "{name} returns {}, whose failure value the generator doesn't know: define it in ffi/c",
-                    ty.to_token_stream()
-                )
-                .into());
-            }
-            if takes_diagnostic(function) {
-                quote! { unsafe { crate::diagnostic::unsupported(out_diagnostic, #name) } }
-            } else {
-                quote! { MLN_STATUS_UNSUPPORTED }
-            }
-        }
-        ReturnType::Type(_, ty) => match resolve(ty, aliases) {
-            Type::Ptr(pointer) if matches!(pointer.mutability, syn::PointerMutability::Mut(_)) => {
-                quote! { core::ptr::null_mut() }
-            }
-            Type::Ptr(_) => quote! { core::ptr::null() },
-            Type::Path(path) if path.path.segments.last().is_some_and(|segment| segment.ident == "Option") => {
-                quote! { None }
-            }
-            // An integer, or a typedef of one; anything else fails to compile.
-            Type::Path(_) => quote! { 0 },
-            other => return Err(format!("{name} returns {}, which has no stub", other.to_token_stream()).into()),
-        },
-    };
-    Ok(syn::parse2(quote! {
-        #[unsafe(no_mangle)]
-        pub unsafe extern "C" fn #ident(#inputs) #output {
-            #body
-        }
-    })?)
-}
-
-fn takes_diagnostic(function: &Signature) -> bool {
-    function.inputs.iter().any(|input| match input {
-        FnArg::Typed(typed) => {
-            typed.pat.to_token_stream().to_string() == "out_diagnostic"
-                && typed.ty.to_token_stream().to_string() == "* mut mln_diagnostic"
-        }
-        FnArg::Receiver(_) => false,
-    })
 }
 
 fn signature_check(function: &Signature, module: &str) -> Result<Item, Box<dyn Error>> {
@@ -445,7 +362,7 @@ fn trampolines(types: &[Item], aliases: &BTreeMap<String, Type>) -> Result<Vec<I
         let (output, body) = match &function.output {
             ReturnType::Default => (quote! {}, quote! { let _ = #call; }),
             ReturnType::Type(_, ty) => {
-                let body = match value(ty, aliases) {
+                let body = match value(&ty, aliases) {
                     Value::Number => quote! { #call.as_f64().unwrap_or(0.0) as #ty },
                     Value::BigInt => {
                         quote! { js_sys::BigInt::new(&#call).ok().and_then(|value| <#ty>::try_from(value).ok()).unwrap_or(0) }
@@ -484,7 +401,7 @@ fn trampolines(types: &[Item], aliases: &BTreeMap<String, Type>) -> Result<Vec<I
     Ok(items)
 }
 
-/// Generates `crate::abi::Versioned` implementations for every header struct
+/// Generates `crate::host::abi::Versioned` implementations for every header struct
 /// that begins with `size: u32`, and `KNOWN_*` masks for every bitmask enum.
 fn abi_items(types: &[Item], aliases: &BTreeMap<String, Type>) -> Result<Vec<Item>, Box<dyn Error>> {
     let mut items = versioned_impls(types, aliases)?;
@@ -509,7 +426,7 @@ fn versioned_impls(types: &[Item], aliases: &BTreeMap<String, Type>) -> Result<V
             const _: () = assert!(core::mem::offset_of!(#ident, size) == 0);
         })?);
         items.push(syn::parse2(quote! {
-            unsafe impl crate::abi::Versioned for #ident {
+            unsafe impl crate::host::abi::Versioned for #ident {
                 const NAME: &'static str = #name;
             }
         })?);
@@ -625,8 +542,8 @@ mod tests {
             attrs: Vec::new(),
             items: versioned_impls(&types, &aliases).unwrap(),
         });
-        assert!(generated.contains("impl crate::abi::Versioned for mln_a"));
-        assert!(generated.contains("impl crate::abi::Versioned for mln_b"));
+        assert!(generated.contains("impl crate::host::abi::Versioned for mln_a"));
+        assert!(generated.contains("impl crate::host::abi::Versioned for mln_b"));
         assert!(generated.find("mln_a").unwrap() < generated.find("mln_b").unwrap());
         assert!(!generated.contains("mln_buffer_view"));
         assert!(!generated.contains("mln_wrong_type"));
@@ -667,10 +584,7 @@ mod tests {
         let found = headers(&include_dir).unwrap();
         assert!(found.iter().any(|h| h == "maplibre_native_c.h"));
         assert!(found.iter().any(|h| h == "maplibre_native_c/registry.h"));
-        assert!(found.iter().any(|h| h == "maplibre_native_c/plugin_source.h"));
+        assert!(found.iter().any(|h| h == "maplibre_native_c/rpc.h"));
         assert!(!found.iter().any(|h| h.contains("maplibre_plugin_abi.h")));
-        assert!(!found.iter().any(|h| h.contains("plugin_layer.h")));
-        assert!(!found.iter().any(|h| h.contains("plugin_expression.h")));
-        assert!(!found.iter().any(|h| h.contains("plugin_projection.h")));
     }
 }

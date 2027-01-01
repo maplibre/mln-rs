@@ -14,6 +14,7 @@
 #include "env.h"
 #include "maplibre_native_c.h"
 #include "render.h"
+#include "resources.h"
 #include "status.h"
 #include "unity.h"
 #include "wait.h"
@@ -22,49 +23,20 @@
 extern "C" {
 #endif
 
+// The image and its pixels borrow the reply until rpc is reused or closed.
+mln_view_option_style_image_info mln_test_style_image(
+  mln_test_rpc* rpc, mln_map map, const char* id
+);
+bool mln_test_has_image(mln_map map, const char* id);
+
 // A GeoJSON source with no features, for cases that need a source to exist.
 #define MLN_TEST_EMPTY_GEOJSON_SOURCE                               \
   "{\"type\":\"geojson\",\"data\":{\"type\":\"FeatureCollection\"," \
   "\"features\":[]}}"
 
-// Runs a command that `expression` submits with `completion.descriptor`,
-// expects the submission to succeed and the command to fail with
-// `terminal_status`, and expects the failure's diagnostic to contain
-// `fragment`.
-#define MLN_TEST_EXPECT_COMMAND_FAILED(terminal_status, fragment, expression) \
-  do {                                                                        \
-    mln_test_completion completion = mln_test_completion_default(0);          \
-    TEST_ASSERT_EQUAL_INT_MESSAGE(MLN_STATUS_OK, (expression), #expression);  \
-    TEST_ASSERT_EQUAL_INT_MESSAGE(                                            \
-      (terminal_status), mln_test_completion_finish(&completion), #expression \
-    );                                                                        \
-    TEST_ASSERT_NOT_NULL_MESSAGE(                                             \
-      strstr(mln_test_completion_diagnostic(&completion), (fragment)),        \
-      mln_test_completion_diagnostic(&completion)                             \
-    );                                                                        \
-    mln_test_completion_destroy(&completion);                                 \
-  } while (false)
-
-// Expects `expression`, which submits a command with `completion.descriptor`
-// and MLN_TEST_DIAGNOSTIC, to reject it as INVALID_ARGUMENT with a diagnostic
-// that contains `fragment`. A rejection leaves the completion with the caller
-// and never runs its callback.
-#define MLN_TEST_EXPECT_COMMAND_REJECTED(fragment, expression)         \
-  do {                                                                 \
-    mln_test_completion completion = mln_test_completion_default(0);   \
-    MLN_TEST_INVALID(expression);                                      \
-    TEST_ASSERT_NOT_NULL_MESSAGE(                                      \
-      strstr(mln_test_last_error(), (fragment)), mln_test_last_error() \
-    );                                                                 \
-    TEST_ASSERT_FALSE_MESSAGE(                                         \
-      mln_test_completion_poll(&completion), #expression               \
-    );                                                                 \
-    mln_test_completion_reject(&completion);                           \
-    mln_test_completion_destroy(&completion);                          \
-  } while (false)
-
 // Requests one frame that renders whether or not the map changed, services the
-// fixture until that frame's result arrives, and returns its mln_render_result.
+// fixture until that frame's result arrives, and returns its
+// mln_msg_frame_disposition.
 uint32_t mln_test_style_render_frame(const mln_test_render_fixture* fixture);
 
 // Renders frames until `ready(context)` holds after one of them, and reports
@@ -105,8 +77,7 @@ mln_test_feature_list mln_test_style_query_rendered(
 // null.
 mln_test_feature_list mln_test_style_query_rendered_with(
   const mln_test_render_fixture* fixture,
-  const mln_rendered_query_geometry* geometry,
-  const mln_rendered_feature_query_options* options
+  const mln_msg_query_geometry* geometry, const mln_msg_query_options* options
 );
 
 // Queries the features `source_id` holds. `source_layer` names the one source
@@ -119,7 +90,7 @@ mln_test_feature_list mln_test_style_query_source(
 // The same with the caller's options, which may be null.
 mln_test_feature_list mln_test_style_query_source_with(
   const mln_test_render_fixture* fixture, const char* source_id,
-  const mln_source_feature_query_options* options
+  const mln_msg_query_options* options
 );
 
 // One resource that mln_test_style_serve() answers. `requests` counts the
@@ -131,13 +102,16 @@ typedef struct mln_test_style_route {
   atomic_int requests;
 } mln_test_style_route;
 
-// Installs a resource provider on `runtime` that completes a request for a
-// route's URL with its body, and fails every other request as not found, so a
-// case that adds URL sources never reaches the network. The routes need static
-// storage: a failing case leaves its runtime for the harness to reclaim, and
-// the provider can still run until then.
+typedef struct mln_test_style_server {
+  mln_test_host host;
+  mln_test_style_route* routes;
+  size_t count;
+} mln_test_style_server;
+
+// Close the server's host before freeing the routes.
 void mln_test_style_serve(
-  mln_runtime runtime, mln_test_style_route* routes, size_t route_count
+  mln_test_style_server* server, mln_runtime runtime,
+  mln_test_style_route* routes, size_t route_count
 );
 
 // Copies of the layers a list query returned, each string null-terminated. A
@@ -152,29 +126,17 @@ typedef struct mln_test_style_entry {
   char source_layer[64];
   double min_zoom;
   double max_zoom;
-  uint32_t visibility;
+  bool visible;
 } mln_test_style_entry;
 
 typedef struct mln_test_style_list {
   mln_status status;
   size_t count;
-  // The completion's value_size, the stride that the entries were read by.
-  uint32_t value_size;
   mln_test_style_entry entries[MLN_TEST_STYLE_LIST_CAPACITY];
 } mln_test_style_list;
 
-// Lists the map's style layers. Lent text without its NUL terminator fails the
-// test.
+// Lists the style layers in drawing order.
 mln_test_style_list mln_test_style_list_layers(mln_map map);
-
-// Finishes a completion from mln_test_completion_buffer_view(), copies the
-// view it delivered into `out` null-terminated, destroys the completion, and
-// returns its terminal status. `*out_found` reports whether a value arrived; a
-// missing one leaves `out` empty. A value longer than `capacity - 1` bytes
-// fails the test.
-mln_status mln_test_style_finish_text(
-  mln_test_completion* completion, char* out, size_t capacity, bool* out_found
-);
 
 // Reads the source `id` of the map's style as JSON into `out`, null-terminated,
 // and reports whether the style has the source. A source whose JSON is longer

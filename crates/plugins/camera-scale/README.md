@@ -10,7 +10,7 @@ A camera-dependent style expression plugin for
   `["/", 50, ["org.maplibre.mlnrs.plugin.camera-scale"]]`.
 
 Register it on an in-process `RegistryBuilder` (native or Wasm) or over the C
-Plugin ABI (`mln_plugin_c::RegistryBuilder`):
+Plugin ABI (`mln_plugin_guest::PluginRegistrar`):
 
 ```rust,ignore
 builder.add_expression_plugin(mln_camera_scale::CameraScalePlugin::new())?;

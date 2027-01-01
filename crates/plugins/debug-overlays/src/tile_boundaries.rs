@@ -50,7 +50,7 @@ const LABEL_PADDING: f32 = 2.0;
 /// Register it on an in-process registry with
 /// `RegistryBuilder::add_layer_plugin(TileBoundariesPlugin::new())` or over
 /// the C Plugin ABI with
-/// `mln_plugin_c::RegistryBuilder::register_layer(TileBoundariesPlugin::new())`.
+/// `mln_plugin_guest::PluginRegistrar::register_layer(TileBoundariesPlugin::new())`.
 #[derive(Debug, Default)]
 pub struct TileBoundariesPlugin {
     program: Option<Program>,

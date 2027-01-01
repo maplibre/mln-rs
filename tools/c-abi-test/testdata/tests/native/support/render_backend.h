@@ -24,7 +24,7 @@ uint32_t mln_test_backend_driver(void);
 // releases, and the submission's status.
 typedef bool (*mln_test_backend_attach_fn)(
   mln_map map, const mln_render_attach_options* options, void** out_state,
-  const mln_completion* completion, mln_status* out_status
+  mln_test_rpc* completion, mln_status* out_status
 );
 
 // How many textures the borrowed ring that the fixture attaches has.
@@ -34,7 +34,7 @@ size_t mln_test_render_ring_depth(void);
 // mln_test_render_ring_depth() gives, and attaches it.
 bool mln_test_backend_attach_borrowed(
   mln_map map, const mln_render_attach_options* options, void** out_state,
-  const mln_completion* completion, mln_status* out_status
+  mln_test_rpc* completion, mln_status* out_status
 );
 
 // Releases what an attach function created. Null releases nothing.
@@ -49,7 +49,7 @@ bool mln_test_render_fixture_create_with(
 // mln_test_render_fixture_start_attach() with `attach` on `driver`.
 mln_status mln_test_render_fixture_start_attach_with(
   mln_map map, const mln_render_attach_options* options,
-  const mln_completion* completion, mln_test_render_fixture* fixture,
+  mln_test_rpc* completion, mln_test_render_fixture* fixture,
   mln_test_backend_attach_fn attach, uint32_t driver
 );
 

@@ -11,6 +11,7 @@ members = [
   "crates/plugin-sdk",
   "crates/plugins/*",
   "ffi/*",
+  "bindings/*",
   "examples/*",
   "tools/bench",
   "tools/bench/workload",
@@ -47,6 +48,7 @@ keywords = ["maplibre", "map"]
 categories = ["graphics", "science::geo"]
 
 [workspace.dependencies]
+mln_bindgen = { package = "mln-rs-binding-compiler", path = "bindings/compiler" }
 # In-repo libraries. The exact version keeps a release's packages together.
 mln_builtins = { package = "mln-rs-builtins", path = "crates/core/builtins", version = "=0.0.28", default-features = false }
 mln_camera_scale = { package = "mln-rs-camera-scale", path = "crates/plugins/camera-scale" }
@@ -70,9 +72,9 @@ mln_ngon = { package = "mln-rs-ngon", path = "crates/plugins/ngon", default-feat
 mln_opening_hours = { package = "mln-rs-opening-hours", path = "crates/plugins/opening-hours" }
 mln_particles = { package = "mln-rs-particles", path = "crates/plugins/particles", default-features = false }
 mln_plugin = { package = "mln-rs-plugin", path = "crates/plugin-sdk", version = "=0.0.28" }
-mln_plugin_abi = { package = "mln-rs-plugin-abi", path = "ffi/plugin-abi" }
 mln_projections = { package = "mln-rs-projections", path = "crates/plugins/projections", version = "=0.0.28" }
 mln_regex = { package = "mln-rs-regex", path = "crates/plugins/regex", version = "=0.0.28" }
+mln_rpc = { package = "mln-rs-rpc", path = "ffi/rpc", default-features = false }
 # Without its backends (its default features) unless a package asks for
 # them, so that a browser build of mln_c carries one. Internal FFI runtime; not published.
 mln_runtime = { package = "mln-rs-runtime", path = "ffi/runtime", default-features = false }

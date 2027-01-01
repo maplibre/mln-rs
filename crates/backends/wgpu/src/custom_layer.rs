@@ -25,3 +25,6 @@ pub struct CustomLayerPass {
     pub depth_stencil_format: Option<wgpu::TextureFormat>,
     pub sample_count: u32,
 }
+
+impl mln_gfx::gpu::Commands for CustomLayerEncoder {}
+impl mln_gfx::gpu::Commands for CustomLayerPass {}

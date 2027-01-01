@@ -31,3 +31,31 @@ pub struct CustomLayerPass {
     pub formats: AttachmentFormats,
     pub sample_count: usize,
 }
+
+impl mln_gfx::gpu::Commands for CustomLayerEncoder {
+    fn plugin_stage(&self, _: f64) -> Option<mln_plugin::LendStage<'_>> {
+        Some(mln_plugin::LendStage::BeforePasses {
+            backend: mln_plugin::RenderBackend::Metal,
+            encoder: mln_plugin::LendEncoder::Metal(mln_plugin::MetalEncoder {
+                command_buffer: Retained::as_ptr(&self.command_buffer).cast_mut().cast(),
+            }),
+        })
+    }
+}
+
+impl mln_gfx::gpu::Commands for CustomLayerPass {
+    fn plugin_stage(&self, layer_depth: f64) -> Option<mln_plugin::LendStage<'_>> {
+        Some(mln_plugin::LendStage::Pass {
+            backend: mln_plugin::RenderBackend::Metal,
+            pass: mln_plugin::LendPass::Metal(mln_plugin::MetalPass {
+                encoder: Retained::as_ptr(&self.encoder).cast_mut().cast(),
+                command_buffer: Retained::as_ptr(&self.command_buffer).cast_mut().cast(),
+                color_format: self.formats.color.0 as u64,
+                depth_format: self.formats.depth.map_or(0, |f| f.0 as u64),
+                stencil_format: self.formats.stencil.map_or(0, |f| f.0 as u64),
+                sample_count: self.sample_count as u32,
+            }),
+            layer_depth,
+        })
+    }
+}

@@ -4,14 +4,27 @@
 
 #include "support/test_support.h"
 
+static mln_status parse(
+  const char* json, const mln_msg_expression_type* expected,
+  uint64_t* expression
+) {
+  mln_rpc_client client = {0};
+  mln_msg_create_expression input = {.json = mln_json_cstr(json)};
+  if (expected) {
+    input.expected.present = true;
+    input.expected.value = *expected;
+  }
+  mln_status status =
+    mln_rpc_create_expression(&client, input, expression, MLN_TEST_DIAGNOSTIC);
+  mln_rpc_close(&client);
+  return status;
+}
+
 static mln_style_expression create_typed(
-  const char* json, const mln_style_expression_options* options
+  const char* json, const mln_msg_expression_type* expected
 ) {
   mln_style_expression expression = MLN_HANDLE_NULL;
-  const mln_json_value value = mln_json_value_from_cstr(json);
-  MLN_TEST_OK(mln_style_expression_create(
-    &value, options, &expression, MLN_TEST_DIAGNOSTIC
-  ));
+  MLN_TEST_OK(parse(json, expected, &expression));
   return expression;
 }
 
@@ -20,32 +33,31 @@ static mln_style_expression create(const char* json) {
 }
 
 static mln_status create_status(
-  const char* json, const mln_style_expression_options* options
+  const char* json, const mln_msg_expression_type* expected
 ) {
   mln_style_expression expression = MLN_HANDLE_NULL;
-  const mln_json_value value = mln_json_value_from_cstr(json);
-  const mln_status status = mln_style_expression_create(
-    &value, options, &expression, MLN_TEST_DIAGNOSTIC
-  );
+  mln_status status = parse(json, expected, &expression);
   TEST_ASSERT_EQUAL_UINT64(MLN_HANDLE_NULL, expression);
   return status;
 }
 
 static void expect_result(
-  mln_style_expression expression, const mln_style_expression_inputs* inputs,
+  mln_style_expression expression, const mln_msg_expression_inputs* inputs,
   const char* expected
 ) {
-  char json[512];
-  size_t length = 0;
-  MLN_TEST_OK(mln_style_expression_evaluate(
-    expression, inputs, json, sizeof(json), &length, MLN_TEST_DIAGNOSTIC
+  mln_rpc_client client = {0};
+  mln_buffer_view result;
+  const mln_msg_expression_inputs empty = {0};
+  MLN_TEST_OK(mln_rpc_evaluate_expression(
+    &client, expression, inputs ? *inputs : empty, &result, MLN_TEST_DIAGNOSTIC
   ));
-  TEST_ASSERT_EQUAL_STRING(expected, json);
-  TEST_ASSERT_EQUAL_size_t(strlen(expected), length);
+  TEST_ASSERT_EQUAL_size_t(strlen(expected), result.size);
+  TEST_ASSERT_EQUAL_MEMORY(expected, result.data, result.size);
+  mln_rpc_close(&client);
 }
 
 static void expect_evaluates(
-  const char* json, const mln_style_expression_inputs* inputs,
+  const char* json, const mln_msg_expression_inputs* inputs,
   const char* expected
 ) {
   const mln_style_expression expression = create(json);
@@ -54,36 +66,43 @@ static void expect_evaluates(
 }
 
 static mln_status evaluate_status(
-  mln_style_expression expression, const mln_style_expression_inputs* inputs
+  mln_style_expression expression, const mln_msg_expression_inputs* inputs
 ) {
-  char json[64];
-  size_t length = 0;
-  return mln_style_expression_evaluate(
-    expression, inputs, json, sizeof(json), &length, MLN_TEST_DIAGNOSTIC
+  mln_rpc_client client = {0};
+  mln_buffer_view result;
+  const mln_msg_expression_inputs empty = {0};
+  mln_status status = mln_rpc_evaluate_expression(
+    &client, expression, inputs ? *inputs : empty, &result, MLN_TEST_DIAGNOSTIC
   );
+  mln_rpc_close(&client);
+  return status;
 }
 
-static mln_style_expression_inputs feature_inputs(const char* feature) {
-  mln_style_expression_inputs inputs = {
-    .size = sizeof(mln_style_expression_inputs),
-    .fields = MLN_STYLE_EXPRESSION_INPUT_FEATURE,
-    .feature = mln_json_value_from_cstr(feature),
+static mln_msg_expression_inputs feature_inputs(const char* feature) {
+  mln_msg_expression_inputs inputs = {
+    .feature = {true, mln_json_cstr(feature)}
   };
   return inputs;
 }
 
 // An image serializes as an object whose member order the C API leaves open.
 static void expect_image(
-  const mln_style_expression_inputs* inputs, const char* id,
+  const mln_msg_expression_inputs* inputs, const char* id,
   const char* availability
 ) {
   char json[128];
   snprintf(json, sizeof(json), "[\"image\", \"%s\"]", id);
   const mln_style_expression expression = create(json);
-  size_t length = 0;
-  MLN_TEST_OK(mln_style_expression_evaluate(
-    expression, inputs, json, sizeof(json), &length, MLN_TEST_DIAGNOSTIC
+  mln_rpc_client client = {0};
+  mln_buffer_view result;
+  MLN_TEST_OK(mln_rpc_evaluate_expression(
+    &client, expression, *inputs, &result, MLN_TEST_DIAGNOSTIC
   ));
+  const size_t length = result.size;
+  TEST_ASSERT_LESS_THAN_size_t(sizeof(json), length);
+  memcpy(json, result.data, length);
+  json[length] = 0;
+  mln_rpc_close(&client);
   mln_handle_dispose(expression, NULL);
   char name[64];
   snprintf(name, sizeof(name), "\"name\":\"%s\"", id);
@@ -93,20 +112,15 @@ static void expect_image(
 }
 
 static void each_input_reaches_the_expression_that_reads_it(void) {
-  mln_style_expression_inputs inputs = {
-    .size = sizeof(mln_style_expression_inputs)
-  };
-  inputs.fields = MLN_STYLE_EXPRESSION_INPUT_ZOOM;
-  inputs.zoom = 5.0;
+  mln_msg_expression_inputs inputs = {0};
+  inputs.zoom = (mln_msg_option_f64){true, 5.0};
   expect_evaluates(
     "[\"interpolate\", [\"linear\"], [\"zoom\"], 0, 0, 10, 100]", &inputs,
     "50.0"
   );
 
-  inputs =
-    (mln_style_expression_inputs){.size = sizeof(mln_style_expression_inputs)};
-  inputs.fields = MLN_STYLE_EXPRESSION_INPUT_COLOR_RAMP_PARAMETER;
-  inputs.color_ramp_parameter = 0.25;
+  inputs = (mln_msg_expression_inputs){0};
+  inputs.color_ramp_parameter = (mln_msg_option_f64){true, 0.25};
   expect_evaluates("[\"heatmap-density\"]", &inputs, "0.25");
   expect_evaluates("[\"line-progress\"]", &inputs, "0.25");
   expect_evaluates("[\"elevation\"]", &inputs, "0.25");
@@ -120,24 +134,21 @@ static void each_input_reaches_the_expression_that_reads_it(void) {
   expect_evaluates("[\"geometry-type\"]", &inputs, "\"Point\"");
 
   static const char state[] = "{\"hover\":true}";
-  inputs =
-    (mln_style_expression_inputs){.size = sizeof(mln_style_expression_inputs)};
-  inputs.fields = MLN_STYLE_EXPRESSION_INPUT_FEATURE_STATE;
-  inputs.feature_state = mln_json_value_from_text(MLN_BUFFER_LITERAL(state));
+  inputs = (mln_msg_expression_inputs){0};
+  inputs.feature_state =
+    (mln_msg_option_json_input){true, MLN_JSON_LITERAL(state)};
   expect_evaluates("[\"feature-state\", \"hover\"]", &inputs, "true");
 
   static const char global[] = "{\"theme\":\"dark\"}";
-  inputs =
-    (mln_style_expression_inputs){.size = sizeof(mln_style_expression_inputs)};
-  inputs.fields = MLN_STYLE_EXPRESSION_INPUT_GLOBAL_STATE;
-  inputs.global_state = mln_json_value_from_text(MLN_BUFFER_LITERAL(global));
+  inputs = (mln_msg_expression_inputs){0};
+  inputs.global_state =
+    (mln_msg_option_json_input){true, MLN_JSON_LITERAL(global)};
   expect_evaluates("[\"global-state\", \"theme\"]", &inputs, "\"dark\"");
 
   const mln_buffer_view images[] = {MLN_BUFFER_LITERAL("monument-15")};
-  inputs =
-    (mln_style_expression_inputs){.size = sizeof(mln_style_expression_inputs)};
-  inputs.available_images = images;
-  inputs.available_image_count = 1;
+  inputs = (mln_msg_expression_inputs){0};
+  inputs.available_images.data = images;
+  inputs.available_images.count = 1;
   expect_image(&inputs, "monument-15", "\"available\":true");
   expect_image(&inputs, "missing", "\"available\":false");
 }
@@ -149,19 +160,19 @@ static void within_reads_the_canonical_tile(void) {
     "[\"within\", {\"type\": \"Polygon\", \"coordinates\": "
     "[[[0, 0], [0, 5], [5, 5], [5, 0], [0, 0]]]}]"
   );
-  mln_style_expression_inputs inside = feature_inputs(
+  mln_msg_expression_inputs inside = feature_inputs(
     "{\"type\":\"Feature\",\"geometry\":{\"type\":\"Point\","
     "\"coordinates\":[2,2]},\"properties\":{}}"
   );
-  inside.fields |= MLN_STYLE_EXPRESSION_INPUT_CANONICAL_TILE_ID;
-  inside.canonical_tile_id = (mln_canonical_tile_id){.z = 3, .x = 3, .y = 3};
+  inside.canonical_tile_id.present = true;
+  inside.canonical_tile_id.value =
+    (mln_msg_wire_canonical_tile_id){.z = 3, .x = 3, .y = 3};
   expect_result(expression, &inside, "true");
 
-  mln_style_expression_inputs outside = feature_inputs(
+  mln_msg_expression_inputs outside = feature_inputs(
     "{\"type\":\"Feature\",\"geometry\":{\"type\":\"Point\","
     "\"coordinates\":[6,6]},\"properties\":{}}"
   );
-  outside.fields |= MLN_STYLE_EXPRESSION_INPUT_CANONICAL_TILE_ID;
   outside.canonical_tile_id = inside.canonical_tile_id;
   expect_result(expression, &outside, "false");
   mln_handle_dispose(expression, NULL);
@@ -184,34 +195,18 @@ static void values_serialize_as_style_json(void) {
   );
   expect_evaluates("\"text\"", NULL, "\"text\"");
   expect_evaluates("[\"-\", [\"ln\", 0]]", NULL, "null");
-
-  // Wire-encoded ["+", 2, 3]: Array(3) [String("+"), Uint(2), Uint(3)].
-  static const uint8_t wire_add[] = {6, 3, 5, 1, '+', 2, 2, 2, 3};
-  mln_style_expression wire_expr = MLN_HANDLE_NULL;
-  MLN_TEST_OK(mln_style_expression_create(
-    MLN_TEST_JSON_VALUE_WIRE(
-      mln_test_buffer_view(wire_add, sizeof(wire_add))
-    ),
-    NULL, &wire_expr, MLN_TEST_DIAGNOSTIC
-  ));
-  expect_result(wire_expr, NULL, "5.0");
-  mln_handle_dispose(wire_expr, NULL);
 }
 
 static void an_expected_type_coerces_strings_and_asserts_the_rest(void) {
-  mln_style_expression_options options = {
-    .size = sizeof(mln_style_expression_options)
-  };
-  options.fields = MLN_STYLE_EXPRESSION_OPTION_EXPECTED_TYPE;
-  options.expected_type.kind = MLN_STYLE_EXPRESSION_TYPE_STRING;
+  mln_msg_expression_type options = {.kind = MLN_EXPRESSION_KIND_STRING};
   mln_style_expression expression = create_typed("[\"get\", \"n\"]", &options);
-  mln_style_expression_inputs inputs = feature_inputs(
+  mln_msg_expression_inputs inputs = feature_inputs(
     "{\"type\":\"Feature\",\"geometry\":null,\"properties\":{\"n\":5}}"
   );
   expect_result(expression, &inputs, "\"5\"");
   mln_handle_dispose(expression, NULL);
 
-  options.expected_type.kind = MLN_STYLE_EXPRESSION_TYPE_NUMBER;
+  options.kind = MLN_EXPRESSION_KIND_NUMBER;
   expression = create_typed("[\"get\", \"name\"]", &options);
   inputs = feature_inputs(
     "{\"type\":\"Feature\",\"geometry\":null,\"properties\":"
@@ -223,17 +218,15 @@ static void an_expected_type_coerces_strings_and_asserts_the_rest(void) {
   mln_handle_dispose(expression, NULL);
 
   // A color type converts a string literal, as a color layer property does.
-  options.expected_type.kind = MLN_STYLE_EXPRESSION_TYPE_COLOR;
+  options.kind = MLN_EXPRESSION_KIND_COLOR;
   expect_result(
     expression = create_typed("\"#00ff00\"", &options), NULL,
     "[\"rgba\",0.0,255.0,0.0,1.0]"
   );
   mln_handle_dispose(expression, NULL);
 
-  options.expected_type = (mln_style_expression_type){
-    .kind = MLN_STYLE_EXPRESSION_TYPE_ARRAY,
-    .item_kind = MLN_STYLE_EXPRESSION_TYPE_NUMBER,
-    .item_count = 2,
+  options = (mln_msg_expression_type){
+    .kind = MLN_EXPRESSION_KIND_NUMBER, .array = true, .count = 2
   };
   expression = create_typed("[\"literal\", [1, 2]]", &options);
   expect_result(expression, NULL, "[1.0,2.0]");
@@ -260,59 +253,30 @@ static void parse_errors_name_their_location(void) {
 }
 
 static void creation_rejects_invalid_arguments(void) {
-  mln_style_expression expression = MLN_HANDLE_NULL;
-  MLN_TEST_INVALID(mln_style_expression_create(
-    MLN_TEST_JSON_VALUE_LITERAL("1"), NULL, NULL, MLN_TEST_DIAGNOSTIC
-  ));
-  MLN_TEST_INVALID(mln_style_expression_create(
-    NULL, NULL, &expression, MLN_TEST_DIAGNOSTIC
-  ));
-  MLN_TEST_INVALID(mln_style_expression_create(
-    MLN_TEST_JSON_VALUE((mln_buffer_view){.data = NULL, .size = 0}), NULL,
-    &expression, MLN_TEST_DIAGNOSTIC
-  ));
-  static const uint8_t bad_wire[] = {0xff};
-  MLN_TEST_INVALID(mln_style_expression_create(
-    MLN_TEST_JSON_VALUE_WIRE(
-      mln_test_buffer_view(bad_wire, sizeof(bad_wire))
-    ),
-    NULL, &expression, MLN_TEST_DIAGNOSTIC
-  ));
-  TEST_ASSERT_EQUAL_UINT64(MLN_HANDLE_NULL, expression);
-  expression = create("1");
-  mln_style_expression occupied = expression;
-  MLN_TEST_INVALID(mln_style_expression_create(
-    MLN_TEST_JSON_VALUE_LITERAL("1"), NULL, &occupied, MLN_TEST_DIAGNOSTIC
-  ));
-  TEST_ASSERT_EQUAL_UINT64(expression, occupied);
-  mln_handle_dispose(expression, NULL);
+  MLN_TEST_INVALID(create_status("", NULL));
+  mln_msg_expression_type options = {.kind = 99};
+  MLN_TEST_INVALID(create_status("1", &options));
+  options =
+    (mln_msg_expression_type){.kind = MLN_EXPRESSION_KIND_NUMBER, .count = 2};
+  MLN_TEST_INVALID(create_status("1", &options));
 
-  mln_style_expression_options options = {
-    .size = sizeof(mln_style_expression_options)
-  };
-  options.size = 4;
-  MLN_TEST_INVALID(create_status("1", &options));
-  options = (mln_style_expression_options){
-    .size = sizeof(mln_style_expression_options)
-  };
-  options.fields = 1U << 7U;
-  MLN_TEST_INVALID(create_status("1", &options));
-  options = (mln_style_expression_options){
-    .size = sizeof(mln_style_expression_options)
-  };
-  options.fields = MLN_STYLE_EXPRESSION_OPTION_EXPECTED_TYPE;
-  options.expected_type.kind = 99;
-  MLN_TEST_INVALID(create_status("1", &options));
-  options.expected_type = (mln_style_expression_type){
-    .kind = MLN_STYLE_EXPRESSION_TYPE_ARRAY,
-    .item_kind = MLN_STYLE_EXPRESSION_TYPE_ARRAY,
-  };
-  MLN_TEST_INVALID(create_status("[\"literal\", [[1]]]", &options));
-  options.expected_type.item_kind = 99;
-  MLN_TEST_INVALID(create_status("[\"literal\", [1]]", &options));
+  mln_rpc_client client = {0};
+  const mln_msg_create_expression input = {.json = MLN_JSON_LITERAL("1")};
+  MLN_TEST_INVALID(
+    mln_rpc_create_expression(&client, input, NULL, MLN_TEST_DIAGNOSTIC)
+  );
+  // A truncated optional expected type must fail before creating a handle.
+  const uint8_t bytes[] = {1, '1', 1};
+  const mln_buffer_view request = {bytes, sizeof(bytes)}, empty = {0};
+  MLN_TEST_INVALID(mln_call_sync(
+    MLN_OP_CREATE_EXPRESSION, 0, request, empty, &client.reply, NULL
+  ));
+  TEST_ASSERT_EQUAL_size_t(0, client.reply.message.length);
+  mln_rpc_close(&client);
 }
 
 static void info_reports_zoom_and_feature_dependence(void) {
+  mln_rpc_client client = {0};
   const struct {
     const char* json;
     bool feature_constant;
@@ -326,8 +290,8 @@ static void info_reports_zoom_and_feature_dependence(void) {
   };
   for (size_t index = 0; index < sizeof(cases) / sizeof(cases[0]); ++index) {
     const mln_style_expression expression = create(cases[index].json);
-    mln_style_expression_info info = {.size = sizeof(info)};
-    MLN_TEST_OK(mln_style_expression_get_info(expression, &info, NULL));
+    mln_msg_expression_info info;
+    MLN_TEST_OK(mln_rpc_expression_info(&client, expression, &info, NULL));
     TEST_ASSERT_EQUAL_MESSAGE(
       cases[index].feature_constant, info.is_feature_constant, cases[index].json
     );
@@ -337,54 +301,35 @@ static void info_reports_zoom_and_feature_dependence(void) {
     mln_handle_dispose(expression, NULL);
   }
 
-  const mln_style_expression expression = create("1");
-  MLN_TEST_INVALID(
-    mln_style_expression_get_info(expression, NULL, MLN_TEST_DIAGNOSTIC)
-  );
-  mln_style_expression_info undersized = {.size = 4};
-  MLN_TEST_INVALID(
-    mln_style_expression_get_info(expression, &undersized, MLN_TEST_DIAGNOSTIC)
-  );
-  mln_handle_dispose(expression, NULL);
+  mln_rpc_close(&client);
 }
 
-static void a_short_buffer_reports_the_length_it_needs(void) {
-  const mln_style_expression expression = create("\"abcdef\"");
-  size_t length = 0;
-  MLN_TEST_OK(mln_style_expression_evaluate(
-    expression, NULL, NULL, 0, &length, MLN_TEST_DIAGNOSTIC
-  ));
-  TEST_ASSERT_EQUAL_size_t(8, length);
-
-  char exact[8];
-  memset(exact, 'x', sizeof(exact));
-  length = 0;
-  MLN_TEST_OK(mln_style_expression_evaluate(
-    expression, NULL, exact, sizeof(exact), &length, MLN_TEST_DIAGNOSTIC
-  ));
-  TEST_ASSERT_EQUAL_size_t(8, length);
-  TEST_ASSERT_EACH_EQUAL_CHAR('x', exact, sizeof(exact));
-
-  char fits[9];
-  MLN_TEST_OK(mln_style_expression_evaluate(
-    expression, NULL, fits, sizeof(fits), &length, MLN_TEST_DIAGNOSTIC
-  ));
-  TEST_ASSERT_EQUAL_STRING("\"abcdef\"", fits);
-
-  MLN_TEST_INVALID(mln_style_expression_evaluate(
-    expression, NULL, NULL, 1, &length, MLN_TEST_DIAGNOSTIC
-  ));
-  MLN_TEST_INVALID(mln_style_expression_evaluate(
-    expression, NULL, fits, sizeof(fits), NULL, MLN_TEST_DIAGNOSTIC
-  ));
+static void a_client_can_reuse_its_reply_across_different_results(void) {
+  char text[8192];
+  memset(text, 'a', sizeof(text));
+  text[0] = text[sizeof(text) - 2] = '"';
+  text[sizeof(text) - 1] = 0;
+  mln_rpc_client client = {0};
+  const mln_style_expression expression = create(text);
+  mln_msg_expression_inputs inputs = {0};
+  mln_buffer_view result;
+  MLN_TEST_OK(
+    mln_rpc_evaluate_expression(&client, expression, inputs, &result, NULL)
+  );
+  TEST_ASSERT_EQUAL_size_t(sizeof(text) - 1, result.size);
+  TEST_ASSERT_EQUAL_MEMORY(text, result.data, result.size);
+  mln_msg_expression_info info;
+  MLN_TEST_OK(mln_rpc_expression_info(&client, expression, &info, NULL));
+  TEST_ASSERT_TRUE(info.is_feature_constant);
+  mln_rpc_close(&client);
+  mln_rpc_close(&client);
   mln_handle_dispose(expression, NULL);
 }
 
 static void absent_inputs_fail_the_expressions_that_need_them(void) {
-  mln_style_expression_inputs empty = {
-    .size = sizeof(mln_style_expression_inputs)
-  };
-  const mln_style_expression_inputs* const absent[] = {NULL, &empty};
+  mln_msg_expression_inputs empty = {0};
+  empty.feature.value = MLN_JSON_LITERAL("{}");
+  const mln_msg_expression_inputs* const absent[] = {NULL, &empty};
   const char* readers[] = {
     "[\"step\", [\"zoom\"], 0, 1, 1]",
     "[\"heatmap-density\"]",
@@ -409,32 +354,18 @@ static void absent_inputs_fail_the_expressions_that_need_them(void) {
 
 static void evaluation_rejects_invalid_inputs(void) {
   const mln_style_expression expression = create("1");
-  mln_style_expression_inputs inputs = {
-    .size = sizeof(mln_style_expression_inputs)
-  };
-  inputs.size = 4;
+  mln_msg_expression_inputs inputs = {0};
+  inputs.zoom = (mln_msg_option_f64){true, NAN};
   MLN_TEST_INVALID(evaluate_status(expression, &inputs));
-
+  TEST_ASSERT_NOT_NULL(strstr(mln_test_last_error(), "must be finite"));
   inputs =
-    (mln_style_expression_inputs){.size = sizeof(mln_style_expression_inputs)};
-  inputs.fields = 1U << 20U;
+    (mln_msg_expression_inputs){.color_ramp_parameter = {true, INFINITY}};
   MLN_TEST_INVALID(evaluate_status(expression, &inputs));
-
-  const uint32_t numbers[] = {
-    MLN_STYLE_EXPRESSION_INPUT_ZOOM,
-    MLN_STYLE_EXPRESSION_INPUT_COLOR_RAMP_PARAMETER,
+  TEST_ASSERT_NOT_NULL(strstr(mln_test_last_error(), "must be finite"));
+  inputs = (mln_msg_expression_inputs){
+    .camera = {.present = true, .value.center.longitude = INFINITY}
   };
-  for (size_t index = 0; index < sizeof(numbers) / sizeof(numbers[0]);
-       ++index) {
-    inputs = (mln_style_expression_inputs){
-      .size = sizeof(mln_style_expression_inputs)
-    };
-    inputs.fields = numbers[index];
-    inputs.zoom = NAN;
-    inputs.color_ramp_parameter = INFINITY;
-    MLN_TEST_INVALID(evaluate_status(expression, &inputs));
-    TEST_ASSERT_NOT_NULL(strstr(mln_test_last_error(), "must be finite"));
-  }
+  MLN_TEST_INVALID(evaluate_status(expression, &inputs));
 
   inputs = feature_inputs("{\"type\":\"Point\",\"coordinates\":[0,0]}");
   MLN_TEST_INVALID(evaluate_status(expression, &inputs));
@@ -442,38 +373,33 @@ static void evaluation_rejects_invalid_inputs(void) {
   MLN_TEST_INVALID(evaluate_status(expression, &inputs));
 
   static const char array[] = "[1]";
-  inputs =
-    (mln_style_expression_inputs){.size = sizeof(mln_style_expression_inputs)};
-  inputs.fields = MLN_STYLE_EXPRESSION_INPUT_FEATURE_STATE;
-  inputs.feature_state = mln_json_value_from_text(MLN_BUFFER_LITERAL(array));
+  inputs = (mln_msg_expression_inputs){0};
+  inputs.feature_state =
+    (mln_msg_option_json_input){true, MLN_JSON_LITERAL(array)};
   MLN_TEST_INVALID(evaluate_status(expression, &inputs));
   TEST_ASSERT_NOT_NULL(
     strstr(mln_test_last_error(), "feature_state must contain a JSON object")
   );
-  inputs =
-    (mln_style_expression_inputs){.size = sizeof(mln_style_expression_inputs)};
-  inputs.fields = MLN_STYLE_EXPRESSION_INPUT_GLOBAL_STATE;
-  inputs.global_state = mln_json_value_from_text(MLN_BUFFER_LITERAL(array));
-  MLN_TEST_INVALID(evaluate_status(expression, &inputs));
-  inputs =
-    (mln_style_expression_inputs){.size = sizeof(mln_style_expression_inputs)};
-  inputs.fields = MLN_STYLE_EXPRESSION_INPUT_GLOBAL_STATE;
+  inputs = (mln_msg_expression_inputs){0};
   inputs.global_state =
-    mln_json_value_from_text((mln_buffer_view){.data = NULL, .size = 2});
+    (mln_msg_option_json_input){true, MLN_JSON_LITERAL(array)};
+  MLN_TEST_INVALID(evaluate_status(expression, &inputs));
+  inputs = (mln_msg_expression_inputs){0};
+  inputs.global_state =
+    (mln_msg_option_json_input){true, mln_json_text((mln_buffer_view){.data = NULL, .size = 2})};
   MLN_TEST_INVALID(evaluate_status(expression, &inputs));
 
-  inputs =
-    (mln_style_expression_inputs){.size = sizeof(mln_style_expression_inputs)};
-  inputs.fields = MLN_STYLE_EXPRESSION_INPUT_CANONICAL_TILE_ID;
-  inputs.canonical_tile_id = (mln_canonical_tile_id){.z = 1, .x = 2, .y = 0};
+  inputs = (mln_msg_expression_inputs){0};
+  inputs.canonical_tile_id.present = true;
+  inputs.canonical_tile_id.value =
+    (mln_msg_wire_canonical_tile_id){.z = 1, .x = 2, .y = 0};
   MLN_TEST_INVALID(evaluate_status(expression, &inputs));
 
-  inputs =
-    (mln_style_expression_inputs){.size = sizeof(mln_style_expression_inputs)};
-  inputs.available_image_count = 1;
+  inputs = (mln_msg_expression_inputs){0};
+  inputs.available_images.count = 1;
   MLN_TEST_INVALID(evaluate_status(expression, &inputs));
   const mln_buffer_view empty_id = {.data = NULL, .size = 0};
-  inputs.available_images = &empty_id;
+  inputs.available_images.data = &empty_id;
   MLN_TEST_INVALID(evaluate_status(expression, &inputs));
 
   mln_handle_dispose(expression, NULL);
@@ -486,10 +412,12 @@ static void a_released_expression_is_stale(void) {
   mln_handle_dispose(MLN_HANDLE_NULL, NULL);
 
   MLN_TEST_INVALID_STATE(evaluate_status(expression, NULL));
-  mln_style_expression_info info = {.size = sizeof(info)};
+  mln_msg_expression_info info;
+  mln_rpc_client client = {0};
   MLN_TEST_INVALID_STATE(
-    mln_style_expression_get_info(expression, &info, NULL)
+    mln_rpc_expression_info(&client, expression, &info, NULL)
   );
+  mln_rpc_close(&client);
   MLN_TEST_INVALID(evaluate_status(MLN_HANDLE_NULL, NULL));
 }
 
@@ -501,10 +429,17 @@ typedef struct {
 
 static void evaluate_on_foreign_thread(void* argument) {
   expression_thread_probe* probe = argument;
-  size_t length = 0;
-  probe->status = mln_style_expression_evaluate(
-    probe->expression, NULL, probe->json, sizeof(probe->json), &length, NULL
+  mln_rpc_client client = {0};
+  mln_buffer_view result;
+  const mln_msg_expression_inputs inputs = {0};
+  probe->status = mln_rpc_evaluate_expression(
+    &client, probe->expression, inputs, &result, NULL
   );
+  if (probe->status == MLN_STATUS_OK && result.size < sizeof(probe->json)) {
+    memcpy(probe->json, result.data, result.size);
+    probe->json[result.size] = 0;
+  }
+  mln_rpc_close(&client);
   mln_handle_dispose(probe->expression, NULL);
 }
 
@@ -521,6 +456,39 @@ static void an_expression_evaluates_and_releases_on_another_thread(void) {
   MLN_TEST_INVALID_STATE(evaluate_status(probe.expression, NULL));
 }
 
+static void wire_json_expressions_evaluate_and_reject_bad_wire_bytes(void) {
+  // ["+", 20, 22] in mln_wire::json format.
+  static const uint8_t add_wire[] = {0x06, 0x03, 0x05, 0x01, '+',
+                                     0x02, 20,   0x02, 22};
+  mln_rpc_client client = {0};
+  mln_style_expression expression = MLN_HANDLE_NULL;
+  const mln_msg_create_expression input = {
+    .json = mln_json_wire((mln_buffer_view){add_wire, sizeof(add_wire)}),
+  };
+  MLN_TEST_OK(mln_rpc_create_expression(
+    &client, input, &expression, MLN_TEST_DIAGNOSTIC
+  ));
+  mln_buffer_view result = {0};
+  const mln_msg_expression_inputs inputs = {0};
+  MLN_TEST_OK(mln_rpc_evaluate_expression(
+    &client, expression, inputs, &result, MLN_TEST_DIAGNOSTIC
+  ));
+  TEST_ASSERT_EQUAL_UINT(4, result.size);
+  TEST_ASSERT_EQUAL_MEMORY("42.0", result.data, 4);
+  mln_handle_dispose(expression, NULL);
+
+  static const uint8_t bad_wire[] = {0xff};
+  mln_style_expression rejected = MLN_HANDLE_NULL;
+  const mln_msg_create_expression bad_input = {
+    .json = mln_json_wire((mln_buffer_view){bad_wire, sizeof(bad_wire)}),
+  };
+  MLN_TEST_INVALID(mln_rpc_create_expression(
+    &client, bad_input, &rejected, MLN_TEST_DIAGNOSTIC
+  ));
+  TEST_ASSERT_EQUAL_UINT64(MLN_HANDLE_NULL, rejected);
+  mln_rpc_close(&client);
+}
+
 MLN_TEST_GROUP {
   RUN_TEST(each_input_reaches_the_expression_that_reads_it);
   RUN_TEST(within_reads_the_canonical_tile);
@@ -529,9 +497,10 @@ MLN_TEST_GROUP {
   RUN_TEST(parse_errors_name_their_location);
   RUN_TEST(creation_rejects_invalid_arguments);
   RUN_TEST(info_reports_zoom_and_feature_dependence);
-  RUN_TEST(a_short_buffer_reports_the_length_it_needs);
+  RUN_TEST(a_client_can_reuse_its_reply_across_different_results);
   RUN_TEST(absent_inputs_fail_the_expressions_that_need_them);
   RUN_TEST(evaluation_rejects_invalid_inputs);
   RUN_TEST(a_released_expression_is_stale);
   RUN_TEST(an_expression_evaluates_and_releases_on_another_thread);
+  RUN_TEST(wire_json_expressions_evaluate_and_reject_bad_wire_bytes);
 }

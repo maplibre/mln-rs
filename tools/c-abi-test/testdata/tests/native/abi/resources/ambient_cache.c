@@ -10,22 +10,24 @@ static const char cached_style_json[] =
 
 static void ambient_cache_calls_validate_their_arguments(void) {
   mln_runtime runtime = mln_test_create_runtime();
-  mln_completion completion = mln_test_discard_completion();
+  mln_test_rpc rpc = mln_test_rpc_open();
   MLN_TEST_INVALID(
-    mln_runtime_run_cache_database_operation(runtime, 5, &completion, NULL)
+    mln_rpc_maintain_cache(&rpc.client, runtime, 5, rpc.mailbox, 1, NULL)
   );
-  MLN_TEST_INVALID(mln_runtime_run_cache_database_operation(
-    MLN_HANDLE_NULL, MLN_CACHE_DATABASE_OPERATION_CLEAR, &completion, NULL
+  MLN_TEST_INVALID(mln_rpc_maintain_cache(
+    &rpc.client, MLN_HANDLE_NULL, MLN_CACHE_OPERATION_CLEAR, rpc.mailbox, 1,
+    NULL
   ));
-  MLN_TEST_INVALID(mln_runtime_run_cache_database_operation(
-    runtime, MLN_CACHE_DATABASE_OPERATION_CLEAR, NULL, NULL
+  MLN_TEST_INVALID(mln_rpc_maintain_cache(
+    &rpc.client, runtime, MLN_CACHE_OPERATION_CLEAR, 0, 0, NULL
   ));
-  MLN_TEST_INVALID(
-    mln_runtime_set_maximum_ambient_cache_size(runtime, 1024, NULL, NULL)
-  );
-  MLN_TEST_INVALID(mln_runtime_set_maximum_ambient_cache_size(
-    MLN_HANDLE_NULL, 1024, &completion, NULL
+  MLN_TEST_INVALID(mln_rpc_set_maximum_ambient_cache_size(
+    &rpc.client, runtime, 1024, 0, 0, NULL
   ));
+  MLN_TEST_INVALID(mln_rpc_set_maximum_ambient_cache_size(
+    &rpc.client, MLN_HANDLE_NULL, 1024, rpc.mailbox, 1, NULL
+  ));
+  mln_test_rpc_close(&rpc);
   mln_test_destroy_runtime(runtime);
 }
 
@@ -56,14 +58,11 @@ typedef struct cache_case {
 
 static const cache_case cache_cases[] = {
   {"no change", CHANGE_NONE, 0, 0, ENTRY_KEPT},
-  {"a pack", CHANGE_OPERATION, MLN_CACHE_DATABASE_OPERATION_PACK, 0,
-   ENTRY_KEPT},
-  {"an invalidation", CHANGE_OPERATION, MLN_CACHE_DATABASE_OPERATION_INVALIDATE,
-   0, ENTRY_INVALIDATED},
-  {"a clear", CHANGE_OPERATION, MLN_CACHE_DATABASE_OPERATION_CLEAR, 0,
-   ENTRY_REMOVED},
-  {"a reset", CHANGE_OPERATION, MLN_CACHE_DATABASE_OPERATION_RESET, 0,
-   ENTRY_REMOVED},
+  {"a pack", CHANGE_OPERATION, MLN_CACHE_OPERATION_PACK, 0, ENTRY_KEPT},
+  {"an invalidation", CHANGE_OPERATION, MLN_CACHE_OPERATION_INVALIDATE, 0,
+   ENTRY_INVALIDATED},
+  {"a clear", CHANGE_OPERATION, MLN_CACHE_OPERATION_CLEAR, 0, ENTRY_REMOVED},
+  {"a reset", CHANGE_OPERATION, MLN_CACHE_OPERATION_RESET, 0, ENTRY_REMOVED},
   {"a generous budget", CHANGE_BUDGET, 0, 64 * 1024 * 1024, ENTRY_KEPT},
   {"a zero budget", CHANGE_BUDGET, 0, 0, ENTRY_REMOVED},
 };
@@ -82,43 +81,28 @@ static void apply_change(mln_runtime runtime, const cache_case* row) {
   switch (row->change) {
     case CHANGE_NONE:
       return;
-    case CHANGE_OPERATION: {
-      mln_test_completion completion = mln_test_completion_default(0);
-      MLN_TEST_OK_MESSAGE(
-        mln_runtime_run_cache_database_operation(
-          runtime, row->operation, &completion.descriptor, NULL
-        ),
-        row->label
-      );
-      MLN_TEST_OK_MESSAGE(mln_test_completion_finish(&completion), row->label);
-      mln_test_completion_destroy(&completion);
+    case CHANGE_OPERATION:
+      MLN_TEST_RPC_OK(mln_rpc_maintain_cache(
+        &rpc.client, runtime, row->operation, rpc.mailbox, 1, NULL
+      ));
       return;
-    }
-    case CHANGE_BUDGET: {
-      mln_test_completion completion = mln_test_completion_default(0);
-      MLN_TEST_OK_MESSAGE(
-        mln_runtime_set_maximum_ambient_cache_size(
-          runtime, row->budget, &completion.descriptor, NULL
-        ),
-        row->label
-      );
-      MLN_TEST_OK_MESSAGE(mln_test_completion_finish(&completion), row->label);
-      mln_test_completion_destroy(&completion);
+    case CHANGE_BUDGET:
+      MLN_TEST_RPC_OK(mln_rpc_set_maximum_ambient_cache_size(
+        &rpc.client, runtime, row->budget, rpc.mailbox, 1, NULL
+      ));
       return;
-    }
   }
 }
 
 static const mln_test_provided_resource fresh_style[] = {
   {.url = cached_style_url,
    .response = {
-     .fields = MLN_RESOURCE_RESPONSE_EXPIRES,
-     .status = MLN_RESOURCE_RESPONSE_STATUS_OK,
-     .bytes = (const uint8_t*)cached_style_json,
-     .byte_count = sizeof(cached_style_json) - 1,
-     .etag = MLN_BUFFER_LITERAL("\"ambient\""),
+     .metadata.outcome.kind = MLN_RESOURCE_OUTCOME_DATA,
+     .body.data = (const uint8_t*)cached_style_json,
+     .body.size = sizeof(cached_style_json) - 1,
+     .metadata.etag = MLN_BUFFER_LITERAL("\"ambient\""),
      // Fresh until 2100, so only a cache change makes it stale.
-     .expires_unix_ms = 4102444800000,
+     .metadata.expires_unix_ms = {true, 4102444800000},
    }},
 };
 
@@ -152,11 +136,9 @@ static void ambient_cache_changes_reach_the_next_request(void) {
       );
     }
     if (row->entry == ENTRY_INVALIDATED) {
-      TEST_ASSERT_BITS_HIGH_MESSAGE(
-        MLN_RESOURCE_REQUEST_PRIOR_EXPIRES, next->fields, row->label
-      );
+      TEST_ASSERT_TRUE_MESSAGE(next->prior_expires_unix_ms.present, row->label);
       TEST_ASSERT_LESS_OR_EQUAL_INT64_MESSAGE(
-        changed_unix_ms, next->prior_expires_unix_ms, row->label
+        changed_unix_ms, next->prior_expires_unix_ms.value, row->label
       );
     }
     // The map uses whatever entry it has, so no request carries its bytes.
@@ -172,22 +154,19 @@ static void revalidation_keeps_omitted_cache_validators(void) {
   static const mln_test_provided_resource resources[] = {
     {.url = cached_style_url,
      .response =
-       {.fields =
-          MLN_RESOURCE_RESPONSE_MODIFIED | MLN_RESOURCE_RESPONSE_EXPIRES,
-        .status = MLN_RESOURCE_RESPONSE_STATUS_OK,
-        .bytes = (const uint8_t*)cached_style_json,
-        .byte_count = sizeof(cached_style_json) - 1,
-        .modified_unix_ms = 1700000000000,
-        .expires_unix_ms = 4102444800000,
+       {.metadata.outcome.kind = MLN_RESOURCE_OUTCOME_DATA,
+        .body.data = (const uint8_t*)cached_style_json,
+        .body.size = sizeof(cached_style_json) - 1,
+        .metadata.modified_unix_ms = {true, 1700000000000},
+        .metadata.expires_unix_ms = {true, 4102444800000},
         // Once invalidated, the copy waits for the 304, so the third load
         // reads what the 304 left in the cache.
-        .must_revalidate = true,
-        .etag = MLN_BUFFER_LITERAL("\"validator\"")},
+        .metadata.must_revalidate = true,
+        .metadata.etag = MLN_BUFFER_LITERAL("\"validator\"")},
      .has_later_response = true,
      .later_response = {
-       .fields = MLN_RESOURCE_RESPONSE_EXPIRES,
-       .status = MLN_RESOURCE_RESPONSE_STATUS_NOT_MODIFIED,
-       .expires_unix_ms = 4102444800000,
+       .metadata.outcome.kind = MLN_RESOURCE_OUTCOME_NOT_MODIFIED,
+       .metadata.expires_unix_ms = {true, 4102444800000},
      }},
   };
   mln_test_provider* provider = mln_test_provider_create(resources, 1);
@@ -196,7 +175,7 @@ static void revalidation_keeps_omitted_cache_validators(void) {
   mln_map first = load_style(runtime);
   const cache_case invalidate = {
     "invalidate before revalidation", CHANGE_OPERATION,
-    MLN_CACHE_DATABASE_OPERATION_INVALIDATE, 0, ENTRY_INVALIDATED
+    MLN_CACHE_OPERATION_INVALIDATE, 0, ENTRY_INVALIDATED
   };
   apply_change(runtime, &invalidate);
   mln_map second = load_style(runtime);
@@ -214,7 +193,7 @@ static void revalidation_keeps_omitted_cache_validators(void) {
     mln_test_provider_request_at(provider, cached_style_url, 2);
   const bool kept_etag = next != NULL && next->has_prior_etag;
   const bool kept_modified =
-    next != NULL && (next->fields & MLN_RESOURCE_REQUEST_PRIOR_MODIFIED) != 0;
+    next != NULL && next->prior_modified_unix_ms.present;
   mln_test_destroy_map(third);
   mln_test_destroy_map(second);
   mln_test_destroy_map(first);
@@ -268,30 +247,29 @@ static void touch_shared_cache(void* argument) {
   shared_cache_probe* probe = thread->probe;
   (void)mln_test_wait_for_count(&probe->started, thread->index);
 
-  mln_runtime_options options = {.size = sizeof(mln_runtime_options)};
-  options.cache_path = mln_buffer_view_from_cstr(probe->cache_path);
+  mln_msg_create_runtime options = {0};
+  options.cache_path =
+    (mln_msg_option_string){true, mln_buffer_view_from_cstr(probe->cache_path)};
   mln_runtime runtime = MLN_HANDLE_NULL;
-  thread->create_status = mln_runtime_create(&options, &runtime, NULL);
-  mln_test_completion operation = mln_test_completion_default(0);
+  thread->create_status = mln_test_open_runtime(options, &runtime, NULL);
+  mln_test_rpc operation = mln_test_rpc_open();
   bool submitted = false;
   if (thread->create_status == MLN_STATUS_OK) {
-    thread->operation_status = mln_runtime_run_cache_database_operation(
-      runtime, MLN_CACHE_DATABASE_OPERATION_INVALIDATE, &operation.descriptor,
-      NULL
+    thread->operation_status = mln_rpc_maintain_cache(
+      &operation.client, runtime, MLN_CACHE_OPERATION_INVALIDATE,
+      operation.mailbox, 1, NULL
     );
     submitted = thread->operation_status == MLN_STATUS_OK;
-  }
-  if (!submitted) {
-    mln_test_completion_reject(&operation);
-    mln_test_completion_destroy(&operation);
   }
   atomic_fetch_add(&probe->started, 1);
   mln_test_pulse();
   (void)mln_test_wait_for_count(&probe->started, 2);
 
   if (submitted) {
-    thread->operation_status = mln_test_completion_settle(&operation);
+    mln_test_rpc_wait(&operation);
+    thread->operation_status = operation.reply.status;
   }
+  mln_test_rpc_close(&operation);
   if (thread->create_status == MLN_STATUS_OK) {
     thread->release_status = mln_test_runtime_release(runtime);
   }

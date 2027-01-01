@@ -65,8 +65,7 @@ impl RuntimeEventKind {
     }
 }
 
-/// The type of an event. The values are the C API's
-/// `mln_runtime_event_type`.
+/// An event's bit position in the application protocol's event mask.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[repr(u32)]
 pub enum EventType {
@@ -127,8 +126,7 @@ fn map_event_type(event: &MapEvent) -> EventType {
     }
 }
 
-/// A set of event types. The bits are the C API's
-/// `mln_runtime_event_flag`: `1 << type` for each type.
+/// A set of events with one bit per event type. Bit zero is reserved.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct EventMask(u64);
 

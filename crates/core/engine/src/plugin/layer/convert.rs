@@ -70,14 +70,7 @@ pub fn from_identifier(id: Identifier) -> Option<PluginFeatureId> {
         Identifier::Null => None,
         Identifier::Uint(u) => Some(PluginFeatureId::U64(u)),
         Identifier::Int(i) => Some(PluginFeatureId::I64(i)),
-        Identifier::Double(d) => {
-            const MAX_SAFE_INT: f64 = 9_007_199_254_740_991.0;
-            if d.is_finite() && d.fract() == 0.0 && (-MAX_SAFE_INT..=MAX_SAFE_INT).contains(&d) {
-                if d >= 0.0 { Some(PluginFeatureId::U64(d as u64)) } else { Some(PluginFeatureId::I64(d as i64)) }
-            } else {
-                Some(PluginFeatureId::String(d.to_string()))
-            }
-        }
+        Identifier::Double(d) => Some(PluginFeatureId::from(d)),
         Identifier::String(s) => Some(PluginFeatureId::String(s)),
     }
 }
@@ -237,7 +230,8 @@ pub(super) fn from_map_mode(m: MapMode) -> PluginMapMode {
     }
 }
 
-pub(super) fn from_passes(passes: Passes) -> RenderPasses {
+#[must_use]
+pub fn from_passes(passes: Passes) -> RenderPasses {
     let mut out = RenderPasses::NONE;
     if passes.contains(Pass::Opaque) {
         out |= RenderPasses::OPAQUE;
@@ -290,7 +284,8 @@ pub(super) fn to_draw_mode(m: DrawMode) -> GfxDrawMode {
     }
 }
 
-pub(super) fn to_draw_options(o: DrawOptions) -> Draw {
+#[must_use]
+pub fn to_draw_options(o: DrawOptions) -> Draw {
     let depth = match o.depth {
         DepthMode::Layer { sub_layer, write } => {
             let sub_layer = match sub_layer {
@@ -308,7 +303,8 @@ pub(super) fn to_draw_options(o: DrawOptions) -> Draw {
     Draw { order: o.order, opaque: o.opaque, depth, clip: o.clip }
 }
 
-pub(super) fn to_layer_blend(b: LayerBlend) -> LayerBlendType {
+#[must_use]
+pub fn to_layer_blend(b: LayerBlend) -> LayerBlendType {
     match b {
         LayerBlend::Normal => LayerBlendType::Normal,
         LayerBlend::Multiply => LayerBlendType::Multiply,
@@ -393,11 +389,12 @@ pub(super) fn to_placement_params(p: PlacementParams) -> DynamicPlacementParams 
         rotate_with_map: p.rotate_with_map,
         translate_px: [p.translate_px.x, p.translate_px.y],
         translate_anchor: to_translate_anchor(p.translate_anchor),
-        box_scale: p.box_scale,
+        box_scale: if p.box_scale > 0.0 && p.box_scale.is_finite() { p.box_scale } else { 1.0 },
     }
 }
 
-pub(super) fn to_evaluation(ev: PluginEvaluation, time_point: Option<Instant>) -> Evaluation {
+#[must_use]
+pub fn to_evaluation(ev: PluginEvaluation, time_point: Option<Instant>) -> Evaluation {
     let opaque = ev.passes.contains(RenderPasses::OPAQUE);
     let draws = opaque || ev.passes.contains(RenderPasses::TRANSLUCENT);
     let solid = ev.solid_color.map(to_color);
@@ -639,22 +636,7 @@ pub(super) fn downcast_ground_heights_mut(heights: &mut PluginGroundHeights) -> 
         .ok_or_else(|| PluginError::invalid_argument("ground heights were not created by the mln_engine host"))
 }
 
-/// Validates that `bytes` has length `vertex_count * stride` with a non-zero stride.
-pub fn validate_vertex_bytes(bytes: &[u8], vertex_count: usize, stride: u32) -> PluginResult<()> {
-    if stride == 0 {
-        return Err(PluginError::invalid_argument("stride must not be zero"));
-    }
-    let expected = vertex_count
-        .checked_mul(stride as usize)
-        .ok_or_else(|| PluginError::invalid_argument("vertex_count * stride overflow"))?;
-    if bytes.len() != expected {
-        return Err(PluginError::invalid_argument(format!(
-            "vertex bytes length {} does not match vertex_count ({vertex_count}) * stride ({stride})",
-            bytes.len()
-        )));
-    }
-    Ok(())
-}
+pub use mln_plugin::backend::validate_vertex_bytes;
 
 // EvaluatedLayer backends
 

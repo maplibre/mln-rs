@@ -1,0 +1,9185 @@
+{
+  "docs": {
+    "AbandonMode.keepGraphics": "Make no graphics calls. Use when the host has already destroyed its graphics context.",
+    "AbandonMode.releaseIfSafe": "Destroy graphics objects when safe on the calling thread.",
+    "Animation.transitionId": "Multiple transitions may share a cancellation ID.",
+    "Animation.velocity": "Flight speed in screens per second when duration is omitted.",
+    "CacheOperation.reset": "Delete the entire cache database, including offline regions.",
+    "CameraUpdate.endToken": "Requests a separate transition end notice carrying this token.",
+    "ConsumerCompletion": "How to reuse a frame without transferring a native synchronization object.",
+    "ConsumerCompletion.cpuComplete": "The host has finished reading the texture.",
+    "ConsumerCompletion.queueOrder": "The host submitted its reads to the same GPU queue.",
+    "CreateGpuTexture": "Dimensions in physical pixels. Both must be positive.",
+    "DemandMode.force": "Draw even when nothing changed.",
+    "DemandMode.ifChanged": "Finish with no update if the map has not changed.",
+    "DemandMode.waitForUpdate": "Keep the demand pending until the next update.",
+    "DynamicImages.image": "One frame from `mln_gpu_image_import`. Each publication needs a fresh handle.",
+    "Envelope": "A drain returns a sequence of these in publication order. The opcode selects the type of message on success. Payloads follow in the same order in the separate bulk buffer.",
+    "ExpressionType.array": "For arrays, kind describes each item and count zero allows any length.",
+    "FrameDemand.token": "Returned with the frame result. The two highest values are reserved for still and paced frames.",
+    "FrameDisposition.failed": "See the render snapshot for the cause.",
+    "FrameDisposition.targetNotReady": "The target could not accept a frame. Request another when it becomes available.",
+    "FrameInfo": "Physical dimensions and ring slot of an acquired texture.",
+    "FrameLease": "The host owns this frame until it releases or discards the handle.",
+    "FrameLease.info": "Absent for frames without a texture.",
+    "FrameLease.producerSync": "Wait before reading the texture. The frame lends this sync object.",
+    "FramePacing": "What drives the map's next frame after a change.",
+    "FramePacing.display": "Follow the main display, optionally limiting demands to this many frames per second.",
+    "FramePacing.pacer": "Follow a view pacer on macOS, iOS or tvOS. The map retains its own reference.",
+    "FrameResult.mapUpdateGeneration": "A rendered frame includes a command when this reaches its reply's `render_update_generation`.",
+    "FrameResult.token": "Host token, `u64::MAX` for a still image, or `u64::MAX - 1` for a paced frame.",
+    "FrameResult.view": "The exact view drawn, absent when the demand rendered nothing.",
+    "FrameTransform": "Where a frame drew the map, and the depth that it wrote there.  World coordinates are Web Mercator's. x runs from 0 at 180° west to 1 at 180° east, and on past both into the copies of the world beside the first. y runs from 0 at the north edge of the Mercator world, about 85.05° north, to 1 at its south edge. z is the altitude in meters above sea level, at the scale of the heights of the map's 3D layers, and the map draws its ground at 0.  When the frame drew the map in a registered projection, such as `identity`, x and y are that projection's instead, and the world has no copies: (0, 0) is the top-left corner of the projection's tile 0/0/0, and (1, 1) its bottom-right corner. For `identity`, the tile spans -90° to 90° of longitude and of latitude.  `matrix` takes a world point to the clip coordinates where the frame drew it, with the camera's focus, roll, field of view, and center altitude, and the map's viewport. Clip y points up, as the map draws with OpenGL, Metal, and WebGPU. The map negates clip y with Vulkan, so negate it there too. At high zooms, single precision can't tell nearby world points apart: subtract an origin near your geometry from its coordinates in double precision, and fold the origin into the matrix, before you convert to float.  Clip z follows `clip_depth_range`, the convention of the device's graphics API. With the API's default depth range of 0 to 1, a fragment that you draw through `matrix` gets the depth that the map's 3D layers, such as fill extrusions, wrote at the same place: 0 at `near_distance` from the camera, up to `far_depth` at `far_distance`. Depth-tested against the frame's depth, your fragments hide behind the map's 3D layers where those stand in front of them.  The frame's depth starts at 1. The map's 3D layers write the depth of each of their fragments. A 2D layer below every 3D layer of the style that draws opaque fragments, such as an opaque fill, writes one depth over all of them, wherever they are: the higher the layer, the lower its depth, and every one between `far_depth` and 1. Backgrounds, translucent fragments, and the 2D layers above a 3D layer, such as labels, write no depth. So what you draw through `matrix`, even on the ground, lies in front of every 2D layer.  While `globe` is true, the frame drew the map onto a globe, and its 2D layers wrote no depth. `matrix` then is the map's Mercator one, which doesn't place points on the globe.",
+    "FrameTransform.nearDistance": "Distances along the view in map pixels at the camera zoom.",
+    "GpuDeviceCapabilities": "The device's backend and supported combinations of native graphics objects. Flags use the values in the graphics platform headers.",
+    "GpuDeviceCapabilities.depthExportKinds": "Export kinds that also share depth when requested.",
+    "GpuDeviceCapabilities.depthStencilFormats": "Depth formats accepted with borrowed textures.",
+    "GpuDeviceCapabilities.exportKinds": "Kinds that the device can actually allocate and export.",
+    "GpuSync": "A borrowed GPU completion point. The host must duplicate a sync file before passing it to an API that takes ownership.",
+    "GpuSync.kind": "Native sync kind from the platform header.",
+    "LogOptions.asynchronous": "Levels to publish on the native log thread. Defaults to info and warning.",
+    "LogOptions.platform": "Also write these levels to the platform log.",
+    "Matrix4": "A column-major matrix.",
+    "NetworkMode.automatic": "Follow OS reachability while a runtime is alive, assuming online otherwise.",
+    "Notice.gpuImageReleased": "No renderer can read this imported image again, including after asynchronous rejection.",
+    "Notice.logsReleased": "All records for this subscription have been published.",
+    "Notice.overflow": "Reports lost telemetry at the first dropped notice's position in this drain.",
+    "Notice.requestCancelled": "Stop work on this request. The host still owns the handle until it answers or disposes of it.",
+    "Notice.tileReleased": "The renderer dropped this tile, even if the host already delivered it.",
+    "Notice.tileSourceReleased": "The subscription has no more users or outstanding tiles.",
+    "PluginModule.library": "Load a shared library on a native host.",
+    "PluginModule.web": "Borrow the browser module for registration.",
+    "RegionShape.geometry": "One GeoJSON geometry.",
+    "RenderCapabilities.consumerSyncKinds": "Bit set of native GPU sync kinds accepted on release.",
+    "RenderCapabilities.exportKind": "Native texture export kind, or zero when the target does not export.",
+    "RenderCapabilities.producerSyncKind": "Native GPU sync kind returned with frames.",
+    "RenderSnapshot.failureStatus": "Zero and an empty message until rendering fails.",
+    "RenderSnapshot.generation": "Increases on attach, resize and target replacement.",
+    "ResourceOutcome.data": "The separate bulk payload holds the bytes, which can be empty.",
+    "ResourceProvider.routes": "Serve any matching route, or every network request if empty.",
+    "ResourceRange": "Both endpoints are inclusive.",
+    "ResourceRequest": "The bulk payload holds any withheld copy from the cache.",
+    "ResourceRoute.kinds": "Empty matches every kind.",
+    "ResourceRoute.urlPrefix": "Matched byte-for-byte before transforms.",
+    "ResourceTask": "Draining transfers the request to the host. Answer or dispose of it once.",
+    "TextureExport": "How another API or process can access the texture.",
+    "TextureExport.androidHardwareBuffer": "Extra hardware buffer usage bits in addition to GPU sampling.",
+    "TextureExport.dmaBuf": "Acceptable formats in preference order.",
+    "TileAnswer": "GeoJSON, vector and image data travel in the bulk payload.",
+    "TileRelease.request": "Identifies the original fetch even after that request has been answered.",
+    "TileSelection.all": "Every live and cached tile.",
+    "TileSelection.region": "All tiles intersecting these bounds.",
+    "TileSelection.tile": "A tile in the source's configured scheme.",
+    "TileSource.subscription": "Host-chosen identifier, unique on this mailbox until `TileSourceReleased`.",
+    "TileTask": "Draining transfers the request to the host. Answer or dispose of it once.",
+    "TransformRequest.url": "Original URL, including on retries.",
+    "TransformTask": "Draining transfers the request to the host. Answer or dispose of it once."
+  },
+  "memberPlatforms": {
+    "CreateRuntime.assetPath": "native",
+    "CreateRuntime.cachePath": "native",
+    "CreateRuntime.userAgent": "native",
+    "CreateRuntime.workerThreadCount": "native",
+    "FramePacing.display": "native",
+    "FramePacing.pacer": "apple",
+    "PluginModule.library": "native",
+    "PluginModule.web": "browser",
+    "TextureExport.androidHardwareBuffer": "native",
+    "TextureExport.dmaBuf": "native",
+    "TextureExport.dxgiSharedHandle": "native",
+    "TextureExport.ioSurface": "native",
+    "TextureExport.opaqueFd": "native"
+  },
+  "platform": [
+    "depthStencilFormatFlag",
+    "gpuExportKind",
+    "gpuExportKindFlag",
+    "gpuSyncKind",
+    "gpuSyncKindFlag",
+    "openGlContextProviderFlag",
+    "renderBackend",
+    "renderBackendFlag",
+    "renderTargetKindFlag"
+  ],
+  "flags": [
+    "depthStencilFormatFlag",
+    "gpuExportKindFlag",
+    "gpuSyncKindFlag",
+    "openGlContextProviderFlag",
+    "renderBackendFlag",
+    "renderTargetKindFlag"
+  ],
+  "types": {
+    "AbandonMode": {
+      "variants": [
+        [
+          "releaseIfSafe",
+          null
+        ],
+        [
+          "keepGraphics",
+          null
+        ]
+      ]
+    },
+    "AddLayer": {
+      "fields": [
+        [
+          "json",
+          "jsonInput"
+        ],
+        [
+          "before",
+          {
+            "optional": "string"
+          }
+        ]
+      ]
+    },
+    "AddSource": {
+      "fields": [
+        [
+          "sourceId",
+          "string"
+        ],
+        [
+          "json",
+          "jsonInput"
+        ]
+      ]
+    },
+    "Animation": {
+      "fields": [
+        [
+          "durationMs",
+          {
+            "optional": "f64"
+          }
+        ],
+        [
+          "maxDurationMs",
+          {
+            "optional": "f64"
+          }
+        ],
+        [
+          "velocity",
+          {
+            "optional": "f64"
+          }
+        ],
+        [
+          "minZoom",
+          {
+            "optional": "f64"
+          }
+        ],
+        [
+          "easing",
+          {
+            "optional": {
+              "named": "UnitBezier"
+            }
+          }
+        ],
+        [
+          "transitionId",
+          {
+            "optional": "u64"
+          }
+        ]
+      ]
+    },
+    "AxisDetent": {
+      "fields": [
+        [
+          "spacing",
+          "f64"
+        ],
+        [
+          "offset",
+          "f64"
+        ],
+        [
+          "width",
+          "f64"
+        ],
+        [
+          "strength",
+          "f64"
+        ],
+        [
+          "snapTolerance",
+          "f64"
+        ],
+        [
+          "snapDurationMs",
+          "f64"
+        ]
+      ]
+    },
+    "AxisElasticity": {
+      "fields": [
+        [
+          "maxOverscroll",
+          "f64"
+        ],
+        [
+          "resistance",
+          "f64"
+        ],
+        [
+          "responseMs",
+          "u64"
+        ],
+        [
+          "dampingRatio",
+          "f64"
+        ]
+      ]
+    },
+    "AxisMomentum": {
+      "fields": [
+        [
+          "model",
+          {
+            "named": "MomentumModel"
+          }
+        ],
+        [
+          "minSpeed",
+          "f64"
+        ],
+        [
+          "maxSpeed",
+          "f64"
+        ],
+        [
+          "maxDistance",
+          "f64"
+        ]
+      ]
+    },
+    "AxisNotch": {
+      "fields": [
+        [
+          "spacing",
+          "f64"
+        ],
+        [
+          "offset",
+          "f64"
+        ],
+        [
+          "kind",
+          "u32"
+        ]
+      ]
+    },
+    "BearingLimit": {
+      "variants": [
+        [
+          "free",
+          null
+        ],
+        [
+          "locked",
+          "f64"
+        ],
+        [
+          "lockedBelow",
+          {
+            "named": "BearingLock"
+          }
+        ]
+      ]
+    },
+    "BearingLock": {
+      "fields": [
+        [
+          "minZoom",
+          "f64"
+        ],
+        [
+          "bearing",
+          "f64"
+        ]
+      ]
+    },
+    "BoxZoomOptions": {
+      "fields": [
+        [
+          "enabled",
+          {
+            "optional": "bool"
+          }
+        ],
+        [
+          "durationMs",
+          {
+            "optional": "f64"
+          }
+        ]
+      ]
+    },
+    "BoxZoomSettings": {
+      "fields": [
+        [
+          "enabled",
+          "bool"
+        ],
+        [
+          "durationMs",
+          "f64"
+        ]
+      ]
+    },
+    "CacheOperation": {
+      "variants": [
+        [
+          "clear",
+          null
+        ],
+        [
+          "invalidate",
+          null
+        ],
+        [
+          "pack",
+          null
+        ],
+        [
+          "reset",
+          null
+        ]
+      ]
+    },
+    "Camera": {
+      "fields": [
+        [
+          "center",
+          {
+            "named": "WireLatLng"
+          }
+        ],
+        [
+          "centerAltitude",
+          "f64"
+        ],
+        [
+          "focus",
+          {
+            "named": "Focus"
+          }
+        ],
+        [
+          "zoom",
+          "f64"
+        ],
+        [
+          "bearing",
+          "f64"
+        ],
+        [
+          "pitch",
+          "f64"
+        ],
+        [
+          "roll",
+          "f64"
+        ],
+        [
+          "fieldOfView",
+          "f64"
+        ]
+      ]
+    },
+    "CameraAxis": {
+      "variants": [
+        [
+          "zoom",
+          null
+        ],
+        [
+          "bearing",
+          null
+        ],
+        [
+          "pitch",
+          null
+        ]
+      ]
+    },
+    "CameraBounds": {
+      "variants": [
+        [
+          "unbounded",
+          null
+        ],
+        [
+          "bounded",
+          {
+            "named": "GeoBounds"
+          }
+        ]
+      ]
+    },
+    "CameraChange": {
+      "fields": [
+        [
+          "mode",
+          {
+            "named": "CameraChangeMode"
+          }
+        ],
+        [
+          "source",
+          {
+            "named": "CameraChangeSource"
+          }
+        ],
+        [
+          "pan",
+          "bool"
+        ],
+        [
+          "zoom",
+          "bool"
+        ],
+        [
+          "bearing",
+          "bool"
+        ],
+        [
+          "pitch",
+          "bool"
+        ],
+        [
+          "gestureInProgress",
+          "bool"
+        ],
+        [
+          "transitionInProgress",
+          "bool"
+        ]
+      ]
+    },
+    "CameraChangeMode": {
+      "variants": [
+        [
+          "immediate",
+          null
+        ],
+        [
+          "animated",
+          null
+        ]
+      ]
+    },
+    "CameraChangeSource": {
+      "variants": [
+        [
+          "command",
+          null
+        ],
+        [
+          "gesture",
+          null
+        ],
+        [
+          "momentum",
+          null
+        ]
+      ]
+    },
+    "CameraDelta": {
+      "fields": [
+        [
+          "offset",
+          {
+            "optional": {
+              "named": "WireScreenPoint"
+            }
+          }
+        ],
+        [
+          "scale",
+          {
+            "optional": "f64"
+          }
+        ],
+        [
+          "bearing",
+          {
+            "optional": "f64"
+          }
+        ],
+        [
+          "pitch",
+          {
+            "optional": "f64"
+          }
+        ],
+        [
+          "anchor",
+          {
+            "optional": {
+              "named": "WireScreenPoint"
+            }
+          }
+        ],
+        [
+          "animation",
+          {
+            "named": "Animation"
+          }
+        ],
+        [
+          "endToken",
+          {
+            "optional": "u64"
+          }
+        ]
+      ]
+    },
+    "CameraDetents": {
+      "fields": [
+        [
+          "zoom",
+          {
+            "named": "AxisDetent"
+          }
+        ],
+        [
+          "bearing",
+          {
+            "named": "AxisDetent"
+          }
+        ],
+        [
+          "pitch",
+          {
+            "named": "AxisDetent"
+          }
+        ]
+      ]
+    },
+    "CameraElasticity": {
+      "fields": [
+        [
+          "zoom",
+          {
+            "named": "AxisElasticity"
+          }
+        ],
+        [
+          "pitch",
+          {
+            "named": "AxisElasticity"
+          }
+        ],
+        [
+          "bearing",
+          {
+            "named": "AxisElasticity"
+          }
+        ],
+        [
+          "pan",
+          {
+            "named": "AxisElasticity"
+          }
+        ]
+      ]
+    },
+    "CameraFit": {
+      "fields": [
+        [
+          "area",
+          {
+            "named": "FitArea"
+          }
+        ],
+        [
+          "margin",
+          {
+            "optional": {
+              "named": "EdgeInsets"
+            }
+          }
+        ],
+        [
+          "focus",
+          {
+            "optional": {
+              "named": "Focus"
+            }
+          }
+        ],
+        [
+          "center",
+          {
+            "optional": {
+              "named": "WireLatLng"
+            }
+          }
+        ],
+        [
+          "bearing",
+          {
+            "optional": "f64"
+          }
+        ],
+        [
+          "pitch",
+          {
+            "optional": "f64"
+          }
+        ],
+        [
+          "maxZoom",
+          {
+            "optional": "f64"
+          }
+        ]
+      ]
+    },
+    "CameraMode": {
+      "variants": [
+        [
+          "jump",
+          null
+        ],
+        [
+          "ease",
+          null
+        ],
+        [
+          "fly",
+          null
+        ]
+      ]
+    },
+    "CameraMomentum": {
+      "fields": [
+        [
+          "pan",
+          {
+            "optional": {
+              "named": "AxisMomentum"
+            }
+          }
+        ],
+        [
+          "zoom",
+          {
+            "optional": {
+              "named": "AxisMomentum"
+            }
+          }
+        ],
+        [
+          "bearing",
+          {
+            "optional": {
+              "named": "AxisMomentum"
+            }
+          }
+        ],
+        [
+          "pitch",
+          {
+            "optional": {
+              "named": "AxisMomentum"
+            }
+          }
+        ]
+      ]
+    },
+    "CameraMotion": {
+      "fields": [
+        [
+          "gestureInProgress",
+          "bool"
+        ],
+        [
+          "transitionInProgress",
+          "bool"
+        ]
+      ]
+    },
+    "CameraNotch": {
+      "fields": [
+        [
+          "axis",
+          {
+            "named": "CameraAxis"
+          }
+        ],
+        [
+          "value",
+          "f64"
+        ],
+        [
+          "kind",
+          "u32"
+        ],
+        [
+          "source",
+          {
+            "named": "CameraNotchSource"
+          }
+        ]
+      ]
+    },
+    "CameraNotchSource": {
+      "variants": [
+        [
+          "active",
+          null
+        ],
+        [
+          "momentum",
+          null
+        ]
+      ]
+    },
+    "CameraNotches": {
+      "fields": [
+        [
+          "zoom",
+          {
+            "sequence": {
+              "named": "AxisNotch"
+            }
+          }
+        ],
+        [
+          "bearing",
+          {
+            "sequence": {
+              "named": "AxisNotch"
+            }
+          }
+        ],
+        [
+          "pitch",
+          {
+            "sequence": {
+              "named": "AxisNotch"
+            }
+          }
+        ]
+      ]
+    },
+    "CameraOptions": {
+      "fields": [
+        [
+          "center",
+          {
+            "optional": {
+              "named": "WireLatLng"
+            }
+          }
+        ],
+        [
+          "centerAltitude",
+          {
+            "optional": "f64"
+          }
+        ],
+        [
+          "focus",
+          {
+            "optional": {
+              "named": "Focus"
+            }
+          }
+        ],
+        [
+          "anchor",
+          {
+            "optional": {
+              "named": "WireScreenPoint"
+            }
+          }
+        ],
+        [
+          "zoom",
+          {
+            "optional": "f64"
+          }
+        ],
+        [
+          "bearing",
+          {
+            "optional": "f64"
+          }
+        ],
+        [
+          "pitch",
+          {
+            "optional": "f64"
+          }
+        ],
+        [
+          "roll",
+          {
+            "optional": "f64"
+          }
+        ],
+        [
+          "fieldOfView",
+          {
+            "optional": "f64"
+          }
+        ]
+      ]
+    },
+    "CameraProjection": {
+      "variants": [
+        [
+          "perspective",
+          null
+        ],
+        [
+          "oblique",
+          {
+            "named": "WireScreenPoint"
+          }
+        ]
+      ]
+    },
+    "CameraSettings": {
+      "fields": [
+        [
+          "bounds",
+          {
+            "named": "CameraBounds"
+          }
+        ],
+        [
+          "constrainMode",
+          {
+            "named": "ConstrainMode"
+          }
+        ],
+        [
+          "minZoom",
+          "f64"
+        ],
+        [
+          "maxZoom",
+          "f64"
+        ],
+        [
+          "minPitch",
+          "f64"
+        ],
+        [
+          "maxPitch",
+          {
+            "named": "PitchLimit"
+          }
+        ],
+        [
+          "bearingLimit",
+          {
+            "named": "BearingLimit"
+          }
+        ],
+        [
+          "globePanMode",
+          {
+            "named": "GlobePanMode"
+          }
+        ],
+        [
+          "elasticity",
+          {
+            "named": "CameraElasticity"
+          }
+        ],
+        [
+          "detents",
+          {
+            "named": "CameraDetents"
+          }
+        ],
+        [
+          "notches",
+          {
+            "named": "CameraNotches"
+          }
+        ],
+        [
+          "momentum",
+          {
+            "named": "CameraMomentum"
+          }
+        ]
+      ]
+    },
+    "CameraState": {
+      "fields": [
+        [
+          "generation",
+          "u64"
+        ],
+        [
+          "camera",
+          {
+            "named": "Camera"
+          }
+        ]
+      ]
+    },
+    "CameraUpdate": {
+      "fields": [
+        [
+          "mode",
+          {
+            "named": "CameraMode"
+          }
+        ],
+        [
+          "camera",
+          {
+            "named": "CameraOptions"
+          }
+        ],
+        [
+          "animation",
+          {
+            "named": "Animation"
+          }
+        ],
+        [
+          "endToken",
+          {
+            "optional": "u64"
+          }
+        ]
+      ]
+    },
+    "Capabilities": {
+      "fields": [
+        [
+          "renderBackends",
+          {
+            "platform": "renderBackendFlag"
+          }
+        ],
+        [
+          "openGlContextProviders",
+          {
+            "platform": "openGlContextProviderFlag"
+          }
+        ]
+      ]
+    },
+    "ClipDepthRange": {
+      "variants": [
+        [
+          "zeroToOne",
+          null
+        ],
+        [
+          "negativeOneToOne",
+          null
+        ]
+      ]
+    },
+    "Cluster": {
+      "fields": [
+        [
+          "sourceId",
+          "string"
+        ],
+        [
+          "clusterId",
+          "u32"
+        ]
+      ]
+    },
+    "ClusterPage": {
+      "fields": [
+        [
+          "limit",
+          "u32"
+        ],
+        [
+          "offset",
+          "u32"
+        ]
+      ]
+    },
+    "ClusterQuery": {
+      "fields": [
+        [
+          "cluster",
+          {
+            "named": "Cluster"
+          }
+        ],
+        [
+          "leaves",
+          {
+            "optional": {
+              "named": "ClusterPage"
+            }
+          }
+        ]
+      ]
+    },
+    "ConstrainMode": {
+      "variants": [
+        [
+          "none",
+          null
+        ],
+        [
+          "heightOnly",
+          null
+        ],
+        [
+          "widthAndHeight",
+          null
+        ],
+        [
+          "screen",
+          null
+        ]
+      ]
+    },
+    "ConsumerCompletion": {
+      "variants": [
+        [
+          "cpuComplete",
+          null
+        ],
+        [
+          "queueOrder",
+          null
+        ]
+      ]
+    },
+    "CreateExpression": {
+      "fields": [
+        [
+          "json",
+          "jsonInput"
+        ],
+        [
+          "expected",
+          {
+            "optional": {
+              "named": "ExpressionType"
+            }
+          }
+        ],
+        [
+          "registry",
+          {
+            "optional": {
+              "handle": "Registry"
+            }
+          }
+        ]
+      ]
+    },
+    "CreateGpuTexture": {
+      "fields": [
+        [
+          "width",
+          "u32"
+        ],
+        [
+          "height",
+          "u32"
+        ],
+        [
+          "exportMode",
+          {
+            "named": "TextureExport"
+          }
+        ]
+      ]
+    },
+    "CreateMap": {
+      "fields": [
+        [
+          "initialExtent",
+          {
+            "named": "LogicalExtent"
+          }
+        ],
+        [
+          "mapMode",
+          {
+            "named": "WireMapMode"
+          }
+        ],
+        [
+          "eventMask",
+          {
+            "optional": "u64"
+          }
+        ],
+        [
+          "tileCacheEnabled",
+          {
+            "optional": "bool"
+          }
+        ],
+        [
+          "systemFontsEnabled",
+          {
+            "optional": "bool"
+          }
+        ],
+        [
+          "localIdeographsEnabled",
+          {
+            "optional": "bool"
+          }
+        ],
+        [
+          "terrainSkirtLength",
+          {
+            "optional": {
+              "named": "SkirtLength"
+            }
+          }
+        ],
+        [
+          "terrainDrapeMemoryLimit",
+          {
+            "optional": "u64"
+          }
+        ],
+        [
+          "antialiasingSampleCount",
+          {
+            "optional": "u32"
+          }
+        ],
+        [
+          "fallbackFontFaces",
+          {
+            "optional": "jsonInput"
+          }
+        ],
+        [
+          "textLanguage",
+          {
+            "optional": "string"
+          }
+        ]
+      ]
+    },
+    "CreateRegion": {
+      "fields": [
+        [
+          "definition",
+          {
+            "named": "RegionDefinition"
+          }
+        ],
+        [
+          "metadata",
+          "bytes"
+        ]
+      ]
+    },
+    "CreateRuntime": {
+      "fields": [
+        [
+          "assetPath",
+          {
+            "optional": "string"
+          }
+        ],
+        [
+          "cachePath",
+          {
+            "optional": "string"
+          }
+        ],
+        [
+          "registry",
+          {
+            "optional": {
+              "handle": "Registry"
+            }
+          }
+        ],
+        [
+          "userAgent",
+          {
+            "optional": "string"
+          }
+        ],
+        [
+          "workerThreadCount",
+          {
+            "optional": "u32"
+          }
+        ]
+      ]
+    },
+    "CrsBounds": {
+      "fields": [
+        [
+          "min",
+          {
+            "named": "CrsPoint"
+          }
+        ],
+        [
+          "max",
+          {
+            "named": "CrsPoint"
+          }
+        ]
+      ]
+    },
+    "CrsPoint": {
+      "fields": [
+        [
+          "x",
+          "f64"
+        ],
+        [
+          "y",
+          "f64"
+        ]
+      ]
+    },
+    "DeltaOptions": {
+      "fields": [
+        [
+          "stepDurationMs",
+          {
+            "optional": "f64"
+          }
+        ],
+        [
+          "maxStepZoom",
+          {
+            "optional": "f64"
+          }
+        ],
+        [
+          "idleMs",
+          {
+            "optional": "f64"
+          }
+        ]
+      ]
+    },
+    "DeltaSettings": {
+      "fields": [
+        [
+          "stepDurationMs",
+          "f64"
+        ],
+        [
+          "maxStepZoom",
+          "f64"
+        ],
+        [
+          "idleMs",
+          "f64"
+        ]
+      ]
+    },
+    "DemEncoding": {
+      "variants": [
+        [
+          "mapbox",
+          null
+        ],
+        [
+          "terrarium",
+          null
+        ]
+      ]
+    },
+    "DemandMode": {
+      "variants": [
+        [
+          "ifChanged",
+          null
+        ],
+        [
+          "force",
+          null
+        ],
+        [
+          "waitForUpdate",
+          null
+        ]
+      ]
+    },
+    "DmaBufFormat": {
+      "fields": [
+        [
+          "fourcc",
+          "u32"
+        ],
+        [
+          "modifier",
+          "u64"
+        ]
+      ]
+    },
+    "DownloadState": {
+      "variants": [
+        [
+          "inactive",
+          null
+        ],
+        [
+          "active",
+          null
+        ]
+      ]
+    },
+    "DragAction": {
+      "variants": [
+        [
+          "pan",
+          null
+        ],
+        [
+          "none",
+          null
+        ],
+        [
+          "rotate",
+          null
+        ],
+        [
+          "boxZoom",
+          null
+        ],
+        [
+          "defer",
+          null
+        ]
+      ]
+    },
+    "DragDecision": {
+      "fields": [
+        [
+          "id",
+          "u32"
+        ],
+        [
+          "dragAction",
+          {
+            "named": "DragAction"
+          }
+        ]
+      ]
+    },
+    "DragOptions": {
+      "fields": [
+        [
+          "pan",
+          {
+            "optional": "bool"
+          }
+        ],
+        [
+          "rotateBearingPerPx",
+          {
+            "optional": "f64"
+          }
+        ],
+        [
+          "rotatePitchPerPx",
+          {
+            "optional": "f64"
+          }
+        ],
+        [
+          "rotateAnchor",
+          {
+            "optional": {
+              "named": "GestureAnchor"
+            }
+          }
+        ]
+      ]
+    },
+    "DragSettings": {
+      "fields": [
+        [
+          "pan",
+          "bool"
+        ],
+        [
+          "rotateBearingPerPx",
+          "f64"
+        ],
+        [
+          "rotatePitchPerPx",
+          "f64"
+        ],
+        [
+          "rotateAnchor",
+          {
+            "named": "GestureAnchor"
+          }
+        ]
+      ]
+    },
+    "DynamicImageRegion": {
+      "fields": [
+        [
+          "target",
+          {
+            "named": "DynamicImageTarget"
+          }
+        ],
+        [
+          "x",
+          "u32"
+        ],
+        [
+          "y",
+          "u32"
+        ],
+        [
+          "width",
+          "u32"
+        ],
+        [
+          "height",
+          "u32"
+        ]
+      ]
+    },
+    "DynamicImageTarget": {
+      "variants": [
+        [
+          "styleImage",
+          "string"
+        ],
+        [
+          "imageSource",
+          "string"
+        ]
+      ]
+    },
+    "DynamicImages": {
+      "fields": [
+        [
+          "image",
+          {
+            "transfer": "GpuImage"
+          }
+        ],
+        [
+          "regions",
+          {
+            "sequence": {
+              "named": "DynamicImageRegion"
+            }
+          }
+        ]
+      ]
+    },
+    "DynamicStyleImage": {
+      "fields": [
+        [
+          "id",
+          "string"
+        ],
+        [
+          "width",
+          "u32"
+        ],
+        [
+          "height",
+          "u32"
+        ],
+        [
+          "options",
+          {
+            "named": "ImageOptions"
+          }
+        ]
+      ]
+    },
+    "EdgeInsets": {
+      "fields": [
+        [
+          "top",
+          "f64"
+        ],
+        [
+          "left",
+          "f64"
+        ],
+        [
+          "bottom",
+          "f64"
+        ],
+        [
+          "right",
+          "f64"
+        ]
+      ]
+    },
+    "Envelope": {
+      "fields": [
+        [
+          "correlation",
+          "u64"
+        ],
+        [
+          "opcode",
+          "u32"
+        ],
+        [
+          "status",
+          "i32"
+        ],
+        [
+          "generation",
+          "u64"
+        ],
+        [
+          "renderUpdateGeneration",
+          "u64"
+        ],
+        [
+          "diagnostic",
+          "string"
+        ],
+        [
+          "message",
+          "bytes"
+        ],
+        [
+          "payloadSize",
+          "u64"
+        ]
+      ]
+    },
+    "EventKind": {
+      "variants": [
+        [
+          "mapCameraWillChange",
+          {
+            "named": "CameraChange"
+          }
+        ],
+        [
+          "mapCameraIsChanging",
+          {
+            "named": "CameraMotion"
+          }
+        ],
+        [
+          "mapCameraDidChange",
+          {
+            "named": "CameraChange"
+          }
+        ],
+        [
+          "mapStyleLoaded",
+          null
+        ],
+        [
+          "mapLoadingStarted",
+          null
+        ],
+        [
+          "mapLoadingFinished",
+          null
+        ],
+        [
+          "mapLoadingFailed",
+          {
+            "named": "MapLoadError"
+          }
+        ],
+        [
+          "mapIdle",
+          null
+        ],
+        [
+          "mapRenderError",
+          null
+        ],
+        [
+          "mapRenderFrameStarted",
+          null
+        ],
+        [
+          "mapRenderFrameFinished",
+          {
+            "named": "RenderFrame"
+          }
+        ],
+        [
+          "mapRenderMapStarted",
+          null
+        ],
+        [
+          "mapRenderMapFinished",
+          {
+            "named": "FrameMode"
+          }
+        ],
+        [
+          "mapStyleImageMissing",
+          "string"
+        ],
+        [
+          "mapTileAction",
+          {
+            "named": "TileAction"
+          }
+        ],
+        [
+          "mapSourceChanged",
+          "string"
+        ],
+        [
+          "offlineRegionStatusChanged",
+          {
+            "named": "RegionProgress"
+          }
+        ],
+        [
+          "offlineRegionResponseError",
+          {
+            "named": "RegionError"
+          }
+        ],
+        [
+          "mapGlyphsRequested",
+          {
+            "named": "Glyphs"
+          }
+        ],
+        [
+          "mapGlyphsLoaded",
+          {
+            "named": "Glyphs"
+          }
+        ],
+        [
+          "mapGlyphsError",
+          {
+            "named": "Glyphs"
+          }
+        ],
+        [
+          "mapSpriteRequested",
+          {
+            "named": "Sprite"
+          }
+        ],
+        [
+          "mapSpriteLoaded",
+          {
+            "named": "Sprite"
+          }
+        ],
+        [
+          "mapSpriteError",
+          {
+            "named": "Sprite"
+          }
+        ],
+        [
+          "mapCameraNotch",
+          {
+            "named": "CameraNotch"
+          }
+        ],
+        [
+          "mapCameraMotionChanged",
+          {
+            "named": "CameraMotion"
+          }
+        ]
+      ]
+    },
+    "ExpressionCamera": {
+      "fields": [
+        [
+          "zoom",
+          "f64"
+        ],
+        [
+          "bearing",
+          "f64"
+        ],
+        [
+          "pitch",
+          "f64"
+        ],
+        [
+          "roll",
+          "f64"
+        ],
+        [
+          "fieldOfView",
+          "f64"
+        ],
+        [
+          "center",
+          {
+            "named": "WireLatLng"
+          }
+        ],
+        [
+          "centerAltitude",
+          "f64"
+        ],
+        [
+          "viewportWidth",
+          "f64"
+        ],
+        [
+          "viewportHeight",
+          "f64"
+        ],
+        [
+          "metersPerPixel",
+          "f64"
+        ],
+        [
+          "isGlobe",
+          "bool"
+        ]
+      ]
+    },
+    "ExpressionInfo": {
+      "fields": [
+        [
+          "isFeatureConstant",
+          "bool"
+        ],
+        [
+          "isZoomConstant",
+          "bool"
+        ]
+      ]
+    },
+    "ExpressionInputs": {
+      "fields": [
+        [
+          "zoom",
+          {
+            "optional": "f64"
+          }
+        ],
+        [
+          "colorRampParameter",
+          {
+            "optional": "f64"
+          }
+        ],
+        [
+          "feature",
+          {
+            "optional": "jsonInput"
+          }
+        ],
+        [
+          "featureState",
+          {
+            "optional": "jsonInput"
+          }
+        ],
+        [
+          "globalState",
+          {
+            "optional": "jsonInput"
+          }
+        ],
+        [
+          "canonicalTileId",
+          {
+            "optional": {
+              "named": "WireCanonicalTileId"
+            }
+          }
+        ],
+        [
+          "availableImages",
+          {
+            "defaultEmpty": "string"
+          }
+        ],
+        [
+          "camera",
+          {
+            "optional": {
+              "named": "ExpressionCamera"
+            }
+          }
+        ]
+      ]
+    },
+    "ExpressionKind": {
+      "variants": [
+        [
+          "value",
+          null
+        ],
+        [
+          "number",
+          null
+        ],
+        [
+          "string",
+          null
+        ],
+        [
+          "boolean",
+          null
+        ],
+        [
+          "color",
+          null
+        ],
+        [
+          "object",
+          null
+        ],
+        [
+          "formatted",
+          null
+        ],
+        [
+          "image",
+          null
+        ],
+        [
+          "padding",
+          null
+        ],
+        [
+          "variableAnchorOffsetCollection",
+          null
+        ],
+        [
+          "null",
+          null
+        ]
+      ]
+    },
+    "ExpressionType": {
+      "fields": [
+        [
+          "kind",
+          {
+            "named": "ExpressionKind"
+          }
+        ],
+        [
+          "array",
+          "bool"
+        ],
+        [
+          "count",
+          "u32"
+        ]
+      ]
+    },
+    "FeatureSelector": {
+      "fields": [
+        [
+          "sourceId",
+          "string"
+        ],
+        [
+          "sourceLayerId",
+          {
+            "optional": "string"
+          }
+        ],
+        [
+          "featureId",
+          {
+            "optional": {
+              "named": "WireFeatureId"
+            }
+          }
+        ],
+        [
+          "stateKey",
+          {
+            "optional": "string"
+          }
+        ]
+      ]
+    },
+    "FitArea": {
+      "variants": [
+        [
+          "bounds",
+          {
+            "named": "GeoBounds"
+          }
+        ],
+        [
+          "coordinates",
+          {
+            "sequence": {
+              "named": "WireLatLng"
+            }
+          }
+        ],
+        [
+          "geometryJson",
+          "jsonInput"
+        ]
+      ]
+    },
+    "FitCamera": {
+      "fields": [
+        [
+          "fit",
+          {
+            "named": "CameraFit"
+          }
+        ],
+        [
+          "mode",
+          {
+            "named": "CameraMode"
+          }
+        ],
+        [
+          "animation",
+          {
+            "named": "Animation"
+          }
+        ],
+        [
+          "endToken",
+          {
+            "optional": "u64"
+          }
+        ]
+      ]
+    },
+    "Focus": {
+      "fields": [
+        [
+          "x",
+          "f64"
+        ],
+        [
+          "y",
+          "f64"
+        ]
+      ]
+    },
+    "FrameDemand": {
+      "fields": [
+        [
+          "mode",
+          {
+            "named": "DemandMode"
+          }
+        ],
+        [
+          "token",
+          "u64"
+        ]
+      ]
+    },
+    "FrameDisposition": {
+      "variants": [
+        [
+          "rendered",
+          null
+        ],
+        [
+          "noUpdate",
+          null
+        ],
+        [
+          "targetNotReady",
+          null
+        ],
+        [
+          "superseded",
+          null
+        ],
+        [
+          "failed",
+          null
+        ]
+      ]
+    },
+    "FrameInfo": {
+      "fields": [
+        [
+          "width",
+          "u32"
+        ],
+        [
+          "height",
+          "u32"
+        ],
+        [
+          "scaleFactor",
+          "f64"
+        ],
+        [
+          "slot",
+          "u32"
+        ]
+      ]
+    },
+    "FrameLease": {
+      "fields": [
+        [
+          "handle",
+          {
+            "owned": "AcquiredFrame"
+          }
+        ],
+        [
+          "frameGeneration",
+          "u64"
+        ],
+        [
+          "producerSync",
+          {
+            "named": "GpuSync"
+          }
+        ],
+        [
+          "info",
+          {
+            "optional": {
+              "named": "FrameInfo"
+            }
+          }
+        ]
+      ]
+    },
+    "FrameMode": {
+      "variants": [
+        [
+          "partial",
+          null
+        ],
+        [
+          "full",
+          null
+        ]
+      ]
+    },
+    "FramePacing": {
+      "variants": [
+        [
+          "off",
+          null
+        ],
+        [
+          "display",
+          {
+            "optional": "u32"
+          }
+        ],
+        [
+          "pacer",
+          {
+            "handle": "FramePacer"
+          }
+        ]
+      ]
+    },
+    "FrameResult": {
+      "fields": [
+        [
+          "disposition",
+          {
+            "named": "FrameDisposition"
+          }
+        ],
+        [
+          "token",
+          "u64"
+        ],
+        [
+          "mapUpdateGeneration",
+          "u64"
+        ],
+        [
+          "generation",
+          "u64"
+        ],
+        [
+          "frameGeneration",
+          "u64"
+        ],
+        [
+          "needsRepaint",
+          "bool"
+        ],
+        [
+          "mode",
+          {
+            "named": "FrameMode"
+          }
+        ],
+        [
+          "view",
+          {
+            "optional": {
+              "named": "MapView"
+            }
+          }
+        ],
+        [
+          "transform",
+          {
+            "optional": {
+              "named": "FrameTransform"
+            }
+          }
+        ]
+      ]
+    },
+    "FrameStats": {
+      "fields": [
+        [
+          "encodingTimeMs",
+          "f64"
+        ],
+        [
+          "renderingTimeMs",
+          "f64"
+        ],
+        [
+          "frameCount",
+          "u64"
+        ],
+        [
+          "drawCallCount",
+          "i32"
+        ],
+        [
+          "totalDrawCallCount",
+          "u64"
+        ]
+      ]
+    },
+    "FrameTransform": {
+      "fields": [
+        [
+          "matrix",
+          {
+            "named": "Matrix4"
+          }
+        ],
+        [
+          "clipDepthRange",
+          {
+            "named": "ClipDepthRange"
+          }
+        ],
+        [
+          "nearDistance",
+          "f64"
+        ],
+        [
+          "farDistance",
+          "f64"
+        ],
+        [
+          "farDepth",
+          "f64"
+        ],
+        [
+          "globe",
+          "bool"
+        ]
+      ]
+    },
+    "FreeCamera": {
+      "fields": [
+        [
+          "position",
+          {
+            "named": "Position"
+          }
+        ],
+        [
+          "orientation",
+          {
+            "named": "Quaternion"
+          }
+        ]
+      ]
+    },
+    "FreeCameraOptions": {
+      "fields": [
+        [
+          "position",
+          {
+            "optional": {
+              "named": "Position"
+            }
+          }
+        ],
+        [
+          "orientation",
+          {
+            "optional": {
+              "named": "Quaternion"
+            }
+          }
+        ]
+      ]
+    },
+    "Friction": {
+      "fields": [
+        [
+          "halfLifeMs",
+          "f64"
+        ],
+        [
+          "stopSpeed",
+          "f64"
+        ]
+      ]
+    },
+    "GeoBounds": {
+      "fields": [
+        [
+          "southwest",
+          {
+            "named": "WireLatLng"
+          }
+        ],
+        [
+          "northeast",
+          {
+            "named": "WireLatLng"
+          }
+        ]
+      ]
+    },
+    "GeometryOptions": {
+      "fields": [
+        [
+          "buffer",
+          {
+            "optional": "u32"
+          }
+        ],
+        [
+          "tolerance",
+          {
+            "optional": "f64"
+          }
+        ],
+        [
+          "clip",
+          {
+            "optional": "bool"
+          }
+        ],
+        [
+          "wrap",
+          {
+            "optional": "bool"
+          }
+        ]
+      ]
+    },
+    "GestureAnchor": {
+      "variants": [
+        [
+          "focalPoint",
+          null
+        ],
+        [
+          "cameraCenter",
+          null
+        ]
+      ]
+    },
+    "GestureAxesOptions": {
+      "fields": [
+        [
+          "pan",
+          {
+            "optional": "bool"
+          }
+        ],
+        [
+          "zoom",
+          {
+            "optional": "bool"
+          }
+        ],
+        [
+          "bearing",
+          {
+            "optional": "bool"
+          }
+        ],
+        [
+          "pitch",
+          {
+            "optional": "bool"
+          }
+        ]
+      ]
+    },
+    "GestureAxesSettings": {
+      "fields": [
+        [
+          "pan",
+          "bool"
+        ],
+        [
+          "zoom",
+          "bool"
+        ],
+        [
+          "bearing",
+          "bool"
+        ],
+        [
+          "pitch",
+          "bool"
+        ]
+      ]
+    },
+    "GestureDelta": {
+      "fields": [
+        [
+          "motion",
+          {
+            "named": "GestureMotion"
+          }
+        ],
+        [
+          "discrete",
+          "bool"
+        ]
+      ]
+    },
+    "GestureEvent": {
+      "variants": [
+        [
+          "tap",
+          {
+            "named": "Pointer"
+          }
+        ],
+        [
+          "singleTap",
+          {
+            "named": "Pointer"
+          }
+        ],
+        [
+          "longPress",
+          {
+            "named": "Pointer"
+          }
+        ],
+        [
+          "doubleTap",
+          {
+            "named": "Pointer"
+          }
+        ],
+        [
+          "twoFingerTap",
+          {
+            "named": "WireScreenPoint"
+          }
+        ],
+        [
+          "dragPending",
+          {
+            "named": "PendingDrag"
+          }
+        ]
+      ]
+    },
+    "GestureInput": {
+      "variants": [
+        [
+          "pointerDown",
+          {
+            "named": "PointerDown"
+          }
+        ],
+        [
+          "pointerMove",
+          {
+            "named": "Pointer"
+          }
+        ],
+        [
+          "pointerUp",
+          {
+            "named": "Pointer"
+          }
+        ],
+        [
+          "pointerCancel",
+          "u32"
+        ],
+        [
+          "modes",
+          {
+            "named": "GestureModes"
+          }
+        ],
+        [
+          "delta",
+          {
+            "named": "GestureDelta"
+          }
+        ],
+        [
+          "deltaEnd",
+          {
+            "optional": {
+              "named": "GestureMotion"
+            }
+          }
+        ],
+        [
+          "deltaCancel",
+          null
+        ],
+        [
+          "dragDecision",
+          {
+            "named": "DragDecision"
+          }
+        ],
+        [
+          "confirmTap",
+          "u32"
+        ],
+        [
+          "tick",
+          null
+        ]
+      ]
+    },
+    "GestureMetricsOptions": {
+      "fields": [
+        [
+          "touchSlop",
+          {
+            "optional": "f64"
+          }
+        ],
+        [
+          "pointerSlop",
+          {
+            "optional": "f64"
+          }
+        ],
+        [
+          "doubleTapSlop",
+          {
+            "optional": "f64"
+          }
+        ],
+        [
+          "doubleTapIntervalMs",
+          {
+            "optional": "f64"
+          }
+        ],
+        [
+          "longPressMs",
+          {
+            "optional": "f64"
+          }
+        ],
+        [
+          "pinchZoomThreshold",
+          {
+            "optional": "f64"
+          }
+        ],
+        [
+          "pinchRotateThreshold",
+          {
+            "optional": "f64"
+          }
+        ],
+        [
+          "pinchPitchSlop",
+          {
+            "optional": "f64"
+          }
+        ]
+      ]
+    },
+    "GestureMetricsSettings": {
+      "fields": [
+        [
+          "touchSlop",
+          "f64"
+        ],
+        [
+          "pointerSlop",
+          "f64"
+        ],
+        [
+          "doubleTapSlop",
+          "f64"
+        ],
+        [
+          "doubleTapIntervalMs",
+          "f64"
+        ],
+        [
+          "longPressMs",
+          "f64"
+        ],
+        [
+          "pinchZoomThreshold",
+          "f64"
+        ],
+        [
+          "pinchRotateThreshold",
+          "f64"
+        ],
+        [
+          "pinchPitchSlop",
+          "f64"
+        ]
+      ]
+    },
+    "GestureModes": {
+      "fields": [
+        [
+          "rotate",
+          "bool"
+        ],
+        [
+          "boxZoom",
+          "bool"
+        ],
+        [
+          "zoomOut",
+          "bool"
+        ]
+      ]
+    },
+    "GestureMotion": {
+      "fields": [
+        [
+          "anchor",
+          {
+            "optional": {
+              "named": "WireScreenPoint"
+            }
+          }
+        ],
+        [
+          "pan",
+          {
+            "named": "WireScreenPoint"
+          }
+        ],
+        [
+          "zoom",
+          "f64"
+        ],
+        [
+          "bearing",
+          "f64"
+        ],
+        [
+          "pitch",
+          "f64"
+        ]
+      ]
+    },
+    "GestureOptions": {
+      "fields": [
+        [
+          "axes",
+          {
+            "optional": {
+              "named": "GestureAxesOptions"
+            }
+          }
+        ],
+        [
+          "drag",
+          {
+            "optional": {
+              "named": "DragOptions"
+            }
+          }
+        ],
+        [
+          "pinch",
+          {
+            "optional": {
+              "named": "PinchOptions"
+            }
+          }
+        ],
+        [
+          "tapDrag",
+          {
+            "optional": {
+              "named": "TapDragOptions"
+            }
+          }
+        ],
+        [
+          "doubleTap",
+          {
+            "optional": {
+              "named": "TapZoomOptions"
+            }
+          }
+        ],
+        [
+          "twoFingerTap",
+          {
+            "optional": {
+              "named": "TapZoomOptions"
+            }
+          }
+        ],
+        [
+          "boxZoom",
+          {
+            "optional": {
+              "named": "BoxZoomOptions"
+            }
+          }
+        ],
+        [
+          "deltas",
+          {
+            "optional": {
+              "named": "DeltaOptions"
+            }
+          }
+        ],
+        [
+          "metrics",
+          {
+            "optional": {
+              "named": "GestureMetricsOptions"
+            }
+          }
+        ]
+      ]
+    },
+    "GestureResult": {
+      "fields": [
+        [
+          "handled",
+          "bool"
+        ],
+        [
+          "pointerGestureActive",
+          "bool"
+        ],
+        [
+          "boxZoom",
+          {
+            "optional": {
+              "named": "ScreenBox"
+            }
+          }
+        ],
+        [
+          "nextTick",
+          {
+            "named": "NextTick"
+          }
+        ],
+        [
+          "events",
+          {
+            "sequence": {
+              "named": "GestureEvent"
+            }
+          }
+        ]
+      ]
+    },
+    "GestureSettings": {
+      "fields": [
+        [
+          "axes",
+          {
+            "named": "GestureAxesSettings"
+          }
+        ],
+        [
+          "drag",
+          {
+            "named": "DragSettings"
+          }
+        ],
+        [
+          "pinch",
+          {
+            "named": "PinchSettings"
+          }
+        ],
+        [
+          "tapDrag",
+          {
+            "named": "TapDragSettings"
+          }
+        ],
+        [
+          "doubleTap",
+          {
+            "named": "TapZoomSettings"
+          }
+        ],
+        [
+          "twoFingerTap",
+          {
+            "named": "TapZoomSettings"
+          }
+        ],
+        [
+          "boxZoom",
+          {
+            "named": "BoxZoomSettings"
+          }
+        ],
+        [
+          "deltas",
+          {
+            "named": "DeltaSettings"
+          }
+        ],
+        [
+          "metrics",
+          {
+            "named": "GestureMetricsSettings"
+          }
+        ]
+      ]
+    },
+    "GlobePanMode": {
+      "variants": [
+        [
+          "turntable",
+          null
+        ],
+        [
+          "trackball",
+          null
+        ]
+      ]
+    },
+    "Glyphs": {
+      "fields": [
+        [
+          "fontStack",
+          {
+            "sequence": "string"
+          }
+        ],
+        [
+          "first",
+          "u32"
+        ],
+        [
+          "last",
+          "u32"
+        ],
+        [
+          "fontFace",
+          "bool"
+        ]
+      ]
+    },
+    "GpuDeviceCapabilities": {
+      "fields": [
+        [
+          "backend",
+          {
+            "platform": "renderBackend"
+          }
+        ],
+        [
+          "targetKinds",
+          {
+            "platform": "renderTargetKindFlag"
+          }
+        ],
+        [
+          "exportKinds",
+          {
+            "platform": "gpuExportKindFlag"
+          }
+        ],
+        [
+          "syncKinds",
+          {
+            "platform": "gpuSyncKindFlag"
+          }
+        ],
+        [
+          "depthStencilFormats",
+          {
+            "platform": "depthStencilFormatFlag"
+          }
+        ],
+        [
+          "depthExportKinds",
+          {
+            "platform": "gpuExportKindFlag"
+          }
+        ]
+      ]
+    },
+    "GpuSync": {
+      "fields": [
+        [
+          "kind",
+          {
+            "platform": "gpuSyncKind"
+          }
+        ],
+        [
+          "handle",
+          "u64"
+        ],
+        [
+          "value",
+          "u64"
+        ]
+      ]
+    },
+    "GraphicsDriver": {
+      "variants": [
+        [
+          "coreWorker",
+          null
+        ],
+        [
+          "callerThread",
+          null
+        ]
+      ]
+    },
+    "HandleGesture": {
+      "fields": [
+        [
+          "input",
+          {
+            "named": "GestureInput"
+          }
+        ],
+        [
+          "timeMs",
+          "f64"
+        ]
+      ]
+    },
+    "HeadingQuery": {
+      "fields": [
+        [
+          "view",
+          {
+            "optional": {
+              "named": "MapView"
+            }
+          }
+        ],
+        [
+          "coordinate",
+          {
+            "optional": {
+              "named": "WireLatLng"
+            }
+          }
+        ],
+        [
+          "headingDegrees",
+          "f64"
+        ]
+      ]
+    },
+    "HttpHeader": {
+      "fields": [
+        [
+          "name",
+          "string"
+        ],
+        [
+          "value",
+          "string"
+        ]
+      ]
+    },
+    "ImageContent": {
+      "fields": [
+        [
+          "left",
+          "f32"
+        ],
+        [
+          "top",
+          "f32"
+        ],
+        [
+          "right",
+          "f32"
+        ],
+        [
+          "bottom",
+          "f32"
+        ]
+      ]
+    },
+    "ImageCorners": {
+      "fields": [
+        [
+          "topLeft",
+          {
+            "named": "WireLatLng"
+          }
+        ],
+        [
+          "topRight",
+          {
+            "named": "WireLatLng"
+          }
+        ],
+        [
+          "bottomRight",
+          {
+            "named": "WireLatLng"
+          }
+        ],
+        [
+          "bottomLeft",
+          {
+            "named": "WireLatLng"
+          }
+        ]
+      ]
+    },
+    "ImageFrame": {
+      "fields": [
+        [
+          "id",
+          "string"
+        ],
+        [
+          "width",
+          "u32"
+        ],
+        [
+          "height",
+          "u32"
+        ],
+        [
+          "stride",
+          "u32"
+        ]
+      ]
+    },
+    "ImageOptions": {
+      "fields": [
+        [
+          "pixelRatio",
+          {
+            "optional": "f32"
+          }
+        ],
+        [
+          "sdf",
+          "bool"
+        ],
+        [
+          "keepUnused",
+          "bool"
+        ],
+        [
+          "stretchX",
+          {
+            "defaultEmpty": {
+              "named": "ImageStretch"
+            }
+          }
+        ],
+        [
+          "stretchY",
+          {
+            "defaultEmpty": {
+              "named": "ImageStretch"
+            }
+          }
+        ],
+        [
+          "content",
+          {
+            "optional": {
+              "named": "ImageContent"
+            }
+          }
+        ],
+        [
+          "textFitWidth",
+          {
+            "optional": {
+              "named": "ImageTextFit"
+            }
+          }
+        ],
+        [
+          "textFitHeight",
+          {
+            "optional": {
+              "named": "ImageTextFit"
+            }
+          }
+        ]
+      ]
+    },
+    "ImageSourceUpdate": {
+      "fields": [
+        [
+          "sourceId",
+          "string"
+        ],
+        [
+          "coordinates",
+          {
+            "optional": {
+              "named": "ImageCorners"
+            }
+          }
+        ],
+        [
+          "url",
+          {
+            "optional": "string"
+          }
+        ],
+        [
+          "image",
+          {
+            "optional": {
+              "named": "PixelLayout"
+            }
+          }
+        ]
+      ]
+    },
+    "ImageStretch": {
+      "fields": [
+        [
+          "from",
+          "f32"
+        ],
+        [
+          "to",
+          "f32"
+        ]
+      ]
+    },
+    "ImageTextFit": {
+      "variants": [
+        [
+          "stretchOrShrink",
+          null
+        ],
+        [
+          "stretchOnly",
+          null
+        ],
+        [
+          "proportional",
+          null
+        ]
+      ]
+    },
+    "InvalidateSourceTiles": {
+      "fields": [
+        [
+          "sourceId",
+          "string"
+        ],
+        [
+          "tiles",
+          {
+            "named": "TileSelection"
+          }
+        ]
+      ]
+    },
+    "LayerProperty": {
+      "fields": [
+        [
+          "layerId",
+          "string"
+        ],
+        [
+          "name",
+          "string"
+        ]
+      ]
+    },
+    "LoadPlugin": {
+      "fields": [
+        [
+          "module",
+          {
+            "named": "PluginModule"
+          }
+        ],
+        [
+          "config",
+          "bytes"
+        ]
+      ]
+    },
+    "LocationInfo": {
+      "fields": [
+        [
+          "isGeographic",
+          "bool"
+        ],
+        [
+          "occluded",
+          {
+            "optional": "bool"
+          }
+        ],
+        [
+          "elevationMeters",
+          {
+            "optional": "f64"
+          }
+        ],
+        [
+          "metersPerPixel",
+          {
+            "optional": "f64"
+          }
+        ],
+        [
+          "northDirection",
+          {
+            "optional": {
+              "named": "TrueNorth"
+            }
+          }
+        ]
+      ]
+    },
+    "LocationQuery": {
+      "fields": [
+        [
+          "view",
+          {
+            "optional": {
+              "named": "MapView"
+            }
+          }
+        ],
+        [
+          "coordinate",
+          {
+            "optional": {
+              "named": "WireLatLng"
+            }
+          }
+        ],
+        [
+          "occluded",
+          "bool"
+        ],
+        [
+          "terrainElevation",
+          "bool"
+        ],
+        [
+          "metersPerPixel",
+          "bool"
+        ],
+        [
+          "northDirection",
+          "bool"
+        ]
+      ]
+    },
+    "LogEvent": {
+      "variants": [
+        [
+          "general",
+          null
+        ],
+        [
+          "setup",
+          null
+        ],
+        [
+          "parseStyle",
+          null
+        ],
+        [
+          "parseTile",
+          null
+        ],
+        [
+          "render",
+          null
+        ],
+        [
+          "style",
+          null
+        ],
+        [
+          "database",
+          null
+        ],
+        [
+          "httpRequest",
+          null
+        ],
+        [
+          "sprite",
+          null
+        ],
+        [
+          "image",
+          null
+        ],
+        [
+          "graphicsBackend",
+          null
+        ],
+        [
+          "crash",
+          null
+        ],
+        [
+          "glyph",
+          null
+        ],
+        [
+          "timing",
+          null
+        ]
+      ]
+    },
+    "LogOptions": {
+      "fields": [
+        [
+          "subscription",
+          "u64"
+        ],
+        [
+          "platform",
+          {
+            "named": "LogSeverities"
+          }
+        ],
+        [
+          "asynchronous",
+          {
+            "optional": {
+              "named": "LogSeverities"
+            }
+          }
+        ]
+      ]
+    },
+    "LogRecord": {
+      "fields": [
+        [
+          "subscription",
+          "u64"
+        ],
+        [
+          "severity",
+          {
+            "named": "LogSeverity"
+          }
+        ],
+        [
+          "event",
+          {
+            "named": "LogEvent"
+          }
+        ],
+        [
+          "code",
+          {
+            "optional": "i64"
+          }
+        ],
+        [
+          "message",
+          "string"
+        ]
+      ]
+    },
+    "LogSeverities": {
+      "fields": [
+        [
+          "info",
+          "bool"
+        ],
+        [
+          "warning",
+          "bool"
+        ],
+        [
+          "error",
+          "bool"
+        ]
+      ]
+    },
+    "LogSeverity": {
+      "variants": [
+        [
+          "info",
+          null
+        ],
+        [
+          "warning",
+          null
+        ],
+        [
+          "error",
+          null
+        ]
+      ]
+    },
+    "LogicalExtent": {
+      "fields": [
+        [
+          "width",
+          "u32"
+        ],
+        [
+          "height",
+          "u32"
+        ],
+        [
+          "scaleFactor",
+          "f64"
+        ]
+      ]
+    },
+    "MapLoadError": {
+      "variants": [
+        [
+          "styleParse",
+          null
+        ],
+        [
+          "styleLoad",
+          null
+        ]
+      ]
+    },
+    "MapSettings": {
+      "fields": [
+        [
+          "padding",
+          {
+            "optional": {
+              "named": "EdgeInsets"
+            }
+          }
+        ],
+        [
+          "paddingKeep",
+          {
+            "optional": {
+              "named": "PaddingKeep"
+            }
+          }
+        ],
+        [
+          "northOrientation",
+          {
+            "optional": {
+              "named": "ViewNorth"
+            }
+          }
+        ],
+        [
+          "frustumOffset",
+          {
+            "optional": {
+              "named": "EdgeInsets"
+            }
+          }
+        ],
+        [
+          "centerClampedToGround",
+          {
+            "optional": "bool"
+          }
+        ],
+        [
+          "cameraProjection",
+          {
+            "optional": {
+              "named": "CameraProjection"
+            }
+          }
+        ],
+        [
+          "prefetchZoomDelta",
+          {
+            "optional": "u32"
+          }
+        ],
+        [
+          "lodZoomTolerance",
+          {
+            "optional": "f64"
+          }
+        ],
+        [
+          "lodZoomShift",
+          {
+            "optional": "f64"
+          }
+        ],
+        [
+          "bounds",
+          {
+            "optional": {
+              "named": "CameraBounds"
+            }
+          }
+        ],
+        [
+          "constrainMode",
+          {
+            "optional": {
+              "named": "ConstrainMode"
+            }
+          }
+        ],
+        [
+          "minZoom",
+          {
+            "optional": "f64"
+          }
+        ],
+        [
+          "maxZoom",
+          {
+            "optional": "f64"
+          }
+        ],
+        [
+          "minPitch",
+          {
+            "optional": "f64"
+          }
+        ],
+        [
+          "maxPitch",
+          {
+            "optional": {
+              "named": "PitchLimit"
+            }
+          }
+        ],
+        [
+          "bearingLimit",
+          {
+            "optional": {
+              "named": "BearingLimit"
+            }
+          }
+        ],
+        [
+          "globePanMode",
+          {
+            "optional": {
+              "named": "GlobePanMode"
+            }
+          }
+        ],
+        [
+          "elasticity",
+          {
+            "optional": {
+              "named": "CameraElasticity"
+            }
+          }
+        ],
+        [
+          "detents",
+          {
+            "optional": {
+              "named": "CameraDetents"
+            }
+          }
+        ],
+        [
+          "notches",
+          {
+            "optional": {
+              "named": "CameraNotches"
+            }
+          }
+        ],
+        [
+          "momentum",
+          {
+            "optional": {
+              "named": "CameraMomentum"
+            }
+          }
+        ],
+        [
+          "boundsAnimation",
+          {
+            "optional": {
+              "named": "Animation"
+            }
+          }
+        ],
+        [
+          "eventMask",
+          {
+            "optional": "u64"
+          }
+        ],
+        [
+          "transitionEasing",
+          {
+            "optional": {
+              "named": "UnitBezier"
+            }
+          }
+        ],
+        [
+          "enablePlacementTransitions",
+          {
+            "optional": "bool"
+          }
+        ],
+        [
+          "clearColor",
+          {
+            "optional": {
+              "named": "WireColor"
+            }
+          }
+        ],
+        [
+          "antialiasingSampleCount",
+          {
+            "optional": "u32"
+          }
+        ]
+      ]
+    },
+    "MapSnapshot": {
+      "fields": [
+        [
+          "generation",
+          "u64"
+        ],
+        [
+          "fullyLoaded",
+          "bool"
+        ],
+        [
+          "gestureInProgress",
+          "bool"
+        ],
+        [
+          "transitionInProgress",
+          "bool"
+        ],
+        [
+          "eventMask",
+          "u64"
+        ],
+        [
+          "latestRenderUpdateGeneration",
+          "u64"
+        ],
+        [
+          "tile",
+          {
+            "named": "TileSettings"
+          }
+        ],
+        [
+          "cameraSettings",
+          {
+            "named": "CameraSettings"
+          }
+        ],
+        [
+          "freeCamera",
+          {
+            "named": "FreeCamera"
+          }
+        ],
+        [
+          "view",
+          {
+            "named": "MapView"
+          }
+        ],
+        [
+          "globeRendering",
+          "bool"
+        ],
+        [
+          "transitions",
+          {
+            "named": "TransitionSettings"
+          }
+        ],
+        [
+          "northDirection",
+          {
+            "named": "TrueNorth"
+          }
+        ],
+        [
+          "clearColor",
+          {
+            "named": "WireColor"
+          }
+        ],
+        [
+          "antialiasingSampleCount",
+          "u32"
+        ]
+      ]
+    },
+    "MapView": {
+      "fields": [
+        [
+          "camera",
+          {
+            "named": "Camera"
+          }
+        ],
+        [
+          "extent",
+          {
+            "named": "LogicalExtent"
+          }
+        ],
+        [
+          "viewport",
+          {
+            "named": "Viewport"
+          }
+        ],
+        [
+          "projection",
+          {
+            "named": "ProjectionDefinition"
+          }
+        ]
+      ]
+    },
+    "Matrix4": {
+      "fields": [
+        [
+          "x",
+          {
+            "named": "Vector4"
+          }
+        ],
+        [
+          "y",
+          {
+            "named": "Vector4"
+          }
+        ],
+        [
+          "z",
+          {
+            "named": "Vector4"
+          }
+        ],
+        [
+          "w",
+          {
+            "named": "Vector4"
+          }
+        ]
+      ]
+    },
+    "MomentumCurve": {
+      "fields": [
+        [
+          "referenceSpeed",
+          "f64"
+        ],
+        [
+          "durationMs",
+          "f64"
+        ],
+        [
+          "durationExponent",
+          "f64"
+        ],
+        [
+          "easing",
+          {
+            "named": "UnitBezier"
+          }
+        ]
+      ]
+    },
+    "MomentumModel": {
+      "variants": [
+        [
+          "friction",
+          {
+            "named": "Friction"
+          }
+        ],
+        [
+          "curve",
+          {
+            "named": "MomentumCurve"
+          }
+        ]
+      ]
+    },
+    "MoveLayer": {
+      "fields": [
+        [
+          "layerId",
+          "string"
+        ],
+        [
+          "before",
+          {
+            "optional": "string"
+          }
+        ]
+      ]
+    },
+    "NetworkMode": {
+      "variants": [
+        [
+          "automatic",
+          null
+        ],
+        [
+          "online",
+          null
+        ],
+        [
+          "offline",
+          null
+        ]
+      ]
+    },
+    "NetworkState": {
+      "fields": [
+        [
+          "mode",
+          {
+            "named": "NetworkMode"
+          }
+        ],
+        [
+          "status",
+          {
+            "named": "NetworkStatus"
+          }
+        ]
+      ]
+    },
+    "NetworkStatus": {
+      "variants": [
+        [
+          "online",
+          null
+        ],
+        [
+          "offline",
+          null
+        ]
+      ]
+    },
+    "NextTick": {
+      "variants": [
+        [
+          "none",
+          null
+        ],
+        [
+          "frame",
+          null
+        ],
+        [
+          "at",
+          "f64"
+        ]
+      ]
+    },
+    "Notice": {
+      "variants": [
+        [
+          "runtimeEvents",
+          {
+            "named": "RuntimeEvents"
+          }
+        ],
+        [
+          "transitionEnd",
+          {
+            "named": "TransitionEnd"
+          }
+        ],
+        [
+          "transformRequest",
+          {
+            "named": "TransformTask"
+          }
+        ],
+        [
+          "resourceRequest",
+          {
+            "named": "ResourceTask"
+          }
+        ],
+        [
+          "tileRequest",
+          {
+            "named": "TileTask"
+          }
+        ],
+        [
+          "requestCancelled",
+          "u64"
+        ],
+        [
+          "tileReleased",
+          {
+            "named": "TileRelease"
+          }
+        ],
+        [
+          "tileSourceReleased",
+          "u64"
+        ],
+        [
+          "gpuImageReleased",
+          "u64"
+        ],
+        [
+          "log",
+          {
+            "named": "LogRecord"
+          }
+        ],
+        [
+          "logsReleased",
+          "u64"
+        ],
+        [
+          "overflow",
+          {
+            "named": "NoticeOverflow"
+          }
+        ]
+      ]
+    },
+    "NoticeOverflow": {
+      "fields": [
+        [
+          "logs",
+          "u64"
+        ],
+        [
+          "events",
+          "u64"
+        ]
+      ]
+    },
+    "PaddingKeep": {
+      "variants": [
+        [
+          "center",
+          null
+        ],
+        [
+          "picture",
+          null
+        ]
+      ]
+    },
+    "PendingDrag": {
+      "fields": [
+        [
+          "id",
+          "u32"
+        ],
+        [
+          "origin",
+          {
+            "named": "WireScreenPoint"
+          }
+        ],
+        [
+          "position",
+          {
+            "named": "WireScreenPoint"
+          }
+        ]
+      ]
+    },
+    "PinchOptions": {
+      "fields": [
+        [
+          "pan",
+          {
+            "optional": "bool"
+          }
+        ],
+        [
+          "zoom",
+          {
+            "optional": "bool"
+          }
+        ],
+        [
+          "rotate",
+          {
+            "optional": "bool"
+          }
+        ],
+        [
+          "pitch",
+          {
+            "optional": "bool"
+          }
+        ],
+        [
+          "rotateDuringZoom",
+          {
+            "optional": "bool"
+          }
+        ],
+        [
+          "zoomAnchor",
+          {
+            "optional": {
+              "named": "GestureAnchor"
+            }
+          }
+        ],
+        [
+          "rotateAnchor",
+          {
+            "optional": {
+              "named": "GestureAnchor"
+            }
+          }
+        ],
+        [
+          "pitchPerPx",
+          {
+            "optional": "f64"
+          }
+        ]
+      ]
+    },
+    "PinchSettings": {
+      "fields": [
+        [
+          "pan",
+          "bool"
+        ],
+        [
+          "zoom",
+          "bool"
+        ],
+        [
+          "rotate",
+          "bool"
+        ],
+        [
+          "pitch",
+          "bool"
+        ],
+        [
+          "rotateDuringZoom",
+          "bool"
+        ],
+        [
+          "zoomAnchor",
+          {
+            "named": "GestureAnchor"
+          }
+        ],
+        [
+          "rotateAnchor",
+          {
+            "named": "GestureAnchor"
+          }
+        ],
+        [
+          "pitchPerPx",
+          "f64"
+        ]
+      ]
+    },
+    "PitchCurve": {
+      "fields": [
+        [
+          "lowZoom",
+          "f64"
+        ],
+        [
+          "highZoom",
+          "f64"
+        ],
+        [
+          "lowPitch",
+          "f64"
+        ],
+        [
+          "highPitch",
+          "f64"
+        ],
+        [
+          "curve",
+          {
+            "named": "UnitBezier"
+          }
+        ]
+      ]
+    },
+    "PitchLimit": {
+      "variants": [
+        [
+          "fixed",
+          "f64"
+        ],
+        [
+          "curve",
+          {
+            "named": "PitchCurve"
+          }
+        ]
+      ]
+    },
+    "PixelLayout": {
+      "fields": [
+        [
+          "width",
+          "u32"
+        ],
+        [
+          "height",
+          "u32"
+        ],
+        [
+          "stride",
+          "u32"
+        ]
+      ]
+    },
+    "PluginLibrary": {
+      "fields": [
+        [
+          "path",
+          "string"
+        ],
+        [
+          "symbol",
+          {
+            "optional": "string"
+          }
+        ]
+      ]
+    },
+    "PluginModule": {
+      "variants": [
+        [
+          "library",
+          {
+            "named": "PluginLibrary"
+          }
+        ],
+        [
+          "web",
+          "u32"
+        ]
+      ]
+    },
+    "Pointer": {
+      "fields": [
+        [
+          "id",
+          "u32"
+        ],
+        [
+          "position",
+          {
+            "named": "WireScreenPoint"
+          }
+        ]
+      ]
+    },
+    "PointerDown": {
+      "fields": [
+        [
+          "id",
+          "u32"
+        ],
+        [
+          "kind",
+          {
+            "named": "PointerKind"
+          }
+        ],
+        [
+          "position",
+          {
+            "named": "WireScreenPoint"
+          }
+        ],
+        [
+          "dragAction",
+          {
+            "named": "DragAction"
+          }
+        ],
+        [
+          "allowPinch",
+          "bool"
+        ],
+        [
+          "allowTapDrag",
+          "bool"
+        ],
+        [
+          "zoomOut",
+          "bool"
+        ]
+      ]
+    },
+    "PointerKind": {
+      "variants": [
+        [
+          "mouse",
+          null
+        ],
+        [
+          "touch",
+          null
+        ],
+        [
+          "pen",
+          null
+        ]
+      ]
+    },
+    "Position": {
+      "fields": [
+        [
+          "x",
+          "f64"
+        ],
+        [
+          "y",
+          "f64"
+        ],
+        [
+          "z",
+          "f64"
+        ]
+      ]
+    },
+    "ProjectCoordinates": {
+      "fields": [
+        [
+          "view",
+          {
+            "optional": {
+              "named": "MapView"
+            }
+          }
+        ],
+        [
+          "coordinates",
+          {
+            "sequence": {
+              "named": "WireLatLng"
+            }
+          }
+        ]
+      ]
+    },
+    "ProjectedPoint": {
+      "fields": [
+        [
+          "point",
+          {
+            "named": "WireScreenPoint"
+          }
+        ],
+        [
+          "cameraDistance",
+          "f64"
+        ],
+        [
+          "occluded",
+          "bool"
+        ]
+      ]
+    },
+    "ProjectionDefinition": {
+      "fields": [
+        [
+          "from",
+          "string"
+        ],
+        [
+          "to",
+          "string"
+        ],
+        [
+          "transition",
+          "f64"
+        ]
+      ]
+    },
+    "Quaternion": {
+      "fields": [
+        [
+          "x",
+          "f64"
+        ],
+        [
+          "y",
+          "f64"
+        ],
+        [
+          "z",
+          "f64"
+        ],
+        [
+          "w",
+          "f64"
+        ]
+      ]
+    },
+    "QueryGeometry": {
+      "variants": [
+        [
+          "point",
+          {
+            "named": "WireScreenPoint"
+          }
+        ],
+        [
+          "box",
+          {
+            "named": "ScreenBox"
+          }
+        ],
+        [
+          "lineString",
+          {
+            "sequence": {
+              "named": "WireScreenPoint"
+            }
+          }
+        ]
+      ]
+    },
+    "QueryOptions": {
+      "fields": [
+        [
+          "layerIds",
+          {
+            "optional": {
+              "sequence": "string"
+            }
+          }
+        ],
+        [
+          "filter",
+          {
+            "optional": "jsonInput"
+          }
+        ]
+      ]
+    },
+    "Region": {
+      "fields": [
+        [
+          "id",
+          "i64"
+        ],
+        [
+          "definition",
+          {
+            "named": "RegionDefinition"
+          }
+        ],
+        [
+          "metadata",
+          "bytes"
+        ]
+      ]
+    },
+    "RegionDefinition": {
+      "fields": [
+        [
+          "styleUrl",
+          "string"
+        ],
+        [
+          "minZoom",
+          "f64"
+        ],
+        [
+          "maxZoom",
+          "f64"
+        ],
+        [
+          "pixelRatio",
+          "f32"
+        ],
+        [
+          "includeIdeographs",
+          "bool"
+        ],
+        [
+          "shape",
+          {
+            "named": "RegionShape"
+          }
+        ]
+      ]
+    },
+    "RegionError": {
+      "fields": [
+        [
+          "regionId",
+          "i64"
+        ],
+        [
+          "reason",
+          {
+            "named": "ResourceFailure"
+          }
+        ]
+      ]
+    },
+    "RegionExpiry": {
+      "fields": [
+        [
+          "staleAfterUnixMs",
+          {
+            "optional": "i64"
+          }
+        ],
+        [
+          "usableOfflineUntilUnixMs",
+          {
+            "optional": "i64"
+          }
+        ],
+        [
+          "staleResourceCount",
+          "u64"
+        ],
+        [
+          "unusableResourceCount",
+          "u64"
+        ]
+      ]
+    },
+    "RegionProgress": {
+      "fields": [
+        [
+          "regionId",
+          "i64"
+        ],
+        [
+          "status",
+          {
+            "named": "RegionStatus"
+          }
+        ]
+      ]
+    },
+    "RegionShape": {
+      "variants": [
+        [
+          "tilePyramid",
+          {
+            "named": "GeoBounds"
+          }
+        ],
+        [
+          "geometry",
+          "json"
+        ]
+      ]
+    },
+    "RegionStatus": {
+      "fields": [
+        [
+          "downloadState",
+          {
+            "named": "DownloadState"
+          }
+        ],
+        [
+          "completedResourceCount",
+          "u64"
+        ],
+        [
+          "completedResourceSize",
+          "u64"
+        ],
+        [
+          "completedTileCount",
+          "u64"
+        ],
+        [
+          "requiredTileCount",
+          "u64"
+        ],
+        [
+          "completedTileSize",
+          "u64"
+        ],
+        [
+          "requiredResourceCount",
+          "u64"
+        ],
+        [
+          "requiredResourceCountIsPrecise",
+          "bool"
+        ],
+        [
+          "complete",
+          "bool"
+        ]
+      ]
+    },
+    "RegionUpdate": {
+      "fields": [
+        [
+          "id",
+          "i64"
+        ],
+        [
+          "metadata",
+          {
+            "optional": "bytes"
+          }
+        ],
+        [
+          "downloadState",
+          {
+            "optional": {
+              "named": "DownloadState"
+            }
+          }
+        ],
+        [
+          "observedEvents",
+          {
+            "optional": "u64"
+          }
+        ]
+      ]
+    },
+    "RenderCapabilities": {
+      "fields": [
+        [
+          "driver",
+          {
+            "named": "GraphicsDriver"
+          }
+        ],
+        [
+          "textureRingDepth",
+          "u32"
+        ],
+        [
+          "frameAcquisition",
+          "bool"
+        ],
+        [
+          "readback",
+          "bool"
+        ],
+        [
+          "presentation",
+          "bool"
+        ],
+        [
+          "producerSyncKind",
+          {
+            "platform": "gpuSyncKind"
+          }
+        ],
+        [
+          "consumerSyncKinds",
+          {
+            "platform": "gpuSyncKindFlag"
+          }
+        ],
+        [
+          "exportKind",
+          {
+            "platform": "gpuExportKind"
+          }
+        ]
+      ]
+    },
+    "RenderFrame": {
+      "fields": [
+        [
+          "mode",
+          {
+            "named": "FrameMode"
+          }
+        ],
+        [
+          "needsRepaint",
+          "bool"
+        ],
+        [
+          "placementChanged",
+          "bool"
+        ],
+        [
+          "stats",
+          {
+            "named": "FrameStats"
+          }
+        ]
+      ]
+    },
+    "RenderSnapshot": {
+      "fields": [
+        [
+          "state",
+          {
+            "named": "RenderState"
+          }
+        ],
+        [
+          "extent",
+          {
+            "named": "LogicalExtent"
+          }
+        ],
+        [
+          "generation",
+          "u64"
+        ],
+        [
+          "frameGeneration",
+          "u64"
+        ],
+        [
+          "acquiredFrameCount",
+          "u32"
+        ],
+        [
+          "failureStatus",
+          "i32"
+        ],
+        [
+          "failureMessage",
+          "string"
+        ],
+        [
+          "hasTarget",
+          "bool"
+        ]
+      ]
+    },
+    "RenderState": {
+      "variants": [
+        [
+          "attaching",
+          null
+        ],
+        [
+          "attached",
+          null
+        ],
+        [
+          "detaching",
+          null
+        ],
+        [
+          "detached",
+          null
+        ],
+        [
+          "failed",
+          null
+        ],
+        [
+          "abandoned",
+          null
+        ]
+      ]
+    },
+    "RenderedFeature": {
+      "fields": [
+        [
+          "featureJson",
+          "json"
+        ],
+        [
+          "layerId",
+          "string"
+        ],
+        [
+          "sourceId",
+          "string"
+        ],
+        [
+          "sourceLayerId",
+          "string"
+        ],
+        [
+          "state",
+          {
+            "optional": "json"
+          }
+        ]
+      ]
+    },
+    "RenderedQuery": {
+      "fields": [
+        [
+          "geometry",
+          {
+            "named": "QueryGeometry"
+          }
+        ],
+        [
+          "options",
+          {
+            "named": "QueryOptions"
+          }
+        ]
+      ]
+    },
+    "RequestChanges": {
+      "fields": [
+        [
+          "url",
+          {
+            "optional": "string"
+          }
+        ],
+        [
+          "headers",
+          {
+            "sequence": {
+              "named": "HttpHeader"
+            }
+          }
+        ]
+      ]
+    },
+    "ResourceAnswer": {
+      "fields": [
+        [
+          "outcome",
+          {
+            "named": "ResourceOutcome"
+          }
+        ],
+        [
+          "modifiedUnixMs",
+          {
+            "optional": "i64"
+          }
+        ],
+        [
+          "expiresUnixMs",
+          {
+            "optional": "i64"
+          }
+        ],
+        [
+          "mustRevalidate",
+          "bool"
+        ],
+        [
+          "noStore",
+          "bool"
+        ],
+        [
+          "etag",
+          "string"
+        ]
+      ]
+    },
+    "ResourceError": {
+      "fields": [
+        [
+          "reason",
+          {
+            "named": "ResourceFailure"
+          }
+        ],
+        [
+          "message",
+          "string"
+        ],
+        [
+          "retryAfterUnixMs",
+          {
+            "optional": "i64"
+          }
+        ]
+      ]
+    },
+    "ResourceFailure": {
+      "variants": [
+        [
+          "notFound",
+          null
+        ],
+        [
+          "server",
+          null
+        ],
+        [
+          "connection",
+          null
+        ],
+        [
+          "rateLimit",
+          null
+        ],
+        [
+          "other",
+          null
+        ]
+      ]
+    },
+    "ResourceLoadingMethod": {
+      "variants": [
+        [
+          "all",
+          null
+        ],
+        [
+          "cacheOnly",
+          null
+        ],
+        [
+          "networkOnly",
+          null
+        ]
+      ]
+    },
+    "ResourceOutcome": {
+      "variants": [
+        [
+          "data",
+          null
+        ],
+        [
+          "noContent",
+          null
+        ],
+        [
+          "notModified",
+          null
+        ],
+        [
+          "passThrough",
+          null
+        ],
+        [
+          "fail",
+          {
+            "named": "ResourceError"
+          }
+        ]
+      ]
+    },
+    "ResourcePriority": {
+      "variants": [
+        [
+          "regular",
+          null
+        ],
+        [
+          "low",
+          null
+        ]
+      ]
+    },
+    "ResourceProvider": {
+      "fields": [
+        [
+          "routes",
+          {
+            "defaultEmpty": {
+              "named": "ResourceRoute"
+            }
+          }
+        ]
+      ]
+    },
+    "ResourceRange": {
+      "fields": [
+        [
+          "start",
+          "u64"
+        ],
+        [
+          "end",
+          "u64"
+        ]
+      ]
+    },
+    "ResourceRequest": {
+      "fields": [
+        [
+          "runtime",
+          {
+            "handle": "Runtime"
+          }
+        ],
+        [
+          "url",
+          "string"
+        ],
+        [
+          "resourceType",
+          {
+            "named": "ResourceType"
+          }
+        ],
+        [
+          "loadingMethod",
+          {
+            "named": "ResourceLoadingMethod"
+          }
+        ],
+        [
+          "priority",
+          {
+            "named": "ResourcePriority"
+          }
+        ],
+        [
+          "usage",
+          {
+            "named": "ResourceUsage"
+          }
+        ],
+        [
+          "storagePolicy",
+          {
+            "named": "ResourceStoragePolicy"
+          }
+        ],
+        [
+          "range",
+          {
+            "optional": {
+              "named": "ResourceRange"
+            }
+          }
+        ],
+        [
+          "priorModifiedUnixMs",
+          {
+            "optional": "i64"
+          }
+        ],
+        [
+          "priorExpiresUnixMs",
+          {
+            "optional": "i64"
+          }
+        ],
+        [
+          "priorEtag",
+          "string"
+        ]
+      ]
+    },
+    "ResourceRoute": {
+      "fields": [
+        [
+          "kinds",
+          {
+            "defaultEmpty": {
+              "named": "ResourceType"
+            }
+          }
+        ],
+        [
+          "urlPrefix",
+          "defaultText"
+        ]
+      ]
+    },
+    "ResourceStoragePolicy": {
+      "variants": [
+        [
+          "permanent",
+          null
+        ],
+        [
+          "volatile",
+          null
+        ]
+      ]
+    },
+    "ResourceTask": {
+      "fields": [
+        [
+          "request",
+          {
+            "owned": "ResourceRequest"
+          }
+        ],
+        [
+          "input",
+          {
+            "named": "ResourceRequest"
+          }
+        ]
+      ]
+    },
+    "ResourceType": {
+      "variants": [
+        [
+          "unknown",
+          null
+        ],
+        [
+          "style",
+          null
+        ],
+        [
+          "source",
+          null
+        ],
+        [
+          "tile",
+          null
+        ],
+        [
+          "glyphs",
+          null
+        ],
+        [
+          "spriteImage",
+          null
+        ],
+        [
+          "spriteJson",
+          null
+        ],
+        [
+          "image",
+          null
+        ],
+        [
+          "plugin",
+          null
+        ]
+      ]
+    },
+    "ResourceUsage": {
+      "variants": [
+        [
+          "online",
+          null
+        ],
+        [
+          "offline",
+          null
+        ]
+      ]
+    },
+    "RuntimeEvent": {
+      "fields": [
+        [
+          "source",
+          "u64"
+        ],
+        [
+          "generation",
+          "u64"
+        ],
+        [
+          "message",
+          "string"
+        ],
+        [
+          "payload",
+          {
+            "named": "EventKind"
+          }
+        ]
+      ]
+    },
+    "RuntimeEvents": {
+      "fields": [
+        [
+          "runtime",
+          {
+            "handle": "Runtime"
+          }
+        ],
+        [
+          "events",
+          {
+            "sequence": {
+              "named": "RuntimeEvent"
+            }
+          }
+        ]
+      ]
+    },
+    "ScreenBox": {
+      "fields": [
+        [
+          "min",
+          {
+            "named": "WireScreenPoint"
+          }
+        ],
+        [
+          "max",
+          {
+            "named": "WireScreenPoint"
+          }
+        ]
+      ]
+    },
+    "SetFeatureState": {
+      "fields": [
+        [
+          "selector",
+          {
+            "named": "FeatureSelector"
+          }
+        ],
+        [
+          "json",
+          "jsonInput"
+        ]
+      ]
+    },
+    "SetLayerProperty": {
+      "fields": [
+        [
+          "layerId",
+          "string"
+        ],
+        [
+          "name",
+          "string"
+        ],
+        [
+          "json",
+          "jsonInput"
+        ]
+      ]
+    },
+    "SetProperty": {
+      "fields": [
+        [
+          "name",
+          "string"
+        ],
+        [
+          "json",
+          "jsonInput"
+        ]
+      ]
+    },
+    "SetStyleImage": {
+      "fields": [
+        [
+          "frame",
+          {
+            "named": "ImageFrame"
+          }
+        ],
+        [
+          "options",
+          {
+            "named": "ImageOptions"
+          }
+        ]
+      ]
+    },
+    "SkirtLength": {
+      "variants": [
+        [
+          "auto",
+          null
+        ],
+        [
+          "none",
+          null
+        ]
+      ]
+    },
+    "SourceFeature": {
+      "fields": [
+        [
+          "featureJson",
+          "json"
+        ],
+        [
+          "sourceLayerId",
+          "string"
+        ]
+      ]
+    },
+    "SourceOptions": {
+      "fields": [
+        [
+          "sourceId",
+          "string"
+        ],
+        [
+          "isVolatile",
+          {
+            "optional": "bool"
+          }
+        ],
+        [
+          "synchronousTiling",
+          {
+            "optional": "bool"
+          }
+        ]
+      ]
+    },
+    "SourceQuery": {
+      "fields": [
+        [
+          "sourceId",
+          "string"
+        ],
+        [
+          "options",
+          {
+            "named": "QueryOptions"
+          }
+        ]
+      ]
+    },
+    "SourceTile": {
+      "fields": [
+        [
+          "subscription",
+          "u64"
+        ],
+        [
+          "sourceId",
+          "string"
+        ],
+        [
+          "optionsJson",
+          "json"
+        ],
+        [
+          "tileId",
+          {
+            "named": "WireCanonicalTileId"
+          }
+        ]
+      ]
+    },
+    "SourceUrl": {
+      "fields": [
+        [
+          "sourceId",
+          "string"
+        ],
+        [
+          "url",
+          "string"
+        ]
+      ]
+    },
+    "Sprite": {
+      "fields": [
+        [
+          "id",
+          "string"
+        ],
+        [
+          "url",
+          "string"
+        ]
+      ]
+    },
+    "StyleImageInfo": {
+      "fields": [
+        [
+          "width",
+          "u32"
+        ],
+        [
+          "height",
+          "u32"
+        ],
+        [
+          "dynamic",
+          "bool"
+        ],
+        [
+          "options",
+          {
+            "named": "ImageOptions"
+          }
+        ]
+      ]
+    },
+    "StyleLayer": {
+      "fields": [
+        [
+          "id",
+          "string"
+        ],
+        [
+          "layerType",
+          "string"
+        ],
+        [
+          "sourceId",
+          {
+            "optional": "string"
+          }
+        ],
+        [
+          "sourceLayer",
+          {
+            "optional": "string"
+          }
+        ],
+        [
+          "minZoom",
+          {
+            "optional": "f64"
+          }
+        ],
+        [
+          "maxZoom",
+          {
+            "optional": "f64"
+          }
+        ],
+        [
+          "visible",
+          "bool"
+        ]
+      ]
+    },
+    "TapDragOptions": {
+      "fields": [
+        [
+          "enabled",
+          {
+            "optional": "bool"
+          }
+        ],
+        [
+          "zoomPerPx",
+          {
+            "optional": "f64"
+          }
+        ],
+        [
+          "anchor",
+          {
+            "optional": {
+              "named": "GestureAnchor"
+            }
+          }
+        ]
+      ]
+    },
+    "TapDragSettings": {
+      "fields": [
+        [
+          "enabled",
+          "bool"
+        ],
+        [
+          "zoomPerPx",
+          "f64"
+        ],
+        [
+          "anchor",
+          {
+            "named": "GestureAnchor"
+          }
+        ]
+      ]
+    },
+    "TapZoomOptions": {
+      "fields": [
+        [
+          "enabled",
+          {
+            "optional": "bool"
+          }
+        ],
+        [
+          "zoomLevels",
+          {
+            "optional": "f64"
+          }
+        ],
+        [
+          "anchor",
+          {
+            "optional": {
+              "named": "GestureAnchor"
+            }
+          }
+        ]
+      ]
+    },
+    "TapZoomSettings": {
+      "fields": [
+        [
+          "enabled",
+          "bool"
+        ],
+        [
+          "zoomLevels",
+          "f64"
+        ],
+        [
+          "anchor",
+          {
+            "named": "GestureAnchor"
+          }
+        ]
+      ]
+    },
+    "TextureExport": {
+      "variants": [
+        [
+          "none",
+          null
+        ],
+        [
+          "ioSurface",
+          null
+        ],
+        [
+          "androidHardwareBuffer",
+          "u64"
+        ],
+        [
+          "dmaBuf",
+          {
+            "sequence": {
+              "named": "DmaBufFormat"
+            }
+          }
+        ],
+        [
+          "opaqueFd",
+          null
+        ],
+        [
+          "dxgiSharedHandle",
+          null
+        ]
+      ]
+    },
+    "TileAction": {
+      "fields": [
+        [
+          "sourceId",
+          "string"
+        ],
+        [
+          "operation",
+          {
+            "named": "TileOperation"
+          }
+        ],
+        [
+          "tileId",
+          {
+            "named": "WireTileId"
+          }
+        ]
+      ]
+    },
+    "TileAnswer": {
+      "fields": [
+        [
+          "outcome",
+          {
+            "named": "TileOutcome"
+          }
+        ],
+        [
+          "modifiedUnixMs",
+          {
+            "optional": "i64"
+          }
+        ],
+        [
+          "expiresUnixMs",
+          {
+            "optional": "i64"
+          }
+        ]
+      ]
+    },
+    "TileError": {
+      "fields": [
+        [
+          "message",
+          "string"
+        ],
+        [
+          "retrying",
+          "bool"
+        ]
+      ]
+    },
+    "TileFetch": {
+      "fields": [
+        [
+          "tile",
+          {
+            "named": "SourceTile"
+          }
+        ],
+        [
+          "necessity",
+          {
+            "named": "TileNecessity"
+          }
+        ],
+        [
+          "projectionName",
+          "string"
+        ],
+        [
+          "tileBounds",
+          {
+            "named": "CrsBounds"
+          }
+        ]
+      ]
+    },
+    "TileNecessity": {
+      "variants": [
+        [
+          "required",
+          null
+        ],
+        [
+          "optional",
+          null
+        ]
+      ]
+    },
+    "TileOperation": {
+      "variants": [
+        [
+          "requestedFromCache",
+          null
+        ],
+        [
+          "requestedFromNetwork",
+          null
+        ],
+        [
+          "loadFromNetwork",
+          null
+        ],
+        [
+          "loadFromCache",
+          null
+        ],
+        [
+          "startParse",
+          null
+        ],
+        [
+          "endParse",
+          null
+        ],
+        [
+          "error",
+          null
+        ],
+        [
+          "cancelled",
+          null
+        ]
+      ]
+    },
+    "TileOutcome": {
+      "variants": [
+        [
+          "geoJson",
+          null
+        ],
+        [
+          "mvt",
+          null
+        ],
+        [
+          "mlt",
+          null
+        ],
+        [
+          "encodedImage",
+          null
+        ],
+        [
+          "empty",
+          null
+        ],
+        [
+          "missing",
+          null
+        ],
+        [
+          "fail",
+          {
+            "named": "TileError"
+          }
+        ],
+        [
+          "geoJsonWire",
+          null
+        ]
+      ]
+    },
+    "TileRelease": {
+      "fields": [
+        [
+          "request",
+          "u64"
+        ],
+        [
+          "tile",
+          {
+            "named": "SourceTile"
+          }
+        ]
+      ]
+    },
+    "TileScheme": {
+      "variants": [
+        [
+          "xyz",
+          null
+        ],
+        [
+          "tms",
+          null
+        ]
+      ]
+    },
+    "TileSelection": {
+      "variants": [
+        [
+          "all",
+          null
+        ],
+        [
+          "tile",
+          {
+            "named": "WireCanonicalTileId"
+          }
+        ],
+        [
+          "region",
+          {
+            "named": "GeoBounds"
+          }
+        ]
+      ]
+    },
+    "TileSettings": {
+      "fields": [
+        [
+          "prefetchZoomDelta",
+          "u32"
+        ],
+        [
+          "lodZoomTolerance",
+          "f64"
+        ],
+        [
+          "lodZoomShift",
+          "f64"
+        ]
+      ]
+    },
+    "TileSource": {
+      "fields": [
+        [
+          "subscription",
+          "u64"
+        ],
+        [
+          "name",
+          "string"
+        ],
+        [
+          "kind",
+          {
+            "named": "TileSourceKind"
+          }
+        ],
+        [
+          "minZoom",
+          {
+            "optional": "f64"
+          }
+        ],
+        [
+          "maxZoom",
+          {
+            "optional": "f64"
+          }
+        ],
+        [
+          "tileSize",
+          {
+            "optional": "u32"
+          }
+        ],
+        [
+          "scheme",
+          {
+            "optional": {
+              "named": "TileScheme"
+            }
+          }
+        ],
+        [
+          "bounds",
+          {
+            "optional": {
+              "named": "GeoBounds"
+            }
+          }
+        ],
+        [
+          "attribution",
+          {
+            "optional": "string"
+          }
+        ],
+        [
+          "fetchesOptional",
+          {
+            "optional": "bool"
+          }
+        ]
+      ]
+    },
+    "TileSourceKind": {
+      "variants": [
+        [
+          "geometry",
+          {
+            "named": "GeometryOptions"
+          }
+        ],
+        [
+          "raster",
+          null
+        ],
+        [
+          "rasterDem",
+          {
+            "named": "DemEncoding"
+          }
+        ]
+      ]
+    },
+    "TileTask": {
+      "fields": [
+        [
+          "request",
+          {
+            "owned": "TileRequest"
+          }
+        ],
+        [
+          "input",
+          {
+            "named": "TileFetch"
+          }
+        ]
+      ]
+    },
+    "TransformAnswer": {
+      "variants": [
+        [
+          "send",
+          {
+            "named": "RequestChanges"
+          }
+        ],
+        [
+          "fail",
+          {
+            "named": "ResourceError"
+          }
+        ]
+      ]
+    },
+    "TransformRequest": {
+      "fields": [
+        [
+          "runtime",
+          {
+            "handle": "Runtime"
+          }
+        ],
+        [
+          "resourceType",
+          {
+            "named": "ResourceType"
+          }
+        ],
+        [
+          "url",
+          "string"
+        ]
+      ]
+    },
+    "TransformTask": {
+      "fields": [
+        [
+          "request",
+          {
+            "owned": "ResourceTransformRequest"
+          }
+        ],
+        [
+          "input",
+          {
+            "named": "TransformRequest"
+          }
+        ]
+      ]
+    },
+    "TransitionEnd": {
+      "fields": [
+        [
+          "map",
+          {
+            "handle": "Map"
+          }
+        ],
+        [
+          "token",
+          "u64"
+        ],
+        [
+          "outcome",
+          {
+            "named": "TransitionOutcome"
+          }
+        ],
+        [
+          "generation",
+          "u64"
+        ]
+      ]
+    },
+    "TransitionOutcome": {
+      "variants": [
+        [
+          "completed",
+          null
+        ],
+        [
+          "cancelled",
+          null
+        ],
+        [
+          "replaced",
+          null
+        ],
+        [
+          "closed",
+          null
+        ]
+      ]
+    },
+    "TransitionSettings": {
+      "fields": [
+        [
+          "easing",
+          {
+            "named": "UnitBezier"
+          }
+        ],
+        [
+          "enablePlacementTransitions",
+          "bool"
+        ]
+      ]
+    },
+    "TrueNorth": {
+      "variants": [
+        [
+          "unavailable",
+          null
+        ],
+        [
+          "angle",
+          "f64"
+        ],
+        [
+          "northPole",
+          null
+        ],
+        [
+          "southPole",
+          null
+        ]
+      ]
+    },
+    "UnitBezier": {
+      "fields": [
+        [
+          "x1",
+          "f64"
+        ],
+        [
+          "y1",
+          "f64"
+        ],
+        [
+          "x2",
+          "f64"
+        ],
+        [
+          "y2",
+          "f64"
+        ]
+      ]
+    },
+    "UnprojectPixels": {
+      "fields": [
+        [
+          "view",
+          {
+            "optional": {
+              "named": "MapView"
+            }
+          }
+        ],
+        [
+          "points",
+          {
+            "sequence": {
+              "named": "WireScreenPoint"
+            }
+          }
+        ],
+        [
+          "wrapped",
+          "bool"
+        ]
+      ]
+    },
+    "UnprojectWorld": {
+      "fields": [
+        [
+          "view",
+          {
+            "optional": {
+              "named": "MapView"
+            }
+          }
+        ],
+        [
+          "points",
+          {
+            "sequence": {
+              "named": "WorldPoint"
+            }
+          }
+        ],
+        [
+          "wrapped",
+          "bool"
+        ]
+      ]
+    },
+    "Vector4": {
+      "fields": [
+        [
+          "x",
+          "f64"
+        ],
+        [
+          "y",
+          "f64"
+        ],
+        [
+          "z",
+          "f64"
+        ],
+        [
+          "w",
+          "f64"
+        ]
+      ]
+    },
+    "VideoPlayback": {
+      "variants": [
+        [
+          "playing",
+          null
+        ],
+        [
+          "paused",
+          null
+        ]
+      ]
+    },
+    "VideoSourceUpdate": {
+      "fields": [
+        [
+          "sourceId",
+          "string"
+        ],
+        [
+          "coordinates",
+          {
+            "optional": {
+              "named": "ImageCorners"
+            }
+          }
+        ],
+        [
+          "playback",
+          {
+            "optional": {
+              "named": "VideoPlayback"
+            }
+          }
+        ],
+        [
+          "positionMs",
+          {
+            "optional": "f64"
+          }
+        ]
+      ]
+    },
+    "ViewNorth": {
+      "variants": [
+        [
+          "up",
+          null
+        ],
+        [
+          "right",
+          null
+        ],
+        [
+          "down",
+          null
+        ],
+        [
+          "left",
+          null
+        ]
+      ]
+    },
+    "Viewport": {
+      "fields": [
+        [
+          "padding",
+          {
+            "named": "EdgeInsets"
+          }
+        ],
+        [
+          "northOrientation",
+          {
+            "named": "ViewNorth"
+          }
+        ],
+        [
+          "frustumOffset",
+          {
+            "named": "EdgeInsets"
+          }
+        ],
+        [
+          "centerClampedToGround",
+          "bool"
+        ],
+        [
+          "cameraProjection",
+          {
+            "named": "CameraProjection"
+          }
+        ]
+      ]
+    },
+    "WireCanonicalTileId": {
+      "fields": [
+        [
+          "z",
+          "u32"
+        ],
+        [
+          "x",
+          "u32"
+        ],
+        [
+          "y",
+          "u32"
+        ]
+      ]
+    },
+    "WireColor": {
+      "fields": [
+        [
+          "r",
+          "f32"
+        ],
+        [
+          "g",
+          "f32"
+        ],
+        [
+          "b",
+          "f32"
+        ],
+        [
+          "a",
+          "f32"
+        ]
+      ]
+    },
+    "WireFeatureId": {
+      "variants": [
+        [
+          "u64",
+          "u64"
+        ],
+        [
+          "i64",
+          "i64"
+        ],
+        [
+          "string",
+          "string"
+        ],
+        [
+          "f64",
+          "f64"
+        ]
+      ]
+    },
+    "WireLatLng": {
+      "fields": [
+        [
+          "latitude",
+          "f64"
+        ],
+        [
+          "longitude",
+          "f64"
+        ]
+      ]
+    },
+    "WireMapMode": {
+      "variants": [
+        [
+          "continuous",
+          null
+        ],
+        [
+          "static",
+          null
+        ],
+        [
+          "tile",
+          null
+        ]
+      ]
+    },
+    "WireScreenPoint": {
+      "fields": [
+        [
+          "x",
+          "f64"
+        ],
+        [
+          "y",
+          "f64"
+        ]
+      ]
+    },
+    "WireTileId": {
+      "fields": [
+        [
+          "overscaledZ",
+          "u32"
+        ],
+        [
+          "wrap",
+          "i32"
+        ],
+        [
+          "canonicalZ",
+          "u32"
+        ],
+        [
+          "canonicalX",
+          "u32"
+        ],
+        [
+          "canonicalY",
+          "u32"
+        ]
+      ]
+    },
+    "WorldPoint": {
+      "fields": [
+        [
+          "x",
+          "f64"
+        ],
+        [
+          "y",
+          "f64"
+        ]
+      ]
+    }
+  },
+  "methods": [
+    {
+      "name": "capabilities",
+      "docs": "Read the render backends and OpenGL context providers supported by this build.",
+      "requires": null,
+      "errors": [],
+      "opcode": 257,
+      "receiver": "Global",
+      "input": "unit",
+      "output": {
+        "named": "Capabilities"
+      },
+      "member": "capabilities",
+      "detached": false,
+      "parameters": "none",
+      "result": "value",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "sync",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "networkState",
+      "docs": "Read the process-wide network policy and effective connectivity.",
+      "requires": null,
+      "errors": [],
+      "opcode": 258,
+      "receiver": "Global",
+      "input": "unit",
+      "output": {
+        "named": "NetworkState"
+      },
+      "member": "networkState",
+      "detached": false,
+      "parameters": "none",
+      "result": "value",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "sync",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "setNetworkMode",
+      "docs": "Change the network policy for all runtimes.",
+      "requires": null,
+      "errors": [],
+      "opcode": 259,
+      "receiver": "Global",
+      "input": {
+        "named": "NetworkMode"
+      },
+      "output": "unit",
+      "member": "setNetworkMode",
+      "detached": false,
+      "parameters": "value",
+      "result": "value",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "sync",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "cancel",
+      "docs": "Cancel a pending reply. This does not roll back changes to the receiver.",
+      "requires": null,
+      "errors": [],
+      "opcode": 260,
+      "receiver": "Mailbox",
+      "input": "u64",
+      "output": "unit",
+      "member": "cancel",
+      "detached": false,
+      "parameters": "value",
+      "result": "value",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "sync",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "answerTransform",
+      "docs": "Consume a decoded transform answer. Invalid changes fail the request without sending it.",
+      "requires": null,
+      "errors": [],
+      "opcode": 3073,
+      "receiver": "ResourceTransformRequest",
+      "input": {
+        "named": "TransformAnswer"
+      },
+      "output": "unit",
+      "member": "answerTransform",
+      "detached": false,
+      "parameters": "value",
+      "result": "value",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "sync",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": "onDecode"
+    },
+    {
+      "name": "answerTile",
+      "docs": "Consume a tile request. A late answer after invalidation has no effect.",
+      "requires": null,
+      "errors": [],
+      "opcode": 3330,
+      "receiver": "TileRequest",
+      "input": {
+        "named": "TileAnswer"
+      },
+      "output": "unit",
+      "member": "answerTile",
+      "detached": false,
+      "parameters": "value",
+      "result": "value",
+      "jsonPayload": false,
+      "payload": "bytes",
+      "execution": "sync",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": "onDecode"
+    },
+    {
+      "name": "answerResource",
+      "docs": "Consume a resource request. Only Data accepts a nonempty payload. A cancelled request rejects the answer. May report cancelled.",
+      "requires": null,
+      "errors": [
+        "cancelled"
+      ],
+      "opcode": 3075,
+      "receiver": "ResourceRequest",
+      "input": {
+        "named": "ResourceAnswer"
+      },
+      "output": "unit",
+      "member": "answerResource",
+      "detached": false,
+      "parameters": "value",
+      "result": "value",
+      "jsonPayload": false,
+      "payload": "bytes",
+      "execution": "sync",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": "onDecode"
+    },
+    {
+      "name": "resourceCancelled",
+      "docs": "Read whether the engine still needs this request before answering or disposing of it.",
+      "requires": null,
+      "errors": [],
+      "opcode": 3076,
+      "receiver": "ResourceRequest",
+      "input": "unit",
+      "output": "bool",
+      "member": "resourceCancelled",
+      "detached": false,
+      "parameters": "none",
+      "result": "value",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "sync",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "createRuntime",
+      "docs": "Create a runtime that shares resources among its maps. The optional registry is borrowed.",
+      "requires": null,
+      "errors": [],
+      "opcode": 261,
+      "receiver": "Global",
+      "input": {
+        "named": "CreateRuntime"
+      },
+      "output": {
+        "owned": "Runtime"
+      },
+      "member": "createRuntime",
+      "detached": false,
+      "parameters": "options",
+      "result": "value",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "sync",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "createRegistryBuilder",
+      "docs": "Start an empty registry builder, optionally including the built-in style types and functions.",
+      "requires": null,
+      "errors": [],
+      "opcode": 262,
+      "receiver": "Global",
+      "input": "bool",
+      "output": {
+        "owned": "RegistryBuilder"
+      },
+      "member": "createRegistryBuilder",
+      "detached": false,
+      "parameters": "value",
+      "result": "value",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "sync",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "enableExperimentalStyle",
+      "docs": "Opt this registry into experimental style features. Plugin registration is independent.",
+      "requires": null,
+      "errors": [],
+      "opcode": 263,
+      "receiver": "RegistryBuilder",
+      "input": "unit",
+      "output": "unit",
+      "member": "enableExperimentalStyle",
+      "detached": false,
+      "parameters": "none",
+      "result": "value",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "sync",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "buildRegistry",
+      "docs": "Move registrations into an immutable registry. Dispose the spent builder separately.",
+      "requires": null,
+      "errors": [],
+      "opcode": 264,
+      "receiver": "RegistryBuilder",
+      "input": "unit",
+      "output": {
+        "owned": "Registry"
+      },
+      "member": "buildRegistry",
+      "detached": false,
+      "parameters": "none",
+      "result": "value",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "sync",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "loadPlugin",
+      "docs": "Load a trusted shared library or a borrowed WebAssembly.Module handle. Config bytes go to the entry point.",
+      "requires": null,
+      "errors": [],
+      "opcode": 265,
+      "receiver": "RegistryBuilder",
+      "input": {
+        "named": "LoadPlugin"
+      },
+      "output": "unit",
+      "member": "loadPlugin",
+      "detached": false,
+      "parameters": "value",
+      "result": "value",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "sync",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "renderSnapshot",
+      "docs": "Read render state, target extent, frame generations and any failure together.",
+      "requires": null,
+      "errors": [],
+      "opcode": 2817,
+      "receiver": "Map",
+      "input": "unit",
+      "output": {
+        "named": "RenderSnapshot"
+      },
+      "member": "renderSnapshot",
+      "detached": false,
+      "parameters": "none",
+      "result": "value",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "sync",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "demandFrame",
+      "docs": "Request a frame. A non-forced demand supersedes pending demands of the same mode. Each accepted demand produces one result.",
+      "requires": null,
+      "errors": [],
+      "opcode": 2818,
+      "receiver": "Map",
+      "input": {
+        "named": "FrameDemand"
+      },
+      "output": "unit",
+      "member": "demandFrame",
+      "detached": false,
+      "parameters": "value",
+      "result": "value",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "sync",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "serviceDriverWork",
+      "docs": "Run ready graphics work on the same caller thread for the life of the attachment, including teardown after map release. May report wrongThread.",
+      "requires": null,
+      "errors": [
+        "wrongThread"
+      ],
+      "opcode": 2819,
+      "receiver": "Map",
+      "input": "unit",
+      "output": "unit",
+      "member": "serviceDriverWork",
+      "detached": true,
+      "parameters": "none",
+      "result": "value",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "sync",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "renderCapabilities",
+      "docs": "Read the attached target's driver, acquisition, presentation and GPU synchronization support.",
+      "requires": null,
+      "errors": [],
+      "opcode": 2820,
+      "receiver": "Map",
+      "input": "unit",
+      "output": {
+        "named": "RenderCapabilities"
+      },
+      "member": "renderCapabilities",
+      "detached": false,
+      "parameters": "none",
+      "result": "value",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "sync",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "drainFrameResults",
+      "docs": "Take all queued frame results in order. An empty sequence means there are no results.",
+      "requires": null,
+      "errors": [],
+      "opcode": 2824,
+      "receiver": "Map",
+      "input": "unit",
+      "output": {
+        "sequence": {
+          "named": "FrameResult"
+        }
+      },
+      "member": "drainFrameResults",
+      "detached": false,
+      "parameters": "none",
+      "result": "value",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "sync",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "acquiredFrameResult",
+      "docs": "Read the result until the frame is released or disposed, even after its target is lost.",
+      "requires": null,
+      "errors": [],
+      "opcode": 2825,
+      "receiver": "AcquiredFrame",
+      "input": "unit",
+      "output": {
+        "named": "FrameResult"
+      },
+      "member": "acquiredFrameResult",
+      "detached": false,
+      "parameters": "none",
+      "result": "value",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "sync",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "acquireFrame",
+      "docs": "Acquire the newest frame, dropping older ones. Absent if none is ready. Release it with GPU synchronization after reading.",
+      "requires": null,
+      "errors": [],
+      "opcode": 2826,
+      "receiver": "Map",
+      "input": "unit",
+      "output": {
+        "optional": {
+          "named": "FrameLease"
+        }
+      },
+      "member": "acquireFrame",
+      "detached": false,
+      "parameters": "none",
+      "result": "value",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "sync",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "releaseFrame",
+      "docs": "Return a frame after reading. A failed release leaves the frame with the caller. May report busy.",
+      "requires": null,
+      "errors": [
+        "busy"
+      ],
+      "opcode": 2838,
+      "receiver": "AcquiredFrame",
+      "input": {
+        "named": "ConsumerCompletion"
+      },
+      "output": "unit",
+      "member": "releaseFrame",
+      "detached": false,
+      "parameters": "value",
+      "result": "value",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "sync",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": "onSuccess"
+    },
+    {
+      "name": "acquiredFrameInfo",
+      "docs": "Read texture metadata by frame handle, even after the map loses its target.",
+      "requires": null,
+      "errors": [],
+      "opcode": 2827,
+      "receiver": "AcquiredFrame",
+      "input": "unit",
+      "output": {
+        "named": "FrameInfo"
+      },
+      "member": "acquiredFrameInfo",
+      "detached": false,
+      "parameters": "none",
+      "result": "value",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "sync",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "abandonTarget",
+      "docs": "Stop rendering immediately. Return the number of graphics objects kept until process exit. May report busy.",
+      "requires": null,
+      "errors": [
+        "busy"
+      ],
+      "opcode": 2829,
+      "receiver": "Map",
+      "input": {
+        "named": "AbandonMode"
+      },
+      "output": "u32",
+      "member": "abandonTarget",
+      "detached": false,
+      "parameters": "value",
+      "result": "value",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "sync",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "producerSync",
+      "docs": "Read the frame's producer sync while its target is live. A borrowed frame view holds the sync in place. May report targetLost.",
+      "requires": null,
+      "errors": [
+        "targetLost"
+      ],
+      "opcode": 2831,
+      "receiver": "AcquiredFrame",
+      "input": "unit",
+      "output": {
+        "named": "GpuSync"
+      },
+      "member": "producerSync",
+      "detached": false,
+      "parameters": "none",
+      "result": "value",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "sync",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "gpuDeviceCapabilities",
+      "docs": "Read the device's supported targets, export modes, sync kinds and depth formats.",
+      "requires": null,
+      "errors": [],
+      "opcode": 2834,
+      "receiver": "GpuDevice",
+      "input": "unit",
+      "output": {
+        "named": "GpuDeviceCapabilities"
+      },
+      "member": "gpuDeviceCapabilities",
+      "detached": false,
+      "parameters": "none",
+      "result": "value",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "sync",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "createGpuTexture",
+      "docs": "Allocate a writable premultiplied RGBA8 texture, top row first, for dynamic images.",
+      "requires": null,
+      "errors": [],
+      "opcode": 2835,
+      "receiver": "GpuDevice",
+      "input": {
+        "named": "CreateGpuTexture"
+      },
+      "output": {
+        "owned": "GpuTexture"
+      },
+      "member": "createGpuTexture",
+      "detached": false,
+      "parameters": "value",
+      "result": "value",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "sync",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "setFramePacing",
+      "docs": "Replace or stop display pacing on an attached map without a redraw wake. Requires a native display pacer.",
+      "requires": "displayPacing",
+      "errors": [],
+      "opcode": 2833,
+      "receiver": "Map",
+      "input": {
+        "named": "FramePacing"
+      },
+      "output": "unit",
+      "member": "setFramePacing",
+      "detached": false,
+      "parameters": "value",
+      "result": "value",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "sync",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "mapSnapshot",
+      "docs": "Read the latest published map state without waiting for queued commands. Requires a ready map.",
+      "requires": null,
+      "errors": [],
+      "opcode": 780,
+      "receiver": "Map",
+      "input": "unit",
+      "output": {
+        "named": "MapSnapshot"
+      },
+      "member": "mapSnapshot",
+      "detached": false,
+      "parameters": "none",
+      "result": "value",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "sync",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "mapView",
+      "docs": "Capture the published camera, extent, viewport and projection for later conversions.",
+      "requires": null,
+      "errors": [],
+      "opcode": 2305,
+      "receiver": "Map",
+      "input": "unit",
+      "output": {
+        "named": "MapView"
+      },
+      "member": "mapView",
+      "detached": false,
+      "parameters": "none",
+      "result": "value",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "sync",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "pixelsForLatLngs",
+      "docs": "Project coordinates to logical pixels. Visible points have positive camera distance and are not occluded.",
+      "requires": null,
+      "errors": [],
+      "opcode": 2306,
+      "receiver": "Map",
+      "input": {
+        "named": "ProjectCoordinates"
+      },
+      "output": {
+        "sequence": {
+          "named": "ProjectedPoint"
+        }
+      },
+      "member": "pixelsForLatLngs",
+      "detached": false,
+      "parameters": "value",
+      "result": "value",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "sync",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "latLngsForPixels",
+      "docs": "Convert logical pixels to coordinates on the drawn ground. Set wrapped to normalize longitudes.",
+      "requires": null,
+      "errors": [],
+      "opcode": 2307,
+      "receiver": "Map",
+      "input": {
+        "named": "UnprojectPixels"
+      },
+      "output": {
+        "sequence": {
+          "named": "WireLatLng"
+        }
+      },
+      "member": "latLngsForPixels",
+      "detached": false,
+      "parameters": "value",
+      "result": "value",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "sync",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "worldPointsForLatLngs",
+      "docs": "Project coordinates into the world square, with (0, 0) at top left and (1, 1) at bottom right.",
+      "requires": null,
+      "errors": [],
+      "opcode": 2308,
+      "receiver": "Map",
+      "input": {
+        "named": "ProjectCoordinates"
+      },
+      "output": {
+        "sequence": {
+          "named": "WorldPoint"
+        }
+      },
+      "member": "worldPointsForLatLngs",
+      "detached": false,
+      "parameters": "value",
+      "result": "value",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "sync",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "latLngsForWorldPoints",
+      "docs": "Convert world points to coordinates. Set wrapped to normalize longitudes.",
+      "requires": null,
+      "errors": [],
+      "opcode": 2309,
+      "receiver": "Map",
+      "input": {
+        "named": "UnprojectWorld"
+      },
+      "output": {
+        "sequence": {
+          "named": "WireLatLng"
+        }
+      },
+      "member": "latLngsForWorldPoints",
+      "detached": false,
+      "parameters": "value",
+      "result": "value",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "sync",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "locationInfo",
+      "docs": "Read the selected properties at a location or the camera center. Elevation requires drawn terrain.",
+      "requires": null,
+      "errors": [],
+      "opcode": 2310,
+      "receiver": "Map",
+      "input": {
+        "named": "LocationQuery"
+      },
+      "output": {
+        "named": "LocationInfo"
+      },
+      "member": "locationInfo",
+      "detached": false,
+      "parameters": "value",
+      "result": "value",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "sync",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "bearingForHeading",
+      "docs": "Return the camera bearing in degrees that makes the heading point up at the location, when defined.",
+      "requires": null,
+      "errors": [],
+      "opcode": 2311,
+      "receiver": "Map",
+      "input": {
+        "named": "HeadingQuery"
+      },
+      "output": {
+        "optional": "f64"
+      },
+      "member": "bearingForHeading",
+      "detached": false,
+      "parameters": "value",
+      "result": "value",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "sync",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "createGestureRecognizer",
+      "docs": "Create a recognizer that sends camera commands to the map. Dispose it when finished.",
+      "requires": null,
+      "errors": [],
+      "opcode": 2049,
+      "receiver": "Map",
+      "input": {
+        "named": "GestureOptions"
+      },
+      "output": {
+        "owned": "GestureRecognizer"
+      },
+      "member": "createGestureRecognizer",
+      "detached": false,
+      "parameters": "options",
+      "result": "value",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "sync",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "setGestureOptions",
+      "docs": "Change only the supplied fields. Invalid options leave all settings unchanged.",
+      "requires": null,
+      "errors": [],
+      "opcode": 2050,
+      "receiver": "GestureRecognizer",
+      "input": {
+        "named": "GestureOptions"
+      },
+      "output": "unit",
+      "member": "setGestureOptions",
+      "detached": false,
+      "parameters": "options",
+      "result": "value",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "sync",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "resolveGestureOptions",
+      "docs": "Resolve the supplied options over the default settings.",
+      "requires": null,
+      "errors": [],
+      "opcode": 2051,
+      "receiver": "Global",
+      "input": {
+        "named": "GestureOptions"
+      },
+      "output": {
+        "named": "GestureSettings"
+      },
+      "member": "resolveGestureOptions",
+      "detached": false,
+      "parameters": "options",
+      "result": "value",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "sync",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "handleGesture",
+      "docs": "Deliver an input at a monotonic time in milliseconds. Send a tick on the requested frame or deadline.",
+      "requires": null,
+      "errors": [],
+      "opcode": 2052,
+      "receiver": "GestureRecognizer",
+      "input": {
+        "named": "HandleGesture"
+      },
+      "output": {
+        "named": "GestureResult"
+      },
+      "member": "handleGesture",
+      "detached": false,
+      "parameters": "value",
+      "result": "value",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "sync",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "createExpression",
+      "docs": "Parse an expression using built-in functions or a borrowed registry. Dispose the returned handle.",
+      "requires": null,
+      "errors": [],
+      "opcode": 513,
+      "receiver": "Global",
+      "input": {
+        "named": "CreateExpression"
+      },
+      "output": {
+        "owned": "Expression"
+      },
+      "member": "createExpression",
+      "detached": false,
+      "parameters": {
+        "positional": {
+          "required": 1
+        }
+      },
+      "result": "value",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "sync",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "expressionInfo",
+      "docs": "Read which inputs a parsed expression depends on.",
+      "requires": null,
+      "errors": [],
+      "opcode": 514,
+      "receiver": "Expression",
+      "input": "unit",
+      "output": {
+        "named": "ExpressionInfo"
+      },
+      "member": "info",
+      "detached": false,
+      "parameters": "none",
+      "result": "value",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "sync",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "evaluateExpression",
+      "docs": "Evaluate a parsed expression and return the result as style JSON.",
+      "requires": null,
+      "errors": [],
+      "opcode": 515,
+      "receiver": "Expression",
+      "input": {
+        "named": "ExpressionInputs"
+      },
+      "output": "json",
+      "member": "evaluate",
+      "detached": false,
+      "parameters": "options",
+      "result": "value",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "sync",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "setLogging",
+      "docs": "Replace the process log subscription. Omit options to restore the platform log.",
+      "requires": null,
+      "errors": [],
+      "opcode": 266,
+      "receiver": "Global",
+      "input": {
+        "optional": {
+          "named": "LogOptions"
+        }
+      },
+      "output": "unit",
+      "member": "setLogging",
+      "detached": false,
+      "parameters": "value",
+      "result": "completion",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "operation",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "updateCamera",
+      "docs": "Move to an absolute camera. An end token requests a separate notice on this mailbox even if the applied reply is cancelled.",
+      "requires": null,
+      "errors": [],
+      "opcode": 2561,
+      "receiver": "Map",
+      "input": {
+        "named": "CameraUpdate"
+      },
+      "output": "unit",
+      "member": "updateCamera",
+      "detached": false,
+      "parameters": "value",
+      "result": "completion",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "command",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "applyCameraDelta",
+      "docs": "Move relative to the current camera. An end token requests a separate transition notice.",
+      "requires": null,
+      "errors": [],
+      "opcode": 2562,
+      "receiver": "Map",
+      "input": {
+        "named": "CameraDelta"
+      },
+      "output": "unit",
+      "member": "applyCameraDelta",
+      "detached": false,
+      "parameters": "value",
+      "result": "completion",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "command",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "cancelCameraTransitions",
+      "docs": "Cancel transitions with the supplied ID, or all transitions when omitted.",
+      "requires": null,
+      "errors": [],
+      "opcode": 2563,
+      "receiver": "Map",
+      "input": {
+        "optional": "u64"
+      },
+      "output": "unit",
+      "member": "cancelCameraTransitions",
+      "detached": false,
+      "parameters": "value",
+      "result": "completion",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "command",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "camera",
+      "docs": "Read the camera and generation after preceding commands have applied.",
+      "requires": null,
+      "errors": [],
+      "opcode": 2564,
+      "receiver": "Map",
+      "input": "unit",
+      "output": {
+        "named": "CameraState"
+      },
+      "member": "camera",
+      "detached": false,
+      "parameters": "none",
+      "result": "value",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "query",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "latLngBoundsForCamera",
+      "docs": "Compute the visible geographic bounds for a proposed camera.",
+      "requires": null,
+      "errors": [],
+      "opcode": 2565,
+      "receiver": "Map",
+      "input": {
+        "named": "CameraOptions"
+      },
+      "output": {
+        "named": "GeoBounds"
+      },
+      "member": "latLngBoundsForCamera",
+      "detached": false,
+      "parameters": "options",
+      "result": "value",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "query",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "cameraForArea",
+      "docs": "Compute the camera that fits a nonempty area in the viewport.",
+      "requires": null,
+      "errors": [],
+      "opcode": 2566,
+      "receiver": "Map",
+      "input": {
+        "named": "CameraFit"
+      },
+      "output": {
+        "named": "CameraOptions"
+      },
+      "member": "cameraForArea",
+      "detached": false,
+      "parameters": "value",
+      "result": "value",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "query",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "fitCamera",
+      "docs": "Move to the camera that fits the area. An end token requests a separate transition notice.",
+      "requires": null,
+      "errors": [],
+      "opcode": 2567,
+      "receiver": "Map",
+      "input": {
+        "named": "FitCamera"
+      },
+      "output": "unit",
+      "member": "fitCamera",
+      "detached": false,
+      "parameters": "value",
+      "result": "completion",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "command",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "setFreeCameraOptions",
+      "docs": "Set the free camera's Mercator position or orientation.",
+      "requires": null,
+      "errors": [],
+      "opcode": 2568,
+      "receiver": "Map",
+      "input": {
+        "named": "FreeCameraOptions"
+      },
+      "output": "unit",
+      "member": "setFreeCameraOptions",
+      "detached": false,
+      "parameters": "options",
+      "result": "completion",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "command",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "readTexture",
+      "docs": "Read the last rendered frame as top-to-bottom, premultiplied RGBA8 pixels. Requires a frame since the last target change.",
+      "requires": null,
+      "errors": [],
+      "opcode": 2828,
+      "receiver": "Map",
+      "input": "unit",
+      "output": {
+        "named": "PixelLayout"
+      },
+      "member": "readTexture",
+      "detached": false,
+      "parameters": "none",
+      "result": "bulk",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "query",
+      "replyPayload": "pixels",
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "attachTarget",
+      "docs": "Attach a native target and its wakes. Pass zero to create a default device. Service caller-driven work until detach completes.",
+      "requires": null,
+      "errors": [],
+      "opcode": 2836,
+      "receiver": "Map",
+      "input": {
+        "handle": "GpuDevice"
+      },
+      "output": "unit",
+      "member": "attachTarget",
+      "detached": false,
+      "parameters": {
+        "platform": "renderAttach"
+      },
+      "result": "completion",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "operation",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "setTarget",
+      "docs": "Replace an attached surface or ring. Wait on the returned sync before reusing borrowed textures.",
+      "requires": null,
+      "errors": [],
+      "opcode": 2837,
+      "receiver": "Map",
+      "input": "unit",
+      "output": {
+        "optional": {
+          "named": "GpuSync"
+        }
+      },
+      "member": "setTarget",
+      "detached": false,
+      "parameters": {
+        "platform": "renderTarget"
+      },
+      "result": "value",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "operation",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "detachTarget",
+      "docs": "Detach after releasing every acquired frame. Wait for success before destroying graphics objects or reattaching.",
+      "requires": null,
+      "errors": [],
+      "opcode": 2830,
+      "receiver": "Map",
+      "input": "unit",
+      "output": "unit",
+      "member": "detachTarget",
+      "detached": false,
+      "parameters": "none",
+      "result": "completion",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "operation",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "releaseTarget",
+      "docs": "Release the surface or textures while keeping the renderer. Wait on a borrowed ring's returned sync before reusing its textures.",
+      "requires": null,
+      "errors": [],
+      "opcode": 2832,
+      "receiver": "Map",
+      "input": "unit",
+      "output": {
+        "optional": {
+          "named": "GpuSync"
+        }
+      },
+      "member": "releaseTarget",
+      "detached": false,
+      "parameters": "none",
+      "result": "value",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "operation",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "renderBarrier",
+      "docs": "End pending frame demands with no update and wait for earlier render work.",
+      "requires": null,
+      "errors": [],
+      "opcode": 2821,
+      "receiver": "Map",
+      "input": "unit",
+      "output": "unit",
+      "member": "renderBarrier",
+      "detached": false,
+      "parameters": "none",
+      "result": "completion",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "operation",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "reduceMemoryUse",
+      "docs": "Free renderer memory that can be rebuilt, including caches.",
+      "requires": null,
+      "errors": [],
+      "opcode": 2822,
+      "receiver": "Map",
+      "input": "unit",
+      "output": "unit",
+      "member": "reduceMemoryUse",
+      "detached": false,
+      "parameters": "none",
+      "result": "completion",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "operation",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "clearData",
+      "docs": "Clear the renderer's data, including loaded tiles, and draw the map again.",
+      "requires": null,
+      "errors": [],
+      "opcode": 2823,
+      "receiver": "Map",
+      "input": "unit",
+      "output": "unit",
+      "member": "clearData",
+      "detached": false,
+      "parameters": "none",
+      "result": "completion",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "operation",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "setRuntimeEvents",
+      "docs": "Send runtime and map events to this mailbox in order with replies. Enabling replaces the previous destination. Disable to stop.",
+      "requires": null,
+      "errors": [],
+      "opcode": 1537,
+      "receiver": "Runtime",
+      "input": "bool",
+      "output": "unit",
+      "member": "setRuntimeEvents",
+      "detached": false,
+      "parameters": "value",
+      "result": "completion",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "operation",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "registerTileSource",
+      "docs": "Register a custom style source type. Its tile requests and release notices arrive on this mailbox.",
+      "requires": null,
+      "errors": [],
+      "opcode": 3329,
+      "receiver": "RegistryBuilder",
+      "input": {
+        "named": "TileSource"
+      },
+      "output": "unit",
+      "member": "registerTileSource",
+      "detached": false,
+      "parameters": "value",
+      "result": "completion",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "operation",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "setResourceProvider",
+      "docs": "Serve matching network requests through this mailbox. Clear with None. Prior requests remain answerable.",
+      "requires": null,
+      "errors": [],
+      "opcode": 3077,
+      "receiver": "Runtime",
+      "input": {
+        "optional": {
+          "named": "ResourceProvider"
+        }
+      },
+      "output": "unit",
+      "member": "setResourceProvider",
+      "detached": false,
+      "parameters": "value",
+      "result": "completion",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "operation",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "setResourceTransform",
+      "docs": "Send a request to this mailbox before each network attempt. Disabling leaves prior requests answerable.",
+      "requires": null,
+      "errors": [],
+      "opcode": 3074,
+      "receiver": "Runtime",
+      "input": "bool",
+      "output": "unit",
+      "member": "setResourceTransform",
+      "detached": false,
+      "parameters": "value",
+      "result": "completion",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "operation",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "releaseRuntime",
+      "docs": "Release a runtime after its maps. Acceptance consumes the handle even if the reply is cancelled.",
+      "requires": null,
+      "errors": [],
+      "opcode": 1540,
+      "receiver": "Runtime",
+      "input": "unit",
+      "output": "unit",
+      "member": "release",
+      "detached": false,
+      "parameters": "none",
+      "result": "completion",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "operation",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": "releaseOnAcceptance"
+    },
+    {
+      "name": "maintainCache",
+      "docs": "Maintain the cache database. Reset also removes offline regions. Requires a native memory or SQLite cache.",
+      "requires": "ambientCache",
+      "errors": [],
+      "opcode": 1538,
+      "receiver": "Runtime",
+      "input": {
+        "named": "CacheOperation"
+      },
+      "output": "unit",
+      "member": "maintainCache",
+      "detached": false,
+      "parameters": "value",
+      "result": "completion",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "operation",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "setMaximumAmbientCacheSize",
+      "docs": "Limit the space in bytes for resources outside offline regions. Requires a native memory or SQLite cache.",
+      "requires": "ambientCache",
+      "errors": [],
+      "opcode": 1539,
+      "receiver": "Runtime",
+      "input": "u64",
+      "output": "unit",
+      "member": "setMaximumAmbientCacheSize",
+      "detached": false,
+      "parameters": "value",
+      "result": "completion",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "operation",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "createOfflineRegion",
+      "docs": "Create an inactive region with application-defined metadata. Requires a native SQLite cache.",
+      "requires": "cacheDatabase",
+      "errors": [],
+      "opcode": 1552,
+      "receiver": "Runtime",
+      "input": {
+        "named": "CreateRegion"
+      },
+      "output": {
+        "named": "Region"
+      },
+      "member": "createOfflineRegion",
+      "detached": false,
+      "parameters": "value",
+      "result": "value",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "operation",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "offlineRegions",
+      "docs": "Read the regions in the runtime's database. Requires a native SQLite cache.",
+      "requires": "cacheDatabase",
+      "errors": [],
+      "opcode": 1553,
+      "receiver": "Runtime",
+      "input": "unit",
+      "output": {
+        "sequence": {
+          "named": "Region"
+        }
+      },
+      "member": "offlineRegions",
+      "detached": false,
+      "parameters": "none",
+      "result": "value",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "query",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "mergeOfflineRegions",
+      "docs": "Copy regions from a database file without modifying that file. Requires a native SQLite cache.",
+      "requires": "cacheDatabase",
+      "errors": [],
+      "opcode": 1554,
+      "receiver": "Runtime",
+      "input": "string",
+      "output": {
+        "sequence": {
+          "named": "Region"
+        }
+      },
+      "member": "mergeOfflineRegions",
+      "detached": false,
+      "parameters": "value",
+      "result": "value",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "operation",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "updateOfflineRegion",
+      "docs": "Change only the supplied fields. An empty metadata buffer clears the metadata. Requires a native SQLite cache. May report notFound.",
+      "requires": "cacheDatabase",
+      "errors": [
+        "notFound"
+      ],
+      "opcode": 1555,
+      "receiver": "Runtime",
+      "input": {
+        "named": "RegionUpdate"
+      },
+      "output": {
+        "named": "Region"
+      },
+      "member": "updateOfflineRegion",
+      "detached": false,
+      "parameters": "value",
+      "result": "value",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "operation",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "offlineRegionStatus",
+      "docs": "Read download progress. Requires a native SQLite cache. May report notFound.",
+      "requires": "cacheDatabase",
+      "errors": [
+        "notFound"
+      ],
+      "opcode": 1556,
+      "receiver": "Runtime",
+      "input": "i64",
+      "output": {
+        "named": "RegionStatus"
+      },
+      "member": "offlineRegionStatus",
+      "detached": false,
+      "parameters": "value",
+      "result": "value",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "query",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "offlineRegionExpiry",
+      "docs": "Read resource freshness and offline availability. Requires a native SQLite cache. May report notFound.",
+      "requires": "cacheDatabase",
+      "errors": [
+        "notFound"
+      ],
+      "opcode": 1557,
+      "receiver": "Runtime",
+      "input": "i64",
+      "output": {
+        "named": "RegionExpiry"
+      },
+      "member": "offlineRegionExpiry",
+      "detached": false,
+      "parameters": "value",
+      "result": "value",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "query",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "invalidateOfflineRegion",
+      "docs": "Mark the region's resources for revalidation. Requires a native SQLite cache. May report notFound.",
+      "requires": "cacheDatabase",
+      "errors": [
+        "notFound"
+      ],
+      "opcode": 1558,
+      "receiver": "Runtime",
+      "input": "i64",
+      "output": "unit",
+      "member": "invalidateOfflineRegion",
+      "detached": false,
+      "parameters": "value",
+      "result": "completion",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "operation",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "deleteOfflineRegion",
+      "docs": "Delete a region from the runtime's database. Requires a native SQLite cache. May report notFound.",
+      "requires": "cacheDatabase",
+      "errors": [
+        "notFound"
+      ],
+      "opcode": 1559,
+      "receiver": "Runtime",
+      "input": "i64",
+      "output": "unit",
+      "member": "deleteOfflineRegion",
+      "detached": false,
+      "parameters": "value",
+      "result": "completion",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "operation",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "createMap",
+      "docs": "Return a map handle immediately. Commands wait for creation. Release the handle even if the readiness reply is cancelled.",
+      "requires": null,
+      "errors": [],
+      "opcode": 775,
+      "receiver": "Runtime",
+      "input": {
+        "named": "CreateMap"
+      },
+      "output": "unit",
+      "member": "createMap",
+      "detached": false,
+      "parameters": "value",
+      "result": "ready",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "operation",
+      "replyPayload": null,
+      "immediate": "Map",
+      "consumes": null
+    },
+    {
+      "name": "releaseMap",
+      "docs": "Release the map and its target. Keep servicing caller-driven graphics until completion.",
+      "requires": null,
+      "errors": [],
+      "opcode": 776,
+      "receiver": "Map",
+      "input": "unit",
+      "output": "unit",
+      "member": "release",
+      "detached": false,
+      "parameters": "none",
+      "result": "completion",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "operation",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": "releaseOnAcceptance"
+    },
+    {
+      "name": "setMapSettings",
+      "docs": "Apply the supplied settings together. Unspecified settings retain their values.",
+      "requires": null,
+      "errors": [],
+      "opcode": 781,
+      "receiver": "Map",
+      "input": {
+        "named": "MapSettings"
+      },
+      "output": "unit",
+      "member": "setMapSettings",
+      "detached": false,
+      "parameters": "options",
+      "result": "completion",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "command",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "resize",
+      "docs": "Resize the map and its target. Already acquired frames retain their textures. Replace borrowed rings through the host.",
+      "requires": null,
+      "errors": [],
+      "opcode": 777,
+      "receiver": "Map",
+      "input": {
+        "named": "LogicalExtent"
+      },
+      "output": "unit",
+      "member": "resize",
+      "detached": false,
+      "parameters": "value",
+      "result": "completion",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "command",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "requestRepaint",
+      "docs": "Redraw a continuous map even when nothing has changed.",
+      "requires": null,
+      "errors": [],
+      "opcode": 778,
+      "receiver": "Map",
+      "input": "unit",
+      "output": "unit",
+      "member": "requestRepaint",
+      "detached": false,
+      "parameters": "none",
+      "result": "completion",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "command",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "requestStillImage",
+      "docs": "Render a static or tile map once its resources load. Completes after the still frame result is queued.",
+      "requires": null,
+      "errors": [],
+      "opcode": 779,
+      "receiver": "Map",
+      "input": "unit",
+      "output": "unit",
+      "member": "requestStillImage",
+      "detached": false,
+      "parameters": "none",
+      "result": "completion",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "operation",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "beginCommandGroup",
+      "docs": "Defer rendering changes until the outermost command group ends. Groups nest.",
+      "requires": null,
+      "errors": [],
+      "opcode": 769,
+      "receiver": "Map",
+      "input": "unit",
+      "output": "unit",
+      "member": "beginCommandGroup",
+      "detached": false,
+      "parameters": "none",
+      "result": "completion",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "command",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "endCommandGroup",
+      "docs": "End the innermost command group and publish any outstanding changes.",
+      "requires": null,
+      "errors": [],
+      "opcode": 770,
+      "receiver": "Map",
+      "input": "unit",
+      "output": "unit",
+      "member": "endCommandGroup",
+      "detached": false,
+      "parameters": "none",
+      "result": "completion",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "command",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "setStyleJson",
+      "docs": "Load a style from UTF-8 JSON. A newer load supersedes any unfinished load.",
+      "requires": null,
+      "errors": [],
+      "opcode": 771,
+      "receiver": "Map",
+      "input": "unit",
+      "output": "unit",
+      "member": "setStyleJson",
+      "detached": false,
+      "parameters": "none",
+      "result": "completion",
+      "jsonPayload": true,
+      "payload": "json",
+      "execution": "command",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "setStyleWire",
+      "docs": "Load a style from `mln_wire::json` wire bytes. A newer load supersedes any unfinished load.",
+      "requires": null,
+      "errors": [],
+      "opcode": 782,
+      "receiver": "Map",
+      "input": "unit",
+      "output": "unit",
+      "member": "setStyleWire",
+      "detached": false,
+      "parameters": "none",
+      "result": "completion",
+      "jsonPayload": false,
+      "payload": "wire",
+      "execution": "command",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "setStyleUrl",
+      "docs": "Load a style from a URL.",
+      "requires": null,
+      "errors": [],
+      "opcode": 772,
+      "receiver": "Map",
+      "input": "string",
+      "output": "unit",
+      "member": "setStyleUrl",
+      "detached": false,
+      "parameters": "value",
+      "result": "completion",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "command",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "loadedStyleJson",
+      "docs": "Read the original JSON of the loaded style.",
+      "requires": null,
+      "errors": [],
+      "opcode": 773,
+      "receiver": "Map",
+      "input": "unit",
+      "output": "json",
+      "member": "loadedStyleJson",
+      "detached": false,
+      "parameters": "none",
+      "result": "value",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "query",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "styleUrl",
+      "docs": "Read the current style URL, absent for inline JSON.",
+      "requires": null,
+      "errors": [],
+      "opcode": 774,
+      "receiver": "Map",
+      "input": "unit",
+      "output": {
+        "optional": "string"
+      },
+      "member": "styleUrl",
+      "detached": false,
+      "parameters": "none",
+      "result": "value",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "query",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "setGlobalStateProperty",
+      "docs": "Set a global-state expression input to a JSON value.",
+      "requires": null,
+      "errors": [],
+      "opcode": 1025,
+      "receiver": "Map",
+      "input": {
+        "named": "SetProperty"
+      },
+      "output": "unit",
+      "member": "setGlobalStateProperty",
+      "detached": false,
+      "parameters": {
+        "positional": {
+          "required": 2
+        }
+      },
+      "result": "completion",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "command",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "globalState",
+      "docs": "Read the global state as a JSON object.",
+      "requires": null,
+      "errors": [],
+      "opcode": 1026,
+      "receiver": "Map",
+      "input": "unit",
+      "output": "json",
+      "member": "globalState",
+      "detached": false,
+      "parameters": "none",
+      "result": "value",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "query",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "setStyleRootProperty",
+      "docs": "Set a root style property to a JSON value. JSON null restores its default.",
+      "requires": null,
+      "errors": [],
+      "opcode": 1027,
+      "receiver": "Map",
+      "input": {
+        "named": "SetProperty"
+      },
+      "output": "unit",
+      "member": "setStyleRootProperty",
+      "detached": false,
+      "parameters": {
+        "positional": {
+          "required": 2
+        }
+      },
+      "result": "completion",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "command",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "styleRootProperty",
+      "docs": "Read a root style property as JSON, or none when unset.",
+      "requires": null,
+      "errors": [],
+      "opcode": 1028,
+      "receiver": "Map",
+      "input": "string",
+      "output": {
+        "optional": "json"
+      },
+      "member": "styleRootProperty",
+      "detached": false,
+      "parameters": "value",
+      "result": "value",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "query",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "setStyleLayerProperty",
+      "docs": "Set a layer property or filter to a JSON value. May report notFound.",
+      "requires": null,
+      "errors": [
+        "notFound"
+      ],
+      "opcode": 1029,
+      "receiver": "Map",
+      "input": {
+        "named": "SetLayerProperty"
+      },
+      "output": "unit",
+      "member": "setStyleLayerProperty",
+      "detached": false,
+      "parameters": {
+        "positional": {
+          "required": 3
+        }
+      },
+      "result": "completion",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "command",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "styleLayerProperty",
+      "docs": "Read a layer property or filter as JSON. A missing layer reports not found. May report notFound.",
+      "requires": null,
+      "errors": [
+        "notFound"
+      ],
+      "opcode": 1030,
+      "receiver": "Map",
+      "input": {
+        "named": "LayerProperty"
+      },
+      "output": {
+        "optional": "json"
+      },
+      "member": "styleLayerProperty",
+      "detached": false,
+      "parameters": {
+        "positional": {
+          "required": 2
+        }
+      },
+      "result": "value",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "query",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "styleLayerJson",
+      "docs": "Read a layer as JSON, or none if it does not exist.",
+      "requires": null,
+      "errors": [],
+      "opcode": 1031,
+      "receiver": "Map",
+      "input": "string",
+      "output": {
+        "optional": "json"
+      },
+      "member": "styleLayerJson",
+      "detached": false,
+      "parameters": "value",
+      "result": "value",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "query",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "styleSourceJson",
+      "docs": "Read a source as style JSON, omitting in-memory data, or none if it does not exist.",
+      "requires": null,
+      "errors": [],
+      "opcode": 1032,
+      "receiver": "Map",
+      "input": "string",
+      "output": {
+        "optional": "json"
+      },
+      "member": "styleSourceJson",
+      "detached": false,
+      "parameters": "value",
+      "result": "value",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "query",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "styleSourcesJson",
+      "docs": "Read all sources in style order as a JSON object keyed by source ID.",
+      "requires": null,
+      "errors": [],
+      "opcode": 1033,
+      "receiver": "Map",
+      "input": "unit",
+      "output": "json",
+      "member": "styleSourcesJson",
+      "detached": false,
+      "parameters": "none",
+      "result": "value",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "query",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "addStyleSource",
+      "docs": "Add a source from its style JSON. May report alreadyExists.",
+      "requires": null,
+      "errors": [
+        "alreadyExists"
+      ],
+      "opcode": 1034,
+      "receiver": "Map",
+      "input": {
+        "named": "AddSource"
+      },
+      "output": "unit",
+      "member": "addStyleSource",
+      "detached": false,
+      "parameters": {
+        "positional": {
+          "required": 2
+        }
+      },
+      "result": "completion",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "command",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "removeStyleSource",
+      "docs": "Remove a source and its feature state. Layers must release the source first. May report notFound.",
+      "requires": null,
+      "errors": [
+        "notFound"
+      ],
+      "opcode": 1035,
+      "receiver": "Map",
+      "input": "string",
+      "output": "unit",
+      "member": "removeStyleSource",
+      "detached": false,
+      "parameters": "value",
+      "result": "completion",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "command",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "addStyleLayer",
+      "docs": "Add a layer below the given layer or at the top when omitted. May report alreadyExists, notFound.",
+      "requires": null,
+      "errors": [
+        "alreadyExists",
+        "notFound"
+      ],
+      "opcode": 1036,
+      "receiver": "Map",
+      "input": {
+        "named": "AddLayer"
+      },
+      "output": "unit",
+      "member": "addStyleLayer",
+      "detached": false,
+      "parameters": {
+        "positional": {
+          "required": 1
+        }
+      },
+      "result": "completion",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "command",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "moveStyleLayer",
+      "docs": "Move a layer below the given layer or to the top when omitted. May report notFound.",
+      "requires": null,
+      "errors": [
+        "notFound"
+      ],
+      "opcode": 1037,
+      "receiver": "Map",
+      "input": {
+        "named": "MoveLayer"
+      },
+      "output": "unit",
+      "member": "moveStyleLayer",
+      "detached": false,
+      "parameters": {
+        "positional": {
+          "required": 1
+        }
+      },
+      "result": "completion",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "command",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "removeStyleLayer",
+      "docs": "Remove a layer. A missing layer reports not found. May report notFound.",
+      "requires": null,
+      "errors": [
+        "notFound"
+      ],
+      "opcode": 1038,
+      "receiver": "Map",
+      "input": "string",
+      "output": "unit",
+      "member": "removeStyleLayer",
+      "detached": false,
+      "parameters": "value",
+      "result": "completion",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "command",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "removeStyleImage",
+      "docs": "Remove an image. A missing image reports not found. May report notFound.",
+      "requires": null,
+      "errors": [
+        "notFound"
+      ],
+      "opcode": 1039,
+      "receiver": "Map",
+      "input": "string",
+      "output": "unit",
+      "member": "removeStyleImage",
+      "detached": false,
+      "parameters": "value",
+      "result": "completion",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "command",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "invalidateExpressionFunctions",
+      "docs": "Re-evaluate uses of the named host functions. An empty list invalidates all functions.",
+      "requires": null,
+      "errors": [],
+      "opcode": 1040,
+      "receiver": "Map",
+      "input": {
+        "sequence": "string"
+      },
+      "output": "unit",
+      "member": "invalidateExpressionFunctions",
+      "detached": false,
+      "parameters": "value",
+      "result": "completion",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "command",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "setGeoJsonSourceData",
+      "docs": "Replace a source with UTF-8 GeoJSON bytes. Only the newest waiting update survives. Invalid data leaves the source unchanged. May report notFound.",
+      "requires": null,
+      "errors": [
+        "notFound"
+      ],
+      "opcode": 1041,
+      "receiver": "Map",
+      "input": "string",
+      "output": "unit",
+      "member": "setGeoJsonSourceData",
+      "detached": false,
+      "parameters": "value",
+      "result": "completion",
+      "jsonPayload": true,
+      "payload": "geojson",
+      "execution": "command",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "setGeoJsonSourceWire",
+      "docs": "Replace a source with `mln_wire::json` wire GeoJSON bytes. Only the newest waiting update survives. Invalid data leaves the source unchanged. May report notFound.",
+      "requires": null,
+      "errors": [
+        "notFound"
+      ],
+      "opcode": 1056,
+      "receiver": "Map",
+      "input": "string",
+      "output": "unit",
+      "member": "setGeoJsonSourceWire",
+      "detached": false,
+      "parameters": "value",
+      "result": "completion",
+      "jsonPayload": false,
+      "payload": "geojson",
+      "execution": "command",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "setGeoJsonSourceUrl",
+      "docs": "Load a GeoJSON source from a URL and cancel any waiting data update. May report notFound.",
+      "requires": null,
+      "errors": [
+        "notFound"
+      ],
+      "opcode": 1042,
+      "receiver": "Map",
+      "input": {
+        "named": "SourceUrl"
+      },
+      "output": "unit",
+      "member": "setGeoJsonSourceUrl",
+      "detached": false,
+      "parameters": "value",
+      "result": "completion",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "command",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "styleLayers",
+      "docs": "List the style layers from bottom to top. Omitted zoom limits are unbounded.",
+      "requires": null,
+      "errors": [],
+      "opcode": 1043,
+      "receiver": "Map",
+      "input": "unit",
+      "output": {
+        "sequence": {
+          "named": "StyleLayer"
+        }
+      },
+      "member": "styleLayers",
+      "detached": false,
+      "parameters": "none",
+      "result": "value",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "query",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "setStyleImage",
+      "docs": "Install or replace a premultiplied RGBA8 image. Rows are stride bytes apart. Pixel ratio defaults to one.",
+      "requires": null,
+      "errors": [],
+      "opcode": 1044,
+      "receiver": "Map",
+      "input": {
+        "named": "SetStyleImage"
+      },
+      "output": "unit",
+      "member": "setStyleImage",
+      "detached": false,
+      "parameters": "value",
+      "result": "completion",
+      "jsonPayload": false,
+      "payload": "pixels",
+      "execution": "command",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "setDynamicStyleImage",
+      "docs": "Register an initially transparent image. Replacing it discards its previous frame.",
+      "requires": null,
+      "errors": [],
+      "opcode": 1045,
+      "receiver": "Map",
+      "input": {
+        "named": "DynamicStyleImage"
+      },
+      "output": "unit",
+      "member": "setDynamicStyleImage",
+      "detached": false,
+      "parameters": "value",
+      "result": "completion",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "command",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "updateStyleImage",
+      "docs": "Publish premultiplied RGBA8 pixels for a matching dynamic image. Only the latest frame is drawn.",
+      "requires": null,
+      "errors": [],
+      "opcode": 1046,
+      "receiver": "Map",
+      "input": {
+        "named": "ImageFrame"
+      },
+      "output": "unit",
+      "member": "updateStyleImage",
+      "detached": false,
+      "parameters": "value",
+      "result": "completion",
+      "jsonPayload": false,
+      "payload": "pixels",
+      "execution": "command",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "styleImage",
+      "docs": "Read image metadata and tightly packed premultiplied RGBA8 pixels. Dynamic and missing images return no pixels.",
+      "requires": null,
+      "errors": [],
+      "opcode": 1047,
+      "receiver": "Map",
+      "input": "string",
+      "output": {
+        "optional": {
+          "named": "StyleImageInfo"
+        }
+      },
+      "member": "styleImage",
+      "detached": false,
+      "parameters": "value",
+      "result": "optionalBulk",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "query",
+      "replyPayload": "pixels",
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "setStyleSourceOptions",
+      "docs": "Update source settings atomically. Only GeoJSON supports synchronous tiling. May report notFound.",
+      "requires": null,
+      "errors": [
+        "notFound"
+      ],
+      "opcode": 1048,
+      "receiver": "Map",
+      "input": {
+        "named": "SourceOptions"
+      },
+      "output": "unit",
+      "member": "setStyleSourceOptions",
+      "detached": false,
+      "parameters": "value",
+      "result": "completion",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "command",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "updateImageSource",
+      "docs": "Update corners and optionally supply a URL or a premultiplied RGBA8 image. Pass empty pixels without an image. May report notFound.",
+      "requires": null,
+      "errors": [
+        "notFound"
+      ],
+      "opcode": 1049,
+      "receiver": "Map",
+      "input": {
+        "named": "ImageSourceUpdate"
+      },
+      "output": "unit",
+      "member": "updateImageSource",
+      "detached": false,
+      "parameters": "value",
+      "result": "completion",
+      "jsonPayload": false,
+      "payload": "pixels",
+      "execution": "command",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "updateVideoSource",
+      "docs": "Change video corners, playback or position. Omitted settings are preserved. Requires video support. May report notFound.",
+      "requires": null,
+      "errors": [
+        "notFound"
+      ],
+      "opcode": 1050,
+      "receiver": "Map",
+      "input": {
+        "named": "VideoSourceUpdate"
+      },
+      "output": "unit",
+      "member": "updateVideoSource",
+      "detached": false,
+      "parameters": "value",
+      "result": "completion",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "command",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "setFeatureState",
+      "docs": "Merge a JSON object into one feature's state. Removing its source or loading a style clears it.",
+      "requires": null,
+      "errors": [],
+      "opcode": 1051,
+      "receiver": "Map",
+      "input": {
+        "named": "SetFeatureState"
+      },
+      "output": "unit",
+      "member": "setFeatureState",
+      "detached": false,
+      "parameters": {
+        "positional": {
+          "required": 2
+        }
+      },
+      "result": "completion",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "command",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "featureState",
+      "docs": "Read one feature's state as a JSON object. Numeric IDs match their shortest decimal text.",
+      "requires": null,
+      "errors": [],
+      "opcode": 1052,
+      "receiver": "Map",
+      "input": {
+        "named": "FeatureSelector"
+      },
+      "output": "json",
+      "member": "featureState",
+      "detached": false,
+      "parameters": "value",
+      "result": "value",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "query",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "removeFeatureState",
+      "docs": "Remove one key, all keys when empty, or every feature in the source layer when the ID is omitted.",
+      "requires": null,
+      "errors": [],
+      "opcode": 1053,
+      "receiver": "Map",
+      "input": {
+        "named": "FeatureSelector"
+      },
+      "output": "unit",
+      "member": "removeFeatureState",
+      "detached": false,
+      "parameters": "value",
+      "result": "completion",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "command",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "invalidateSourceTiles",
+      "docs": "Invalidate selected plugin source tiles and reload those the map still needs. May report notFound.",
+      "requires": null,
+      "errors": [
+        "notFound"
+      ],
+      "opcode": 1054,
+      "receiver": "Map",
+      "input": {
+        "named": "InvalidateSourceTiles"
+      },
+      "output": "unit",
+      "member": "invalidateSourceTiles",
+      "detached": false,
+      "parameters": "value",
+      "result": "completion",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "command",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "updateDynamicImages",
+      "docs": "Publish all regions together. `GpuImageReleased` names the imported frame when all reads finish.",
+      "requires": null,
+      "errors": [],
+      "opcode": 1055,
+      "receiver": "Map",
+      "input": {
+        "named": "DynamicImages"
+      },
+      "output": "unit",
+      "member": "updateDynamicImages",
+      "detached": false,
+      "parameters": "value",
+      "result": "completion",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "operation",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "queryRenderedFeatures",
+      "docs": "Query the last rendered features in logical pixels, optionally limited to style layer IDs and a JSON filter.",
+      "requires": null,
+      "errors": [],
+      "opcode": 1281,
+      "receiver": "Map",
+      "input": {
+        "named": "RenderedQuery"
+      },
+      "output": {
+        "sequence": {
+          "named": "RenderedFeature"
+        }
+      },
+      "member": "queryRenderedFeatures",
+      "detached": false,
+      "parameters": "value",
+      "result": "value",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "query",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "querySourceFeatures",
+      "docs": "Read loaded GeoJSON or tile features. Layer IDs name source layers. A JSON filter narrows the results.",
+      "requires": null,
+      "errors": [],
+      "opcode": 1282,
+      "receiver": "Map",
+      "input": {
+        "named": "SourceQuery"
+      },
+      "output": {
+        "sequence": {
+          "named": "SourceFeature"
+        }
+      },
+      "member": "querySourceFeatures",
+      "detached": false,
+      "parameters": "value",
+      "result": "value",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "query",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "clusterFeatures",
+      "docs": "Read a cluster's direct children or a page of its leaves as a GeoJSON `FeatureCollection`. IDs belong to the current data.",
+      "requires": null,
+      "errors": [],
+      "opcode": 1283,
+      "receiver": "Map",
+      "input": {
+        "named": "ClusterQuery"
+      },
+      "output": "json",
+      "member": "clusterFeatures",
+      "detached": false,
+      "parameters": "value",
+      "result": "value",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "query",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    },
+    {
+      "name": "clusterExpansionZoom",
+      "docs": "Read the zoom where a cluster splits into multiple children.",
+      "requires": null,
+      "errors": [],
+      "opcode": 1284,
+      "receiver": "Map",
+      "input": {
+        "named": "Cluster"
+      },
+      "output": "u32",
+      "member": "clusterExpansionZoom",
+      "detached": false,
+      "parameters": "value",
+      "result": "value",
+      "jsonPayload": false,
+      "payload": null,
+      "execution": "query",
+      "replyPayload": null,
+      "immediate": null,
+      "consumes": null
+    }
+  ],
+  "owners": {
+    "AcquiredFrame": {
+      "platform": null,
+      "ready": false,
+      "release": null,
+      "subscriptions": []
+    },
+    "Expression": {
+      "platform": null,
+      "ready": false,
+      "release": null,
+      "subscriptions": []
+    },
+    "FramePacer": {
+      "platform": "apple",
+      "ready": false,
+      "release": null,
+      "subscriptions": []
+    },
+    "GestureRecognizer": {
+      "platform": null,
+      "ready": false,
+      "release": null,
+      "subscriptions": []
+    },
+    "GpuDevice": {
+      "platform": "all",
+      "ready": false,
+      "release": null,
+      "subscriptions": []
+    },
+    "GpuImage": {
+      "platform": "all",
+      "ready": false,
+      "release": null,
+      "subscriptions": []
+    },
+    "GpuTexture": {
+      "platform": null,
+      "ready": false,
+      "release": null,
+      "subscriptions": []
+    },
+    "Map": {
+      "platform": null,
+      "ready": true,
+      "release": "release",
+      "subscriptions": [
+        {
+          "kind": "transitionEnd",
+          "path": [
+            "map"
+          ]
+        }
+      ]
+    },
+    "Registry": {
+      "platform": null,
+      "ready": false,
+      "release": null,
+      "subscriptions": []
+    },
+    "RegistryBuilder": {
+      "platform": null,
+      "ready": false,
+      "release": null,
+      "subscriptions": []
+    },
+    "ResourceRequest": {
+      "platform": null,
+      "ready": false,
+      "release": null,
+      "subscriptions": []
+    },
+    "ResourceTransformRequest": {
+      "platform": null,
+      "ready": false,
+      "release": null,
+      "subscriptions": []
+    },
+    "Runtime": {
+      "platform": null,
+      "ready": false,
+      "release": "release",
+      "subscriptions": [
+        {
+          "kind": "runtimeEvents",
+          "path": [
+            "runtime"
+          ]
+        },
+        {
+          "kind": "transformRequest",
+          "path": [
+            "input",
+            "runtime"
+          ]
+        },
+        {
+          "kind": "resourceRequest",
+          "path": [
+            "input",
+            "runtime"
+          ]
+        }
+      ]
+    },
+    "TileRequest": {
+      "platform": null,
+      "ready": false,
+      "release": null,
+      "subscriptions": []
+    }
+  },
+  "eventMask": {
+    "all": "134217726",
+    "allMapEvents": "133824510",
+    "allRuntimeEvents": "393216",
+    "mapCameraDidChange": "8",
+    "mapCameraIsChanging": "4",
+    "mapCameraMotionChanged": "67108864",
+    "mapCameraNotch": "33554432",
+    "mapCameraWillChange": "2",
+    "mapGlyphsError": "2097152",
+    "mapGlyphsLoaded": "1048576",
+    "mapGlyphsRequested": "524288",
+    "mapIdle": "256",
+    "mapLoadingFailed": "128",
+    "mapLoadingFinished": "64",
+    "mapLoadingStarted": "32",
+    "mapRenderError": "512",
+    "mapRenderFrameFinished": "2048",
+    "mapRenderFrameStarted": "1024",
+    "mapRenderMapFinished": "8192",
+    "mapRenderMapStarted": "4096",
+    "mapSourceChanged": "65536",
+    "mapSpriteError": "16777216",
+    "mapSpriteLoaded": "8388608",
+    "mapSpriteRequested": "4194304",
+    "mapStyleImageMissing": "16384",
+    "mapStyleLoaded": "16",
+    "mapTileAction": "32768",
+    "none": "0",
+    "offlineRegionResponseError": "262144",
+    "offlineRegionStatusChanged": "131072"
+  },
+  "transport": {
+    "epoch": 0,
+    "statuses": {
+      "alreadyExists": -11,
+      "busy": -7,
+      "cancelled": -6,
+      "invalidArgument": -1,
+      "invalidState": -2,
+      "nativeError": -5,
+      "notFound": -10,
+      "ok": 0,
+      "targetLost": -8,
+      "unsupported": -4,
+      "wrongThread": -3
+    }
+  }
+}

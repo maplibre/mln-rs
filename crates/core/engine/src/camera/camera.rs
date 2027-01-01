@@ -139,8 +139,7 @@ pub struct AnimationOptions {
     pub transition_id: Option<u64>,
 }
 
-/// How a camera command ended, as the C API's
-/// `mln_camera_transition_outcome` reports it. A command that ended in more
+/// How a camera command ended. A command that ended in more
 /// than one way reports [`Cancelled`](Self::Cancelled) if any of it was
 /// cancelled, otherwise [`Closed`](Self::Closed) if any of it was closed,
 /// and otherwise [`Replaced`](Self::Replaced) if any of it was replaced.
@@ -240,8 +239,7 @@ pub enum GesturePhase {
     Cancel,
 }
 
-/// A change to the camera from where it is now, as a gesture makes it
-/// (the C API's `mln_camera_delta`).
+/// A change to the camera from where it is now, as a gesture makes it.
 ///
 /// The pan and the anchored change are separate camera commands, because an
 /// explicit center overrides an anchor; the anchored change reads the camera
@@ -291,8 +289,7 @@ pub enum CameraUpdateMode {
     Fly,
 }
 
-/// Moves the camera to absolute values, as the C API's
-/// `mln_camera_update` does: the counterpart of [`CameraDelta`] for
+/// Moves the camera to absolute values. The counterpart of [`CameraDelta`] for
 /// commands and gestures that know where the camera should go.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CameraUpdate {

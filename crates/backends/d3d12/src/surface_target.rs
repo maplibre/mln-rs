@@ -403,7 +403,7 @@ impl SurfaceTarget {
         };
         let drawn = gpu.begin_pass(&pass).and_then(|()| {
             let lent = gpu.lend(&mut |lent| {
-                if let Some(pass) = lent.downcast_ref::<CustomLayerPass>() {
+                if let Some(pass) = (lent as &dyn std::any::Any).downcast_ref::<CustomLayerPass>() {
                     overlay.draw(pass, size);
                 }
             });

@@ -38,3 +38,35 @@ pub struct CustomLayerPass {
     /// Samples per pixel of the pass's attachments (`1` when not multisampled).
     pub sample_count: u32,
 }
+
+use windows::core::Interface as _;
+
+impl mln_gfx::gpu::Commands for CustomLayerEncoder {
+    fn plugin_stage(&self, _: f64) -> Option<mln_plugin::LendStage<'_>> {
+        Some(mln_plugin::LendStage::BeforePasses {
+            backend: mln_plugin::RenderBackend::D3d12,
+            encoder: mln_plugin::LendEncoder::D3d12(mln_plugin::D3d12Encoder {
+                device: self.device.as_raw(),
+                command_list: self.command_list.as_raw(),
+            }),
+        })
+    }
+}
+
+impl mln_gfx::gpu::Commands for CustomLayerPass {
+    fn plugin_stage(&self, layer_depth: f64) -> Option<mln_plugin::LendStage<'_>> {
+        Some(mln_plugin::LendStage::Pass {
+            backend: mln_plugin::RenderBackend::D3d12,
+            pass: mln_plugin::LendPass::D3d12(mln_plugin::D3d12Pass {
+                device: self.device.as_raw(),
+                command_list: self.command_list.as_raw(),
+                render_target_view: self.render_target.ptr as u64,
+                color_format: self.color_format.0 as u32,
+                depth_stencil_view: self.depth_stencil.map_or(0, |v| v.ptr as u64),
+                depth_stencil_format: self.depth_stencil_format.0 as u32,
+                sample_count: self.sample_count,
+            }),
+            layer_depth,
+        })
+    }
+}

@@ -5,7 +5,7 @@
 //! extension members (`org.maplibre.mlnrs.plugin:clip-layers`, `org.maplibre.mlnrs.plugin:clip-mode`),
 //! and its [`mln_plugin::FeatureTransform`] to any [`PluginRegistrar`] (either
 //! in-process `mln_engine::RegistryBuilder` or C Plugin ABI
-//! `mln_plugin_c::PluginRegistrar`).
+//! `mln_plugin_guest::PluginRegistrar`).
 
 #![forbid(unsafe_code)]
 #![warn(clippy::unwrap_used, clippy::expect_used, clippy::panic)]

@@ -202,6 +202,11 @@ impl Members {
         self.parsed(name)?.downcast_ref()
     }
 
+    /// Parsed entries of one type, in member name order.
+    pub fn values<T: 'static>(&self) -> impl Iterator<Item = (&str, &T)> {
+        self.0.iter().filter_map(|entry| Some((entry.name.as_ref(), entry.parsed.as_deref()?.downcast_ref()?)))
+    }
+
     /// The type-erased parsed value of the member `name`, if it is set.
     #[must_use]
     pub fn parsed(&self, name: &str) -> Option<&(dyn Any + Send + Sync)> {

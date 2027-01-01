@@ -205,8 +205,11 @@ run_windows = "cargo doc --no-deps --workspace {{ usage.args | default(value=[])
 # Needs libclang, which bindgen loads at run time (LIBCLANG_PATH names its
 # directory if it isn't found).
 [tasks."generate:c-abi"]
-description = "Regenerate the C library's bindings (ffi/c/src/generated) and the C plugin adapter's (ffi/plugin-c/src/sys/generated.rs) from its headers"
-run = "cargo run -q -p mln-rs-c-abi-gen"
+description = "Regenerate the application schema, C client and Rust bindings for the C and plugin headers"
+run = [
+  "cargo run -q -p mln-rs-binding-compiler",
+  "cargo run -q -p mln-rs-c-abi-gen",
+]
 
 [tasks."generate:spirv"]
 description = "Compile Vulkan GLSL with glslc, spirv-opt, and spirv-val"

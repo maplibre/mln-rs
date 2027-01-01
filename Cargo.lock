@@ -2474,10 +2474,10 @@ dependencies = [
  "mln-rs-mtl",
  "mln-rs-ngon",
  "mln-rs-plugin",
- "mln-rs-plugin-abi",
- "mln-rs-plugin-c",
+ "mln-rs-plugin-guest",
  "mln-rs-projections",
  "mln-rs-regex",
+ "mln-rs-rpc",
  "mln-rs-style",
  "mln-rs-vulkan",
  "mln-rs-wgpu",
@@ -2529,6 +2529,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "mln-rs-binding-compiler"
+version = "0.0.28"
+dependencies = [
+ "heck",
+ "mln-rs-rpc",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "mln-rs-builtins"
 version = "0.0.28"
 dependencies = [
@@ -2575,36 +2585,8 @@ dependencies = [
 name = "mln-rs-c"
 version = "0.0.28"
 dependencies = [
- "approx",
- "geo-types",
- "glam",
- "js-sys",
- "libc",
- "libloading 0.9.1",
- "mln-rs-builtins",
- "mln-rs-d3d12",
- "mln-rs-engine",
- "mln-rs-gfx",
- "mln-rs-gl",
- "mln-rs-mtl",
- "mln-rs-plugin",
- "mln-rs-plugin-abi",
+ "mln-rs-rpc",
  "mln-rs-runtime",
- "mln-rs-style",
- "mln-rs-vulkan",
- "mln-rs-webgpu",
- "mln-rs-wire",
- "objc2 0.6.5",
- "parking_lot",
- "raw-window-handle",
- "thiserror 2.0.24",
- "tracing",
- "tracing-log",
- "wasm-bindgen",
- "web-sys",
- "windows",
- "windows-sys 0.61.2",
- "winit",
 ]
 
 [[package]]
@@ -2612,9 +2594,13 @@ name = "mln-rs-c-abi-gen"
 version = "0.0.28"
 dependencies = [
  "bindgen",
+ "heck",
+ "mln-rs-binding-compiler",
+ "mln-rs-rpc",
  "prettyplease",
  "proc-macro2",
  "quote",
+ "serde_json",
  "syn 3.0.14",
 ]
 
@@ -2668,6 +2654,7 @@ dependencies = [
  "mln-rs-builtins",
  "mln-rs-engine",
  "mln-rs-gfx",
+ "mln-rs-plugin",
  "parking_lot",
  "tempfile",
  "tracing",
@@ -2854,6 +2841,7 @@ dependencies = [
  "foldhash 0.2.0",
  "js-sys",
  "libloading 0.9.1",
+ "mln-rs-plugin",
  "ohos-window-sys",
  "parking_lot",
  "raw-window-handle",
@@ -2878,6 +2866,7 @@ dependencies = [
  "mln-rs-builtins",
  "mln-rs-engine",
  "mln-rs-gfx",
+ "mln-rs-plugin",
  "ohos-sys-opaque-types",
  "ohos-window-sys",
  "parking_lot",
@@ -2968,6 +2957,7 @@ dependencies = [
  "mln-rs-builtins",
  "mln-rs-engine",
  "mln-rs-gfx",
+ "mln-rs-plugin",
  "objc2 0.6.5",
  "objc2-core-foundation",
  "objc2-core-video",
@@ -3022,16 +3012,12 @@ dependencies = [
 [[package]]
 name = "mln-rs-plugin"
 version = "0.0.28"
-
-[[package]]
-name = "mln-rs-plugin-abi"
-version = "0.0.28"
 dependencies = [
  "mln-rs-wire",
 ]
 
 [[package]]
-name = "mln-rs-plugin-c"
+name = "mln-rs-plugin-guest"
 version = "0.0.28"
 dependencies = [
  "approx",
@@ -3045,9 +3031,9 @@ dependencies = [
  "mln-rs-location-puck",
  "mln-rs-ngon",
  "mln-rs-plugin",
- "mln-rs-plugin-abi",
  "mln-rs-projections",
  "mln-rs-render-test",
+ "mln-rs-rpc",
  "mln-rs-space",
  "mln-rs-style",
  "mln-rs-vector-sprites",
@@ -3065,6 +3051,26 @@ dependencies = [
  "mln-rs-plugin",
  "mln-rs-render-test",
  "mln-rs-style",
+]
+
+[[package]]
+name = "mln-rs-python"
+version = "0.0.28"
+dependencies = [
+ "mln-rs-binding-compiler",
+ "mln-rs-rpc",
+ "mln-rs-runtime",
+ "pyo3",
+ "pyo3-build-config",
+]
+
+[[package]]
+name = "mln-rs-python-gen"
+version = "0.0.28"
+dependencies = [
+ "heck",
+ "mln-rs-binding-compiler",
+ "serde_json",
 ]
 
 [[package]]
@@ -3103,6 +3109,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "mln-rs-rpc"
+version = "0.0.28"
+dependencies = [
+ "mln-rs-plugin",
+ "mln-rs-wire",
+ "serde",
+]
+
+[[package]]
 name = "mln-rs-runtime"
 version = "0.0.28"
 dependencies = [
@@ -3114,18 +3129,23 @@ dependencies = [
  "js-sys",
  "khronos-egl",
  "libc",
+ "libloading 0.9.1",
  "mln-rs-builtins",
  "mln-rs-d3d12",
  "mln-rs-engine",
  "mln-rs-gfx",
  "mln-rs-gl",
  "mln-rs-mtl",
+ "mln-rs-plugin",
+ "mln-rs-rpc",
  "mln-rs-runtime",
  "mln-rs-style",
  "mln-rs-vulkan",
+ "mln-rs-webgpu",
  "mln-rs-wgpu",
  "mln-rs-wire",
  "naga",
+ "objc2 0.6.5",
  "objc2-core-foundation",
  "objc2-core-video",
  "objc2-foundation 0.3.2",
@@ -3133,11 +3153,16 @@ dependencies = [
  "ohos-window-sys",
  "parking_lot",
  "pollster",
+ "raw-window-handle",
+ "thiserror 2.0.24",
  "tracing",
+ "tracing-log",
  "wasm-bindgen",
  "wasm-bindgen-futures",
+ "web-sys",
  "wgpu",
  "windows",
+ "windows-sys 0.61.2",
  "winit",
 ]
 
@@ -3233,6 +3258,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "mln-rs-typescript-gen"
+version = "0.0.28"
+dependencies = [
+ "mln-rs-binding-compiler",
+ "serde_json",
+]
+
+[[package]]
 name = "mln-rs-vector-sprites"
 version = "0.0.28"
 dependencies = [
@@ -3256,11 +3289,24 @@ dependencies = [
  "mln-rs-engine",
  "mln-rs-gfx",
  "mln-rs-glsl",
+ "mln-rs-plugin",
  "parking_lot",
  "spirv",
  "tempfile",
  "tracing",
  "windows",
+]
+
+[[package]]
+name = "mln-rs-wasm"
+version = "0.0.28"
+dependencies = [
+ "js-sys",
+ "mln-rs-binding-compiler",
+ "mln-rs-rpc",
+ "mln-rs-runtime",
+ "tracing",
+ "wasm-bindgen",
 ]
 
 [[package]]
@@ -3344,6 +3390,14 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.14",
+]
+
+[[package]]
+name = "mln-rs-zig-gen"
+version = "0.0.28"
+dependencies = [
+ "heck",
+ "mln-rs-binding-compiler",
 ]
 
 [[package]]
@@ -4437,6 +4491,63 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "26c301690eb006f320690710c034b16ae9951e083276b5c0adc6dce26be3d1ae"
 
 [[package]]
+name = "pyo3"
+version = "0.30.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "229ca13b8a15bb0d1487b81ab975bfcd97513416499a8312011b6036e42e0de4"
+dependencies = [
+ "libc",
+ "once_cell",
+ "portable-atomic",
+ "pyo3-build-config",
+ "pyo3-ffi",
+ "pyo3-macros",
+]
+
+[[package]]
+name = "pyo3-build-config"
+version = "0.30.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "70130e2b6dd1ee589a8788026a429561ca5c40fa7a2fa7914c2282eddae24700"
+dependencies = [
+ "target-lexicon",
+]
+
+[[package]]
+name = "pyo3-ffi"
+version = "0.30.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5e7ff73c555c286d212d4ce7e5fbda845a973c4f61bd5f160f5f2c3c2a04d1c4"
+dependencies = [
+ "libc",
+ "pyo3-build-config",
+]
+
+[[package]]
+name = "pyo3-macros"
+version = "0.30.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c46d2e5862c7bb8207e3b639f713dda3c499933444784154c11d013c5a691b60"
+dependencies = [
+ "proc-macro2",
+ "pyo3-macros-backend",
+ "quote",
+ "syn 3.0.14",
+]
+
+[[package]]
+name = "pyo3-macros-backend"
+version = "0.30.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "38b89f066f2ae72a2aef52d1537ca2fcd104440ebfadee06e97aa90738a25b9b"
+dependencies = [
+ "heck",
+ "proc-macro2",
+ "quote",
+ "syn 3.0.14",
+]
+
+[[package]]
 name = "quick-error"
 version = "1.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5360,6 +5471,12 @@ name = "tap"
 version = "1.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "55937e1799185b12863d447f42597ed69d9928686b8d88a1df17376a097d8369"
+
+[[package]]
+name = "target-lexicon"
+version = "0.13.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8c447be3a2abfa84b2d91680c56600bd6b2873866de27b36ec911be705e291da"
 
 [[package]]
 name = "target-tuple"

@@ -15,212 +15,34 @@ static const char inline_style_json[] =
   "{\"version\":8,\"sources\":{},\"layers\":[]}";
 
 static void pass_through_provider(
-  void* user_data, const mln_resource_request_info* request,
-  mln_resource_request handle
+  void* user_data, const mln_view_notice* notice, mln_buffer_view bulk
 ) {
+  (void)bulk;
+  uint64_t handle;
+  if (!mln_test_resource(notice, &handle)) return;
   (void)user_data;
-  (void)request;
   mln_test_request_pass_through(handle);
 }
 
-static void count_runtime_callback_release(void* user_data) {
-  atomic_fetch_add((atomic_int*)user_data, 1);
-  mln_test_pulse();
-}
-
-static void ignore_cancel(void* user_data, mln_resource_request handle) {
-  (void)user_data;
-  (void)handle;
-}
-
-static mln_resource_request_cancel_handler cancel_handler(
-  mln_resource_request_cancel_callback callback, void* user_data,
-  mln_user_data_release release_user_data
-) {
-  return (mln_resource_request_cancel_handler){
-    .size = sizeof(mln_resource_request_cancel_handler),
-    .callback = callback,
-    .user_data = user_data,
-    .release_user_data = release_user_data,
-  };
-}
-
-static mln_status submit_provider(
-  void* context, const void* descriptor, mln_diagnostic* diagnostic
-) {
-  mln_test_completion completion = mln_test_completion_default(0);
-  const mln_status status = mln_runtime_set_resource_provider(
-    *(const mln_runtime*)context, descriptor, &completion.descriptor, diagnostic
-  );
-  if (status == MLN_STATUS_OK) {
-    (void)mln_test_completion_finish(&completion);
-  } else {
-    mln_test_completion_reject(&completion);
-  }
-  mln_test_completion_destroy(&completion);
-  return status;
-}
-
-static void provider_with_zero_size(void* descriptor) {
-  ((mln_resource_provider*)descriptor)->size = 0;
-}
-
-static void provider_without_callback(void* descriptor) {
-  ((mln_resource_provider*)descriptor)->callback = NULL;
-}
-
-static const mln_test_validation_case provider_cases[] = {
-  {"a well-formed provider", NULL, MLN_STATUS_OK, NULL},
-  {"a zero size", provider_with_zero_size, MLN_STATUS_INVALID_ARGUMENT, "size"},
-  {"a null callback", provider_without_callback, MLN_STATUS_INVALID_ARGUMENT,
-   "callback"},
-};
-
-static void resource_provider_registration_validates_its_descriptor(void) {
-  mln_runtime runtime = mln_test_create_runtime();
-  const mln_resource_provider provider = {
-    .size = sizeof(mln_resource_provider),
-    .callback = pass_through_provider,
-  };
-  mln_test_run_validation_table(
-    provider_cases, sizeof(provider_cases) / sizeof(provider_cases[0]),
-    &provider, sizeof(provider), submit_provider, &runtime
-  );
-  MLN_TEST_INVALID(mln_test_set_resource_provider(MLN_HANDLE_NULL, NULL));
-  mln_test_destroy_runtime(runtime);
-}
-
-static void resource_provider_registration_releases_owned_state(void) {
-  atomic_int release_count;
-  atomic_init(&release_count, 0);
-  const mln_resource_provider provider = {
-    .size = sizeof(mln_resource_provider),
-    .callback = pass_through_provider,
-    .user_data = &release_count,
-    .release_user_data = count_runtime_callback_release,
-  };
-
-  mln_completion rejected = mln_test_discard_completion();
-  MLN_TEST_INVALID(mln_runtime_set_resource_provider(
-    MLN_HANDLE_NULL, &provider, &rejected, NULL
-  ));
-  TEST_ASSERT_EQUAL_INT(0, atomic_load(&release_count));
-
-  mln_runtime runtime = mln_test_create_runtime();
-  MLN_TEST_OK(mln_test_set_resource_provider(runtime, &provider));
-  TEST_ASSERT_EQUAL_INT(0, atomic_load(&release_count));
-  MLN_TEST_OK(mln_test_set_resource_provider(runtime, &provider));
-  TEST_ASSERT_EQUAL_INT(1, atomic_load(&release_count));
-  MLN_TEST_OK(mln_test_set_resource_provider(runtime, NULL));
-  TEST_ASSERT_EQUAL_INT(2, atomic_load(&release_count));
-  MLN_TEST_OK(mln_test_set_resource_provider(runtime, &provider));
-  mln_test_destroy_runtime(runtime);
-  TEST_ASSERT_EQUAL_INT(3, atomic_load(&release_count));
-}
-
 static void custom_provider_request_handles_reject_raw_null_handles(void) {
-  mln_handle_dispose(MLN_HANDLE_NULL, NULL);
-  MLN_TEST_INVALID(mln_resource_request_complete(
-    MLN_HANDLE_NULL,
-    &(mln_resource_response){
-      .size = sizeof(mln_resource_response),
-      .status = MLN_RESOURCE_RESPONSE_STATUS_PASS_THROUGH
-    },
-    NULL
-  ));
-  const mln_resource_response response =
-    mln_test_text_response(inline_style_json);
-  bool cancelled = false;
-  MLN_TEST_INVALID(
-    mln_resource_request_is_cancelled(MLN_HANDLE_NULL, &cancelled, NULL)
-  );
-  MLN_TEST_INVALID(
-    mln_resource_request_complete(MLN_HANDLE_NULL, &response, NULL)
-  );
-  const mln_resource_request_cancel_handler handler =
-    cancel_handler(ignore_cancel, NULL, NULL);
-  MLN_TEST_INVALID(mln_resource_request_set_cancel_callback(
-    MLN_HANDLE_NULL, &handler, &cancelled, NULL
-  ));
-}
-
-typedef struct provider_request_probe {
-  atomic_bool entered;
-} provider_request_probe;
-
-typedef struct cross_thread_provider_submission {
-  mln_runtime runtime;
-  mln_resource_provider provider;
-  mln_status status;
-  mln_test_completion completion;
-} cross_thread_provider_submission;
-
-static void submit_provider_from_thread(void* user_data) {
-  cross_thread_provider_submission* submission = user_data;
-  submission->status = mln_runtime_set_resource_provider(
-    submission->runtime, &submission->provider,
-    &submission->completion.descriptor, NULL
-  );
-}
-
-static void recording_resource_provider(
-  void* user_data, const mln_resource_request_info* request,
-  mln_resource_request handle
-) {
-  (void)request;
-  provider_request_probe* probe = user_data;
-  mln_test_flag_set(&probe->entered);
-  // Releasing the request unanswered fails it, which keeps it off the network.
-  mln_handle_dispose(handle, NULL);
-}
-
-static void resource_provider_command_copies_cross_thread_descriptor(void) {
-  provider_request_probe probe = {0};
-  mln_runtime runtime = mln_test_create_runtime();
-  cross_thread_provider_submission submission = {
-    .runtime = runtime,
-    .provider =
-      {
-        .size = sizeof(mln_resource_provider),
-        .callback = recording_resource_provider,
-        .user_data = &probe,
-      },
-    .status = MLN_STATUS_NATIVE_ERROR,
-    .completion = mln_test_completion_default(0),
-  };
-  mln_test_thread* thread =
-    mln_test_thread_start(submit_provider_from_thread, &submission);
-  TEST_ASSERT_NOT_NULL(thread);
-  mln_test_thread_join(thread);
-  MLN_TEST_OK(submission.status);
-
-  // The accepted command owns the descriptor shape, not this binding storage.
-  submission.provider.callback = NULL;
-  submission.provider.user_data = NULL;
-  MLN_TEST_OK(mln_test_completion_finish(&submission.completion));
-  mln_test_completion_destroy(&submission.completion);
-
-  mln_map map = mln_test_create_map(runtime);
-  MLN_TEST_OK(mln_test_map_set_style_url(map, "custom://copied.json"));
-  char message[512];
-  TEST_ASSERT_TRUE(
-    mln_test_await_loading_failure(runtime, map, message, sizeof(message))
-  );
-  TEST_ASSERT_TRUE(atomic_load(&probe.entered));
-  TEST_ASSERT_NOT_NULL(strstr(message, "released without a response"));
-  mln_test_destroy_map(map);
-  mln_test_destroy_runtime(runtime);
+  bool cancelled;
+  const mln_test_response response = mln_test_text_response(inline_style_json);
+  MLN_TEST_INVALID(mln_test_request_pass_through(0));
+  MLN_TEST_INVALID(mln_test_request_cancelled(0, &cancelled));
+  MLN_TEST_INVALID(mln_test_request_answer(0, &response));
 }
 
 typedef struct dropped_request_probe {
-  _Atomic mln_resource_request handle;
+  mln_test_host host;
+  _Atomic uint64_t handle;
 } dropped_request_probe;
 
 static void claim_resource_request(
-  void* user_data, const mln_resource_request_info* request,
-  mln_resource_request handle
+  void* user_data, const mln_view_notice* notice, mln_buffer_view bulk
 ) {
-  (void)request;
+  (void)bulk;
+  uint64_t handle;
+  if (!mln_test_resource(notice, &handle)) return;
   dropped_request_probe* probe = user_data;
   atomic_store(&probe->handle, handle);
   mln_test_pulse();
@@ -234,12 +56,7 @@ static bool dropped_request_claimed(void* context) {
 static mln_map start_claimed_request(
   mln_runtime runtime, dropped_request_probe* probe
 ) {
-  const mln_resource_provider provider = {
-    .size = sizeof(mln_resource_provider),
-    .callback = claim_resource_request,
-    .user_data = probe,
-  };
-  MLN_TEST_OK(mln_test_set_resource_provider(runtime, &provider));
+  mln_test_serve(runtime, &probe->host, claim_resource_request, probe);
   mln_map map = mln_test_create_map(runtime);
   MLN_TEST_OK(
     mln_test_map_set_style_url(map, "custom://dropped-request-style.json")
@@ -263,24 +80,23 @@ static void releasing_a_claimed_request_without_a_response_fails_it(void) {
   TEST_ASSERT_NOT_NULL(strstr(message, "released without a response"));
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
+  mln_test_host_close(&probe.host);
 }
 
-static const mln_resource_response invalid_etag_response = {
-  .size = sizeof(mln_resource_response),
-  .status = MLN_RESOURCE_RESPONSE_STATUS_OK,
-  .etag = MLN_BUFFER_LITERAL("before\0after"),
+static const mln_test_response invalid_etag_response = {
+  .metadata.outcome.kind = MLN_RESOURCE_OUTCOME_DATA,
+  .metadata.etag = MLN_BUFFER_LITERAL("before\0after"),
 };
 
 // Answers its request inline with a response that native refuses.
 static void refuse_inline(
-  void* user_data, const mln_resource_request_info* request,
-  mln_resource_request handle
+  void* user_data, const mln_view_notice* notice, mln_buffer_view bulk
 ) {
-  (void)request;
+  (void)bulk;
+  uint64_t handle;
+  if (!mln_test_resource(notice, &handle)) return;
   atomic_int* status = user_data;
-  atomic_store(
-    status, mln_resource_request_complete(handle, &invalid_etag_response, NULL)
-  );
+  atomic_store(status, mln_test_request_answer(handle, &invalid_etag_response));
 }
 
 // An answer that native refuses ends the request as a release does, inside
@@ -290,27 +106,18 @@ static void a_refused_answer_fails_its_request(void) {
   for (int inline_answer = 0; inline_answer < 2; ++inline_answer) {
     mln_runtime runtime = mln_test_create_runtime();
     mln_map map = MLN_HANDLE_NULL;
+    dropped_request_probe probe = {0};
     if (inline_answer) {
       atomic_store(&inline_status, MLN_STATUS_OK);
-      const mln_resource_provider provider = {
-        .size = sizeof(mln_resource_provider),
-        .callback = refuse_inline,
-        .user_data = &inline_status,
-      };
-      MLN_TEST_OK(mln_test_set_resource_provider(runtime, &provider));
+      mln_test_serve(runtime, &probe.host, refuse_inline, &inline_status);
       map = mln_test_create_map(runtime);
       MLN_TEST_OK(mln_test_map_set_style_url(map, "custom://refused.json"));
     } else {
-      dropped_request_probe probe = {0};
       map = start_claimed_request(runtime, &probe);
-      const mln_resource_request handle = atomic_load(&probe.handle);
-      MLN_TEST_INVALID(
-        mln_resource_request_complete(handle, &invalid_etag_response, NULL)
-      );
+      const uint64_t handle = atomic_load(&probe.handle);
+      MLN_TEST_INVALID(mln_test_request_answer(handle, &invalid_etag_response));
       bool cancelled = false;
-      MLN_TEST_INVALID_STATE(
-        mln_resource_request_is_cancelled(handle, &cancelled, NULL)
-      );
+      MLN_TEST_INVALID_STATE(mln_test_request_cancelled(handle, &cancelled));
     }
     char message[512];
     TEST_ASSERT_TRUE(
@@ -320,6 +127,7 @@ static void a_refused_answer_fails_its_request(void) {
     if (inline_answer) MLN_TEST_INVALID(atomic_load(&inline_status));
     mln_test_destroy_map(map);
     mln_test_destroy_runtime(runtime);
+    mln_test_host_close(&probe.host);
   }
 }
 
@@ -328,43 +136,31 @@ static atomic_int completed_handle_reuse = MLN_STATUS_OK;
 // Completes its request inline, then tries to answer it again through the
 // consumed handle.
 static void complete_inline(
-  void* user_data, const mln_resource_request_info* request,
-  mln_resource_request handle
+  void* user_data, const mln_view_notice* notice, mln_buffer_view bulk
 ) {
+  (void)bulk;
+  uint64_t handle;
+  if (!mln_test_resource(notice, &handle)) return;
   (void)user_data;
-  (void)request;
-  const mln_resource_response response =
-    mln_test_text_response(inline_style_json);
-  if (mln_resource_request_complete(handle, &response, NULL) != MLN_STATUS_OK) {
+  const mln_test_response response = mln_test_text_response(inline_style_json);
+  if (mln_test_request_answer(handle, &response) != MLN_STATUS_OK) {
     return;
   }
-  atomic_store(
-    &completed_handle_reuse,
-    mln_resource_request_complete(
-      handle,
-      &(mln_resource_response){
-        .size = sizeof(mln_resource_response),
-        .status = MLN_RESOURCE_RESPONSE_STATUS_PASS_THROUGH
-      },
-      NULL
-    )
-  );
+  atomic_store(&completed_handle_reuse, mln_test_request_pass_through(handle));
 }
 
 static void a_request_completed_inside_its_callback_consumes_its_handle(void) {
   atomic_store(&completed_handle_reuse, MLN_STATUS_OK);
   mln_runtime runtime = mln_test_create_runtime();
-  const mln_resource_provider provider = {
-    .size = sizeof(mln_resource_provider),
-    .callback = complete_inline,
-  };
-  MLN_TEST_OK(mln_test_set_resource_provider(runtime, &provider));
+  mln_test_host host;
+  mln_test_serve(runtime, &host, complete_inline, NULL);
   mln_map map = mln_test_create_map(runtime);
   MLN_TEST_OK(mln_test_map_set_style_url(map, "custom://completed.json"));
   TEST_ASSERT_TRUE(mln_test_await_style_loaded(runtime, map));
   MLN_TEST_INVALID_STATE(atomic_load(&completed_handle_reuse));
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
+  mln_test_host_close(&host);
 }
 
 // A resource request is not a child of its runtime.
@@ -372,16 +168,11 @@ static void a_released_request_does_not_hold_its_runtime_open(void) {
   dropped_request_probe probe = {0};
   // The case releases both handles itself, so it creates them untracked.
   mln_runtime runtime = MLN_HANDLE_NULL;
-  mln_runtime_options options = {.size = sizeof(mln_runtime_options)};
-  MLN_TEST_OK(mln_runtime_create(&options, &runtime, MLN_TEST_DIAGNOSTIC));
-  const mln_resource_provider provider = {
-    .size = sizeof(mln_resource_provider),
-    .callback = claim_resource_request,
-    .user_data = &probe,
-  };
-  MLN_TEST_OK(mln_test_set_resource_provider(runtime, &provider));
+  mln_msg_create_runtime options = {0};
+  MLN_TEST_OK(mln_test_open_runtime(options, &runtime, MLN_TEST_DIAGNOSTIC));
+  mln_test_serve(runtime, &probe.host, claim_resource_request, &probe);
   mln_map map = MLN_HANDLE_NULL;
-  const mln_map_create_options map_options = mln_test_map_options();
+  const mln_msg_create_map map_options = mln_test_map_options();
   MLN_TEST_OK(mln_test_map_create_status(runtime, &map_options, &map));
   MLN_TEST_OK(
     mln_test_map_set_style_url(map, "custom://dropped-request-style.json")
@@ -399,21 +190,22 @@ static void a_released_request_does_not_hold_its_runtime_open(void) {
 
   // The failure goes to the parked worker's queue.
   mln_handle_dispose(atomic_load(&probe.handle), NULL);
-  mln_test_completion map_release = mln_test_completion_default(0);
-  const mln_status map_status =
-    mln_map_release(map, &map_release.descriptor, MLN_TEST_DIAGNOSTIC);
-  mln_test_completion runtime_release = mln_test_completion_default(0);
-  const mln_status runtime_status = mln_runtime_release(
-    runtime, &runtime_release.descriptor, MLN_TEST_DIAGNOSTIC
+  mln_test_rpc map_release;
+  const mln_status map_status = mln_test_map_start_release(map, &map_release);
+  mln_test_rpc runtime_release = mln_test_rpc_open();
+  const mln_status runtime_status = mln_rpc_release_runtime(
+    &runtime_release.client, runtime, runtime_release.mailbox, 1,
+    MLN_TEST_DIAGNOSTIC
   );
   mln_test_gate_release(&gate);
 
   MLN_TEST_OK_MESSAGE(map_status, mln_test_last_error());
   MLN_TEST_OK_MESSAGE(runtime_status, mln_test_last_error());
-  MLN_TEST_OK(mln_test_completion_finish(&map_release));
-  MLN_TEST_OK(mln_test_completion_finish(&runtime_release));
-  mln_test_completion_destroy(&map_release);
-  mln_test_completion_destroy(&runtime_release);
+  MLN_TEST_OK(mln_test_rpc_finish(&map_release));
+  mln_test_rpc_wait(&runtime_release);
+  MLN_TEST_OK(runtime_release.reply.status);
+  mln_test_rpc_close(&runtime_release);
+  mln_test_host_close(&probe.host);
 }
 
 static void a_held_request_does_not_hold_its_runtime_open(void) {
@@ -422,8 +214,9 @@ static void a_held_request_does_not_hold_its_runtime_open(void) {
   mln_map map = start_claimed_request(runtime, &probe);
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
+  mln_test_host_close(&probe.host);
 
-  const mln_resource_request handle = atomic_load(&probe.handle);
+  const uint64_t handle = atomic_load(&probe.handle);
   mln_handle_dispose(handle, NULL);
 }
 
@@ -437,7 +230,7 @@ static void unsupported_style_url_scheme_names_scheme_and_url(void) {
   );
   TEST_ASSERT_NOT_NULL(strstr(message, unsupported_scheme_style_url));
   TEST_ASSERT_NOT_NULL(strstr(message, "\"jar\""));
-  TEST_ASSERT_NOT_NULL(strstr(message, "mln_runtime_set_resource_provider"));
+  TEST_ASSERT_NOT_NULL(strstr(message, "set_resource_provider"));
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
 }
@@ -463,11 +256,8 @@ static void unsupported_style_url_diagnostic_redacts_credentials(void) {
 
 static void unsupported_style_url_names_declining_provider(void) {
   mln_runtime runtime = mln_test_create_runtime();
-  const mln_resource_provider provider = {
-    .size = sizeof(mln_resource_provider),
-    .callback = pass_through_provider,
-  };
-  MLN_TEST_OK(mln_test_set_resource_provider(runtime, &provider));
+  mln_test_host host;
+  mln_test_serve(runtime, &host, pass_through_provider, NULL);
   mln_map map = mln_test_create_map(runtime);
   MLN_TEST_OK(mln_test_map_set_style_url(map, unsupported_scheme_style_url));
   char message[512];
@@ -479,224 +269,9 @@ static void unsupported_style_url_names_declining_provider(void) {
   TEST_ASSERT_NULL(strstr(message, "register a resource provider"));
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
+  mln_test_host_close(&host);
 }
 
-typedef struct cancel_probe {
-  atomic_bool provider_entered;
-  atomic_int cancel_count;
-  atomic_int release_count;
-  atomic_bool released_before_cancel;
-  atomic_bool release_inside_callback;
-  atomic_bool skip_register;
-  atomic_int register_status;
-  atomic_bool register_reported_cancelled;
-  atomic_bool rejected_invalid_handlers;
-  _Atomic mln_resource_request handle;
-} cancel_probe;
-
-static void count_cancel(void* user_data, mln_resource_request handle) {
-  cancel_probe* probe = user_data;
-  if (atomic_load(&probe->release_count) != 0) {
-    mln_test_flag_set(&probe->released_before_cancel);
-  }
-  if (handle == atomic_load(&probe->handle)) {
-    atomic_fetch_add(&probe->cancel_count, 1);
-  }
-  if (atomic_load(&probe->release_inside_callback)) {
-    mln_handle_dispose(handle, NULL);
-  }
-  mln_test_pulse();
-}
-
-static void count_cancel_release(void* user_data) {
-  cancel_probe* probe = user_data;
-  atomic_fetch_add(&probe->release_count, 1);
-  mln_test_pulse();
-}
-
-static bool rejects_invalid_cancel_handlers(
-  mln_resource_request handle, cancel_probe* probe
-) {
-  mln_resource_request_cancel_handler undersized =
-    cancel_handler(count_cancel, probe, count_cancel_release);
-  undersized.size -= 1;
-  const mln_resource_request_cancel_handler without_callback =
-    cancel_handler(NULL, probe, count_cancel_release);
-  const mln_resource_request_cancel_handler* const handlers[] = {
-    NULL, &undersized, &without_callback
-  };
-  for (size_t index = 0; index < sizeof(handlers) / sizeof(*handlers);
-       ++index) {
-    bool cancelled = false;
-    if (
-      mln_resource_request_set_cancel_callback(
-        handle, handlers[index], &cancelled, NULL
-      ) != MLN_STATUS_INVALID_ARGUMENT
-    ) {
-      return false;
-    }
-  }
-  return true;
-}
-
-static void cancel_probe_resource_provider(
-  void* user_data, const mln_resource_request_info* request,
-  mln_resource_request handle
-) {
-  (void)request;
-  cancel_probe* probe = user_data;
-  atomic_store(&probe->handle, handle);
-  if (!atomic_load(&probe->skip_register)) {
-    atomic_store(
-      &probe->rejected_invalid_handlers,
-      rejects_invalid_cancel_handlers(handle, probe)
-    );
-    bool cancelled = true;
-    const mln_resource_request_cancel_handler handler =
-      cancel_handler(count_cancel, probe, count_cancel_release);
-    atomic_store(
-      &probe->register_status, mln_resource_request_set_cancel_callback(
-                                 handle, &handler, &cancelled, NULL
-                               )
-    );
-    atomic_store(&probe->register_reported_cancelled, cancelled);
-  }
-  mln_test_flag_set(&probe->provider_entered);
-}
-
-static mln_map start_cancel_probe_request(
-  mln_runtime runtime, cancel_probe* probe
-) {
-  const mln_resource_provider provider = {
-    .size = sizeof(mln_resource_provider),
-    .callback = cancel_probe_resource_provider,
-    .user_data = probe,
-  };
-  MLN_TEST_OK(mln_test_set_resource_provider(runtime, &provider));
-  mln_map map = mln_test_create_map(runtime);
-  MLN_TEST_OK(mln_test_map_set_style_url(map, "custom://cancel-style.json"));
-  TEST_ASSERT_TRUE(mln_test_wait_for_flag(&probe->provider_entered));
-  if (!atomic_load(&probe->skip_register)) {
-    TEST_ASSERT_TRUE(atomic_load(&probe->rejected_invalid_handlers));
-    MLN_TEST_OK(atomic_load(&probe->register_status));
-    TEST_ASSERT_FALSE(atomic_load(&probe->register_reported_cancelled));
-  }
-  return map;
-}
-
-// Destroying the map discards its pending style request, and MapLibre then
-// cancels the handled request.
-static void cancel_callback_runs_when_map_discards_request(void) {
-  cancel_probe probe = {0};
-  mln_runtime runtime = mln_test_create_runtime();
-  mln_map map = start_cancel_probe_request(runtime, &probe);
-  TEST_ASSERT_EQUAL_INT(0, atomic_load(&probe.cancel_count));
-
-  mln_test_destroy_map(map);
-  TEST_ASSERT_TRUE(mln_test_wait_for_count(&probe.cancel_count, 1));
-  const mln_resource_request handle = atomic_load(&probe.handle);
-  // The context retires as the callback returns, before the request does.
-  TEST_ASSERT_TRUE(mln_test_wait_for_count(&probe.release_count, 1));
-  TEST_ASSERT_FALSE(atomic_load(&probe.released_before_cancel));
-
-  bool cancelled = false;
-  MLN_TEST_OK(mln_resource_request_is_cancelled(handle, &cancelled, NULL));
-  TEST_ASSERT_TRUE(cancelled);
-
-  cancelled = false;
-  const mln_resource_request_cancel_handler unreleased =
-    cancel_handler(count_cancel, &probe, NULL);
-  MLN_TEST_STATUS(
-    MLN_STATUS_INVALID_STATE, mln_resource_request_set_cancel_callback(
-                                handle, &unreleased, &cancelled, NULL
-                              )
-  );
-  TEST_ASSERT_FALSE(cancelled);
-  TEST_ASSERT_EQUAL_INT(1, atomic_load(&probe.cancel_count));
-
-  // An answer to a cancelled request fails and still ends the handle.
-  const mln_resource_response response =
-    mln_test_text_response(inline_style_json);
-  MLN_TEST_INVALID_STATE(
-    mln_resource_request_complete(handle, &response, NULL)
-  );
-  MLN_TEST_INVALID_STATE(
-    mln_resource_request_is_cancelled(handle, &cancelled, NULL)
-  );
-  TEST_ASSERT_EQUAL_INT(1, atomic_load(&probe.cancel_count));
-  TEST_ASSERT_EQUAL_INT(1, atomic_load(&probe.release_count));
-  mln_test_destroy_runtime(runtime);
-}
-
-// A registration that arrives after cancellation stores nothing and reports
-// the cancellation through out_cancelled instead of invoking the callback.
-typedef struct cancelled_poll {
-  mln_resource_request handle;
-  bool cancelled;
-  mln_status status;
-} cancelled_poll;
-
-// Cancellation lands on a MapLibre thread with no callback registered to
-// report it, so the wait re-checks the request's cancelled state.
-static bool request_reports_cancelled(void* context) {
-  cancelled_poll* poll = context;
-  poll->status =
-    mln_resource_request_is_cancelled(poll->handle, &poll->cancelled, NULL);
-  return poll->status != MLN_STATUS_OK || poll->cancelled;
-}
-
-static void late_cancel_callback_registration_reports_cancelled(void) {
-  cancel_probe probe = {0};
-  mln_test_flag_set(&probe.skip_register);
-  mln_runtime runtime = mln_test_create_runtime();
-  mln_map map = start_cancel_probe_request(runtime, &probe);
-  mln_test_destroy_map(map);
-  const mln_resource_request handle = atomic_load(&probe.handle);
-
-  cancelled_poll poll = {.handle = handle, .status = MLN_STATUS_OK};
-  TEST_ASSERT_TRUE(mln_test_await(
-    request_reports_cancelled, &poll, mln_test_deadline_default(),
-    "the request to report cancelled"
-  ));
-  MLN_TEST_OK(poll.status);
-  TEST_ASSERT_TRUE(poll.cancelled);
-
-  bool cancelled = false;
-  const mln_resource_request_cancel_handler handler =
-    cancel_handler(count_cancel, &probe, count_cancel_release);
-  MLN_TEST_OK(
-    mln_resource_request_set_cancel_callback(handle, &handler, &cancelled, NULL)
-  );
-  TEST_ASSERT_TRUE(cancelled);
-  TEST_ASSERT_EQUAL_INT(0, atomic_load(&probe.cancel_count));
-
-  // A registration the C API did not keep leaves user_data with the caller.
-  mln_handle_dispose(handle, NULL);
-  TEST_ASSERT_EQUAL_INT(0, atomic_load(&probe.cancel_count));
-  TEST_ASSERT_EQUAL_INT(0, atomic_load(&probe.release_count));
-  mln_test_destroy_runtime(runtime);
-}
-
-static void cancel_callback_may_release_the_request(void) {
-  cancel_probe probe = {0};
-  mln_test_flag_set(&probe.release_inside_callback);
-  mln_runtime runtime = mln_test_create_runtime();
-  mln_map map = start_cancel_probe_request(runtime, &probe);
-
-  mln_test_destroy_map(map);
-  TEST_ASSERT_TRUE(mln_test_wait_for_count(&probe.release_count, 1));
-  const mln_resource_request handle = atomic_load(&probe.handle);
-  bool cancelled = false;
-  const mln_resource_request_cancel_handler unreleased =
-    cancel_handler(count_cancel, &probe, NULL);
-  MLN_TEST_INVALID_STATE(mln_resource_request_set_cancel_callback(
-    handle, &unreleased, &cancelled, NULL
-  ));
-  TEST_ASSERT_EQUAL_INT(1, atomic_load(&probe.cancel_count));
-  mln_test_destroy_runtime(runtime);
-}
-
-// The archive is unanswered, so nothing past the header is asked for.
 static void a_pmtiles_request_carries_its_byte_range(void) {
   static const char style_url[] = "custom://pmtiles/style.json";
   static const char archive_url[] = "custom://pmtiles/archive.pmtiles";
@@ -707,9 +282,9 @@ static void a_pmtiles_request_carries_its_byte_range(void) {
   static const mln_test_provided_resource resources[] = {
     {.url = style_url,
      .response = {
-       .status = MLN_RESOURCE_RESPONSE_STATUS_OK,
-       .bytes = (const uint8_t*)style_json,
-       .byte_count = sizeof(style_json) - 1,
+       .metadata.outcome.kind = MLN_RESOURCE_OUTCOME_DATA,
+       .body.data = (const uint8_t*)style_json,
+       .body.size = sizeof(style_json) - 1,
      }},
   };
   mln_test_provider* provider = mln_test_provider_create(resources, 1);
@@ -724,16 +299,18 @@ static void a_pmtiles_request_carries_its_byte_range(void) {
   const mln_test_provider_request* style =
     mln_test_provider_request_at(provider, style_url, 0);
   TEST_ASSERT_NOT_NULL(style);
-  TEST_ASSERT_EQUAL_UINT32(MLN_RESOURCE_KIND_STYLE, style->kind);
-  TEST_ASSERT_BITS_LOW(MLN_RESOURCE_REQUEST_RANGE, style->fields);
+  TEST_ASSERT_EQUAL_UINT32(MLN_RESOURCE_TYPE_STYLE, style->kind);
+  TEST_ASSERT_FALSE(style->range.present);
 
   const mln_test_provider_request* archive =
     mln_test_provider_request_at(provider, archive_url, 0);
   TEST_ASSERT_NOT_NULL(archive);
-  TEST_ASSERT_EQUAL_UINT32(MLN_RESOURCE_KIND_SOURCE, archive->kind);
-  TEST_ASSERT_BITS_HIGH(MLN_RESOURCE_REQUEST_RANGE, archive->fields);
-  TEST_ASSERT_EQUAL_UINT64(0, archive->range.start);
-  TEST_ASSERT_GREATER_THAN_UINT64(archive->range.start, archive->range.end);
+  TEST_ASSERT_EQUAL_UINT32(MLN_RESOURCE_TYPE_SOURCE, archive->kind);
+  TEST_ASSERT_TRUE(archive->range.present);
+  TEST_ASSERT_EQUAL_UINT64(0, archive->range.value.start);
+  TEST_ASSERT_GREATER_THAN_UINT64(
+    archive->range.value.start, archive->range.value.end
+  );
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
   mln_test_provider_destroy(provider);
@@ -750,24 +327,28 @@ static const char tile_url[] = "custom://tiles/0/0/0.pbf";
 
 typedef struct tile_answer_case {
   const char* label;
-  mln_resource_response response;
+  mln_test_response response;
   // Whether the still image completes. A tile error fails it; a tile that
   // does not exist, or has no content, renders as an empty tile.
   bool renders;
 } tile_answer_case;
 
 static const tile_answer_case tile_answer_cases[] = {
-  {"an empty tile", {.status = MLN_RESOURCE_RESPONSE_STATUS_OK}, true},
-  {"no content", {.status = MLN_RESOURCE_RESPONSE_STATUS_NO_CONTENT}, true},
+  {"an empty tile", {.metadata.outcome.kind = MLN_RESOURCE_OUTCOME_DATA}, true},
+  {"no content",
+   {.metadata.outcome.kind = MLN_RESOURCE_OUTCOME_NO_CONTENT},
+   true},
   {"not found",
-   {.status = MLN_RESOURCE_RESPONSE_STATUS_ERROR,
-    .error_reason = MLN_RESOURCE_ERROR_REASON_NOT_FOUND,
-    .error_message = MLN_BUFFER_LITERAL("tile not found")},
+   {.metadata.outcome.kind = MLN_RESOURCE_OUTCOME_FAIL,
+    .metadata.outcome.data.fail_value.reason = MLN_RESOURCE_FAILURE_NOT_FOUND,
+    .metadata.outcome.data.fail_value.message =
+      MLN_BUFFER_LITERAL("tile not found")},
    true},
   {"a server error",
-   {.status = MLN_RESOURCE_RESPONSE_STATUS_ERROR,
-    .error_reason = MLN_RESOURCE_ERROR_REASON_SERVER,
-    .error_message = MLN_BUFFER_LITERAL("tile server error")},
+   {.metadata.outcome.kind = MLN_RESOURCE_OUTCOME_FAIL,
+    .metadata.outcome.data.fail_value.reason = MLN_RESOURCE_FAILURE_SERVER,
+    .metadata.outcome.data.fail_value.message =
+      MLN_BUFFER_LITERAL("tile server error")},
    false},
 };
 
@@ -782,10 +363,10 @@ static void a_tile_answer_decides_whether_the_map_renders(void) {
     mln_test_provider* provider = mln_test_provider_create(resources, 1);
     mln_runtime runtime = mln_test_create_runtime();
     mln_test_provider_install(runtime, provider);
-    mln_map_create_options options = mln_test_map_options();
+    mln_msg_create_map options = mln_test_map_options();
     options.initial_extent =
-      (mln_logical_extent){.width = 64, .height = 64, .scale_factor = 1.0};
-    options.map_mode = MLN_MAP_MODE_STATIC;
+      (mln_msg_logical_extent){.width = 64, .height = 64, .scale_factor = 1.0};
+    options.map_mode = MLN_WIRE_MAP_MODE_STATIC;
     mln_map map = mln_test_create_map_with_options(runtime, &options);
     mln_test_load_style_and_wait(map, MLN_BUFFER_LITERAL(tiled_style_json));
     mln_test_render_fixture fixture = {0};
@@ -815,28 +396,21 @@ static void a_style_error_reaches_the_loading_failure(void) {
     {.url = "custom://described.json",
      .response =
        {
-         .status = MLN_RESOURCE_RESPONSE_STATUS_ERROR,
-         .error_reason = MLN_RESOURCE_ERROR_REASON_SERVER,
-         .error_message = MLN_BUFFER_LITERAL("the style server is down"),
+         .metadata.outcome.kind = MLN_RESOURCE_OUTCOME_FAIL,
+         .metadata.outcome.data.fail_value.reason = MLN_RESOURCE_FAILURE_SERVER,
+         .metadata.outcome.data.fail_value.message =
+           MLN_BUFFER_LITERAL("the style server is down"),
        }},
     {.url = "custom://undescribed.json",
-     .response =
-       {
-         .status = MLN_RESOURCE_RESPONSE_STATUS_ERROR,
-         .error_reason = MLN_RESOURCE_ERROR_REASON_NOT_FOUND,
-       }},
-    {.url = "custom://unknown-field.json",
      .response = {
-       .fields = UINT32_C(1) << 31,
-       .status = MLN_RESOURCE_RESPONSE_STATUS_OK,
-       .bytes = (const uint8_t*)tiled_style_json,
-       .byte_count = sizeof(tiled_style_json) - 1,
+       .metadata.outcome.kind = MLN_RESOURCE_OUTCOME_FAIL,
+       .metadata.outcome.data.fail_value.reason =
+         MLN_RESOURCE_FAILURE_NOT_FOUND,
      }},
   };
   static const char* const expected[] = {
     "loading style failed: the style server is down",
     "loading style failed: resource provider failed",
-    "loading style failed: mln_resource_response.fields contains unknown bits",
   };
   const size_t count = sizeof(resources) / sizeof(resources[0]);
   mln_test_provider* provider = mln_test_provider_create(resources, count);
@@ -870,17 +444,15 @@ static const char cached_style_url[] = "custom://cached-style.json";
 static const int64_t style_modified_unix_ms = 1700000000000;
 static const int64_t style_expired_unix_ms = 1700000060000;
 
-static mln_resource_response cacheable_style(bool must_revalidate) {
-  return (mln_resource_response){
-    .size = sizeof(mln_resource_response),
-    .fields = MLN_RESOURCE_RESPONSE_MODIFIED | MLN_RESOURCE_RESPONSE_EXPIRES,
-    .status = MLN_RESOURCE_RESPONSE_STATUS_OK,
-    .bytes = (const uint8_t*)inline_style_json,
-    .byte_count = sizeof(inline_style_json) - 1,
-    .must_revalidate = must_revalidate,
-    .modified_unix_ms = style_modified_unix_ms,
-    .expires_unix_ms = style_expired_unix_ms,
-    .etag = MLN_BUFFER_LITERAL("\"v1\""),
+static mln_test_response cacheable_style(bool must_revalidate) {
+  return (mln_test_response){
+    .metadata.outcome.kind = MLN_RESOURCE_OUTCOME_DATA,
+    .body.data = (const uint8_t*)inline_style_json,
+    .body.size = sizeof(inline_style_json) - 1,
+    .metadata.must_revalidate = must_revalidate,
+    .metadata.modified_unix_ms = {true, style_modified_unix_ms},
+    .metadata.expires_unix_ms = {true, style_expired_unix_ms},
+    .metadata.etag = MLN_BUFFER_LITERAL("\"v1\""),
   };
 }
 
@@ -890,16 +462,13 @@ static void expect_revalidation_of_cached_style(
   TEST_ASSERT_NOT_NULL(request);
   TEST_ASSERT_TRUE(request->has_prior_etag);
   TEST_ASSERT_EQUAL_STRING("\"v1\"", request->prior_etag);
-  TEST_ASSERT_TRUE(request->text_terminated);
-  TEST_ASSERT_BITS_HIGH(
-    MLN_RESOURCE_REQUEST_PRIOR_MODIFIED | MLN_RESOURCE_REQUEST_PRIOR_EXPIRES,
-    request->fields
+  TEST_ASSERT_TRUE(request->prior_modified_unix_ms.present);
+  TEST_ASSERT_TRUE(request->prior_expires_unix_ms.present);
+  TEST_ASSERT_EQUAL_INT64(
+    style_modified_unix_ms, request->prior_modified_unix_ms.value
   );
   TEST_ASSERT_EQUAL_INT64(
-    style_modified_unix_ms, request->prior_modified_unix_ms
-  );
-  TEST_ASSERT_EQUAL_INT64(
-    style_expired_unix_ms, request->prior_expires_unix_ms
+    style_expired_unix_ms, request->prior_expires_unix_ms.value
   );
   TEST_ASSERT_EQUAL_size_t(
     carries_prior_data ? sizeof(inline_style_json) - 1 : 0,
@@ -915,7 +484,7 @@ static void a_not_modified_answer_delivers_the_cached_style(void) {
      .response = cacheable_style(true),
      .has_later_response = true,
      .later_response = {
-       .status = MLN_RESOURCE_RESPONSE_STATUS_NOT_MODIFIED,
+       .metadata.outcome.kind = MLN_RESOURCE_OUTCOME_NOT_MODIFIED,
      }},
   };
   mln_test_provider* provider = mln_test_provider_create(resources, 1);
@@ -927,8 +496,7 @@ static void a_not_modified_answer_delivers_the_cached_style(void) {
   TEST_ASSERT_NOT_NULL(initial);
   // An absent entity tag is empty lent text.
   TEST_ASSERT_FALSE(initial->has_prior_etag);
-  TEST_ASSERT_TRUE(initial->text_terminated);
-  TEST_ASSERT_BITS_LOW(MLN_RESOURCE_REQUEST_PRIOR_MODIFIED, initial->fields);
+  TEST_ASSERT_FALSE(initial->prior_modified_unix_ms.present);
   TEST_ASSERT_EQUAL_size_t(0, initial->prior_data_size);
 
   mln_map second = load_style(runtime, cached_style_url);
@@ -961,13 +529,10 @@ static void a_usable_cached_style_loads_before_the_provider_answers(void) {
   const mln_test_provider_request* revalidation =
     mln_test_provider_request_at(provider, cached_style_url, 1);
   expect_revalidation_of_cached_style(revalidation, false);
-  const mln_resource_response not_modified = {
-    .size = sizeof(mln_resource_response),
-    .status = MLN_RESOURCE_RESPONSE_STATUS_NOT_MODIFIED,
+  const mln_test_response not_modified = {
+    .metadata.outcome.kind = MLN_RESOURCE_OUTCOME_NOT_MODIFIED,
   };
-  MLN_TEST_OK(
-    mln_resource_request_complete(revalidation->handle, &not_modified, NULL)
-  );
+  MLN_TEST_OK(mln_test_request_answer(revalidation->handle, &not_modified));
   mln_test_destroy_map(map);
   mln_test_destroy_map(first);
   mln_test_destroy_runtime(runtime);
@@ -976,21 +541,13 @@ static void a_usable_cached_style_loads_before_the_provider_answers(void) {
 
 #if MLN_TEST_PLATFORM_HTTP
 static void hand_back_inline(
-  void* user_data, const mln_resource_request_info* request,
-  mln_resource_request handle
+  void* user_data, const mln_view_notice* notice, mln_buffer_view bulk
 ) {
-  (void)request;
+  (void)bulk;
+  uint64_t handle;
+  if (!mln_test_resource(notice, &handle)) return;
   atomic_int* status = user_data;
-  atomic_store(
-    status, mln_resource_request_complete(
-              handle,
-              &(mln_resource_response){
-                .size = sizeof(mln_resource_response),
-                .status = MLN_RESOURCE_RESPONSE_STATUS_PASS_THROUGH
-              },
-              NULL
-            )
-  );
+  atomic_store(status, mln_test_request_pass_through(handle));
 }
 
 static void a_callback_request_can_pass_through_inline_or_later(void) {
@@ -1015,12 +572,11 @@ static void a_callback_request_can_pass_through_inline_or_later(void) {
     atomic_store(&probe.handle, MLN_HANDLE_NULL);
     static atomic_int status;
     atomic_store(&status, MLN_STATUS_NATIVE_ERROR);
-    const mln_resource_provider provider = {
-      .size = sizeof(mln_resource_provider),
-      .callback = mode == 0 ? hand_back_inline : claim_resource_request,
-      .user_data = mode == 0 ? (void*)&status : (void*)&probe,
-    };
-    MLN_TEST_OK(mln_test_set_resource_provider(runtime, &provider));
+    mln_test_serve(
+      runtime, &probe.host,
+      mode == 0 ? hand_back_inline : claim_resource_request,
+      mode == 0 ? (void*)&status : (void*)&probe
+    );
     mln_map map = mln_test_create_map(runtime);
     MLN_TEST_OK(mln_test_map_set_style_url(map, url));
     if (mode == 1) {
@@ -1028,17 +584,12 @@ static void a_callback_request_can_pass_through_inline_or_later(void) {
         dropped_request_claimed, &probe, mln_test_deadline_default(),
         "the provider to claim the request"
       ));
-      const mln_resource_request handle = atomic_load(&probe.handle);
-      MLN_TEST_OK(mln_resource_request_complete(
-        handle,
-        &(mln_resource_response){
-          .size = sizeof(mln_resource_response),
-          .status = MLN_RESOURCE_RESPONSE_STATUS_PASS_THROUGH
-        },
-        NULL
-      ));
+      const uint64_t handle = atomic_load(&probe.handle);
+      MLN_TEST_OK(mln_test_request_pass_through(handle));
     }
     TEST_ASSERT_TRUE(mln_test_await_style_loaded(runtime, map));
+    mln_test_clear_provider(runtime);
+    mln_test_host_close(&probe.host);
     if (mode == 0) MLN_TEST_STATUS(MLN_STATUS_OK, atomic_load(&status));
     mln_test_destroy_map(map);
   }
@@ -1057,10 +608,7 @@ MLN_TEST_GROUP {
 #if MLN_TEST_PLATFORM_HTTP
   RUN_TEST(a_callback_request_can_pass_through_inline_or_later);
 #endif
-  RUN_TEST(resource_provider_registration_validates_its_descriptor);
-  RUN_TEST(resource_provider_registration_releases_owned_state);
   RUN_TEST(custom_provider_request_handles_reject_raw_null_handles);
-  RUN_TEST(resource_provider_command_copies_cross_thread_descriptor);
   RUN_TEST(releasing_a_claimed_request_without_a_response_fails_it);
   RUN_TEST(a_refused_answer_fails_its_request);
   RUN_TEST(a_request_completed_inside_its_callback_consumes_its_handle);
@@ -1069,9 +617,6 @@ MLN_TEST_GROUP {
   RUN_TEST(unsupported_style_url_scheme_names_scheme_and_url);
   RUN_TEST(unsupported_style_url_diagnostic_redacts_credentials);
   RUN_TEST(unsupported_style_url_names_declining_provider);
-  RUN_TEST(cancel_callback_runs_when_map_discards_request);
-  RUN_TEST(late_cancel_callback_registration_reports_cancelled);
-  RUN_TEST(cancel_callback_may_release_the_request);
   RUN_TEST(a_pmtiles_request_carries_its_byte_range);
   RUN_TEST(a_tile_answer_decides_whether_the_map_renders);
   RUN_TEST(a_style_error_reaches_the_loading_failure);

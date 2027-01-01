@@ -33,18 +33,16 @@ package(mln-rs-vulkan)
 threads-required = "num-test-threads"
 
 # Multi-layer shared-target ANGLE/Metal readbacks, offscreen-target readbacks
-# through the C API, IOSurface exported-ring teardown, and abandon-at-exit Metal
-# sessions trigger
+# through the host service and IOSurface exported-ring teardown trigger
 # kIOGPUCommandBufferCallbackErrorHang on Apple's paravirtualized macOS VM GPU
 # when run concurrently with other GPU tests.
 [[profile.default.overrides]]
 platform = 'cfg(target_os = "macos")'
 filter = """
 test(=backend::shared_targets::layers_of_several_types_drawn_into_a_target_and_read_back_draw_as_on_the_map)
-| (package(mln-rs-c) & (
-    test(=binding_support::tests::a_finalized_acquired_frame_is_discarded_before_or_after_its_session)
-    | test(=binding_support::tests::abandon_at_exit_keeps_a_rendered_sessions_graphics)
-    | test(=render_session::tests::an_offscreen_target_renders_reads_back_and_detaches)
+| (package(mln-rs-runtime) & (
+    test(=host::finalizer::tests::a_finalized_acquired_frame_is_discarded_before_or_after_its_map)
+    | test(=host::render_session::tests::an_offscreen_target_renders_reads_back_and_detaches)
 ))
 """
 threads-required = "num-test-threads"
@@ -68,7 +66,7 @@ test-group = "platform-video-decoders"
 # `mln-rs-runtime`'s `actor` tests (which draw nothing) and `mln-rs::integration`'s backend-agnostic
 # tests (keeping only `backend::`). CI's backend jobs (`mise run ci:test --backend-only <backend>`)
 # narrow this further to the selected backend's crate (tools/ci/backend-filter.sh), so each backend
-# job does not re-run unrelated GPU backend crates or `mln-rs-c`'s backend-independent unit tests;
+# job does not re-run unrelated GPU backend crates or backend-independent host tests;
 # a target's backend jobs (`mise run ci:target --backend-only`) apply the same filter to the target
 # profile. The render suites through the worker codec don't depend on the backend.
 [profile.backend]
@@ -77,7 +75,8 @@ default-filter = """
     package(mln-rs-render-test) | (binary_id(mln-rs::integration) & test(/^backend::/))
     | (binary_id(mln-rs-runtime::integration) & not test(/^actor::/))
     | test(=render_tests)
-    | package(mln-rs-c) | package(mln-rs-gl) | package(mln-rs-vulkan) | package(mln-rs-mtl)
+    | (package(mln-rs-runtime) & test(/^host::/))
+    | package(mln-rs-gl) | package(mln-rs-vulkan) | package(mln-rs-mtl)
     | package(mln-rs-d3d12) | package(mln-rs-wgpu)
 ) & not test(/(^|::)render_tests_through_the_codec$/)
 """
@@ -118,7 +117,7 @@ priority = 100
 # once the emulator image has a fix.
 [[profile.target.overrides]]
 platform = 'cfg(target_env = "ohos")'
-filter = "package(mln-rs-c) & test(=render_target::tests::an_ohos_window_target_holds_its_window_and_presents_on_each_backend)"
+filter = "package(mln-rs-runtime) & test(=host::render_target::tests::an_ohos_window_target_holds_its_window_and_presents_on_each_backend)"
 retries = 2
 
 # AWS Device Farm's phones (tools/device-farm), with a JUnit report among the

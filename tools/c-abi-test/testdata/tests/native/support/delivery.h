@@ -132,12 +132,6 @@ static inline size_t mln_test_count_calls(char kind, void* user_data) {
   return total;
 }
 
-static inline void mln_test_record_completion(
-  void* user_data, const mln_completion_result* result
-) {
-  mln_test_record_call('c', user_data, result->status, result->generation);
-}
-
 static inline void mln_test_record_release(void* user_data) {
   mln_test_record_call('r', user_data, MLN_STATUS_OK, 0);
 }
@@ -172,17 +166,6 @@ static inline void mln_test_dispatch_until_calls(
     "the queue did not run the calls"
   );
   MLN_TEST_OK(wait.failure);
-}
-
-static inline mln_completion mln_test_queue_completion(
-  mln_delivery_queue queue, void* user_data
-) {
-  return (mln_completion){
-    .size = sizeof(mln_completion),
-    .callback = mln_test_record_completion,
-    .user_data = user_data,
-    .queue = queue,
-  };
 }
 
 // Disposal consumes a handle before it returns, so a disposed map answers as

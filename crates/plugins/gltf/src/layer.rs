@@ -74,7 +74,7 @@ const GLTF_PROPERTIES: &[PropertyDesc<'static>] = &[
 ///
 /// Register it on an in-process registry with
 /// `RegistryBuilder::add_layer_plugin(GltfPlugin::new())` or over the C Plugin
-/// ABI with `mln_plugin_c::RegistryBuilder::register_layer(GltfPlugin::new())`.
+/// ABI with `mln_plugin_guest::PluginRegistrar::register_layer(GltfPlugin::new())`.
 #[derive(Debug, Default)]
 pub struct GltfPlugin {
     programs: Option<GltfPrograms>,
@@ -509,14 +509,7 @@ impl LayerPlugin for GltfPlugin {
         // Pass 1: collect (resource_idx, feature_idx, points) so features
         // sharing a `.glb` URL can be grouped contiguously for GPU instancing.
         let mut entries: Vec<(u32, usize, Vec<PointI16>)> = Vec::new();
-        for feature_idx in 0..cx.feature_count() {
-            let info = cx.load_feature(feature_idx)?;
-            if info.feature_type != FeatureType::Point {
-                continue;
-            }
-            let Some(resource_idx) = cx.eval_draw_resource(0, LAYOUT_MODEL_URL, true)? else {
-                continue;
-            };
+        cx.for_each_draw_feature(0, LAYOUT_MODEL_URL, FeatureType::Point, |feature_idx, resource_idx, info, cx| {
             let mut points = Vec::new();
             for ring_idx in 0..info.ring_count {
                 let Some(ring) = cx.feature_ring(ring_idx) else {
@@ -531,7 +524,8 @@ impl LayerPlugin for GltfPlugin {
             if !points.is_empty() {
                 entries.push((resource_idx, feature_idx, points));
             }
-        }
+            Ok(())
+        })?;
 
         if entries.is_empty() {
             return Ok(());
@@ -566,12 +560,10 @@ impl LayerPlugin for GltfPlugin {
         let mut instances: Vec<ModelInstance> = Vec::new();
         let mut groups: Vec<ResourceGroup> = Vec::new();
         for (resource_idx, feature_idx, placed) in entries {
-            cx.load_feature(feature_idx)?;
             let first_instance = instances.len() as u32;
             let count = placed.len() as u32;
             instances.extend(placed);
-            cx.populate_binders(instances.len())?;
-            cx.index_current_feature()?;
+            cx.bind_feature(feature_idx, instances.len())?;
             if let Some(last) = groups.last_mut()
                 && last.resource_idx == resource_idx
             {

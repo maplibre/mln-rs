@@ -1,0 +1,77 @@
+{
+  "depthStencilFormatFlag": {
+    "depth24Stencil8": 1,
+    "depth32FloatStencil8": 2
+  },
+  "gpuExportKind": {
+    "androidHardwareBuffer": 3,
+    "dmaBuf": 2,
+    "dxgiSharedHandle": 4,
+    "ioSurface": 1,
+    "none": 0,
+    "opaqueFd": 5
+  },
+  "gpuExportKindFlag": {
+    "androidHardwareBuffer": 4,
+    "dmaBuf": 2,
+    "dxgiSharedHandle": 8,
+    "ioSurface": 1,
+    "opaqueFd": 16
+  },
+  "gpuSyncKind": {
+    "cpuComplete": 0,
+    "d3d12Fence": 6,
+    "metalSharedEvent": 5,
+    "openGlFence": 1,
+    "queueOrder": 2,
+    "syncFd": 4,
+    "vulkanTimelineSemaphore": 3
+  },
+  "gpuSyncKindFlag": {
+    "cpuComplete": 1,
+    "d3d12Fence": 64,
+    "metalSharedEvent": 32,
+    "openGlFence": 2,
+    "queueOrder": 4,
+    "syncFd": 16,
+    "vulkanTimelineSemaphore": 8
+  },
+  "openGlContextProviderFlag": {
+    "egl": 2,
+    "webGl": 4,
+    "wgl": 1
+  },
+  "renderBackend": {
+    "d3d12": 5,
+    "metal": 1,
+    "openGl": 3,
+    "vulkan": 2,
+    "webGpu": 4
+  },
+  "renderBackendFlag": {
+    "d3d12": 16,
+    "metal": 1,
+    "openGl": 4,
+    "vulkan": 2,
+    "webGpu": 8
+  },
+  "renderTargetKindFlag": {
+    "androidWindow": 32,
+    "d3d12BorrowedTextures": 131072,
+    "d3d12Composition": 262144,
+    "exportedRing": 32768,
+    "metalBorrowedTextures": 2048,
+    "metalLayer": 2,
+    "offscreen": 1,
+    "ohosWindow": 64,
+    "openGlBorrowedTextures": 8192,
+    "openGlSurface": 1024,
+    "vulkanBorrowedTextures": 4096,
+    "vulkanSurface": 512,
+    "waylandSurface": 16,
+    "webCanvas": 65536,
+    "webGlBorrowedTextures": 524288,
+    "win32Window": 4,
+    "xlibWindow": 8
+  }
+}

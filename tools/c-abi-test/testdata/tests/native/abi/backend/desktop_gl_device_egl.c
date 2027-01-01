@@ -70,12 +70,12 @@ static mln_test_render_fixture attach_offscreen_session(
   };
   options.driver = fixture.driver;
   fixture.map = map;
-  mln_test_completion attach = mln_test_completion_default(0);
-  MLN_TEST_OK(mln_map_attach_target(
-    map, &descriptor, device, &options, &attach.descriptor, MLN_TEST_DIAGNOSTIC
+  mln_test_rpc attach = mln_test_rpc_open();
+  MLN_TEST_OK(mln_test_attach_target(
+    map, &descriptor, device, &options, &attach, MLN_TEST_DIAGNOSTIC
   ));
-  MLN_TEST_OK(mln_test_render_fixture_finish_operation(&fixture, &attach));
-  mln_test_completion_destroy(&attach);
+  MLN_TEST_OK(mln_test_render_rpc_wait(&fixture, &attach));
+  mln_test_rpc_close(&attach);
   return fixture;
 }
 
@@ -98,17 +98,17 @@ static void renders_a_still_image(bool single_context) {
   static const uint8_t background[4] = {0xff, 0xff, 0xff, 0xff};
   mln_gpu_device device = create_desktop_gl_device(single_context);
   mln_runtime runtime = mln_test_create_runtime();
-  mln_map_create_options map_options = mln_test_map_options();
-  map_options.initial_extent = (mln_logical_extent){
+  mln_msg_create_map map_options = mln_test_map_options();
+  map_options.initial_extent = (mln_msg_logical_extent){
     .width = extent, .height = extent, .scale_factor = 1.0
   };
-  map_options.map_mode = MLN_MAP_MODE_STATIC;
+  map_options.map_mode = MLN_WIRE_MAP_MODE_STATIC;
   mln_map map = mln_test_create_map_with_options(runtime, &map_options);
   mln_test_load_style_and_wait(map, MLN_BUFFER_LITERAL(fill_style_json));
   mln_test_render_fixture fixture = attach_offscreen_session(map, device);
 
   MLN_TEST_OK(mln_test_render_still_image(&fixture, map));
-  mln_texture_image_info info = {0};
+  mln_msg_pixel_layout info = {0};
   MLN_TEST_OK(mln_test_render_read_back(&fixture, &info, pixels, pixel_bytes));
   TEST_ASSERT_EQUAL_UINT32(extent, info.width);
   TEST_ASSERT_EQUAL_UINT32(extent, info.height);

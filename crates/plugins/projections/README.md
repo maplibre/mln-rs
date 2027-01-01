@@ -14,7 +14,7 @@ for [mln-rs](https://crates.io/crates/mln-rs), written solely against
   `DistanceMetric::Planar` and configurable `meters_per_unit`.
 
 Register them on an in-process `RegistryBuilder` (native or Wasm) or over the C
-Plugin ABI (`mln_plugin_c::RegistryBuilder`):
+Plugin ABI (`mln_plugin_guest::PluginRegistrar`):
 
 ```rust,ignore
 builder.add_projection_plugin(mln_projections::Epsg3413Plugin::new())?;

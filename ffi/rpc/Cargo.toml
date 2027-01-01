@@ -1,0 +1,27 @@
+[package]
+name = "mln-rs-rpc"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Wire protocol shared by mln-rs application hosts and standalone plugins"
+license.workspace = true
+repository.workspace = true
+include.workspace = true
+publish = false
+
+[lib]
+name = "mln_rpc"
+
+[features]
+default = ["application", "plugin"]
+application = []
+bindings = ["application", "dep:serde"]
+plugin = ["dep:mln_plugin"]
+
+[dependencies]
+serde = { workspace = true, optional = true }
+mln_plugin = { workspace = true, features = ["wire"], optional = true }
+mln_wire.workspace = true
+
+[lints]
+workspace = true

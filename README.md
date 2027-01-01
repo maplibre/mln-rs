@@ -16,8 +16,8 @@
 An experimental [MapLibre](https://maplibre.org) map renderer written in Rust
 ([demo](https://maplibre.org/mln-rs)). It implements the
 [MapLibre Style Spec](https://maplibre.org/maplibre-style-spec/) across native
-platforms and the browser, usable as a Rust crate or through its
-[C API](ffi/c/README.md). You can also opt in to
+platforms and the browser. Use the Rust crate, the [C API](ffi/c/README.md) or
+the [TypeScript binding](bindings/typescript/). You can also opt in to
 [experimental style extensions](docs/experimental-style.md).
 
 ## Getting Started

@@ -110,15 +110,6 @@ typedef enum MLN_BINDING(
 /** A set of mln_open_gl_context_provider_flag bits. */
 typedef uint32_t mln_open_gl_context_provider_flags;
 
-/** What this build of the library renders with. */
-typedef struct mln_library_capabilities {
-  uint32_t size;
-  /** The render backends that this build draws with. */
-  mln_render_backend_flags render_backends;
-  /** The OpenGL context platforms that this build's OpenGL devices use. */
-  mln_open_gl_context_provider_flags open_gl_context_providers;
-} mln_library_capabilities;
-
 /** A render backend. */
 typedef enum mln_render_backend : uint32_t {
   MLN_RENDER_BACKEND_METAL = 1u,
@@ -138,12 +129,11 @@ typedef enum mln_render_backend : uint32_t {
 #define MLN_HANDLE_NULL ((uint64_t)0)
 
 /** A runtime owns maps and the network and cache settings that they share. */
-typedef uint64_t mln_runtime MLN_BINDING(
-  "kind=handle;release=mln_runtime_release;dispose=mln_handle_dispose"
-);
+typedef uint64_t mln_runtime
+  MLN_BINDING("kind=handle;dispose=mln_handle_dispose");
 /** A map, with its style and camera. */
 typedef uint64_t mln_map MLN_BINDING(
-  "kind=handle;release=mln_map_release;parent=mln_runtime;"
+  "kind=handle;parent=mln_runtime;"
   "dispose=mln_handle_dispose"
 );
 /**
@@ -176,29 +166,13 @@ typedef uint64_t mln_style_expression
 typedef uint64_t mln_gpu_device
   MLN_BINDING("kind=handle;dispose=mln_handle_dispose");
 /**
- * A resource load that a resource provider answers.
- *
- * Disposing of a request without an answer fails it with
- * MLN_RESOURCE_ERROR_REASON_OTHER.
- */
-typedef uint64_t mln_resource_request
-  MLN_BINDING("kind=handle;dispose=mln_handle_dispose");
-/**
- * A network request that a resource transform answers with its changes.
- *
- * Disposing of a request without an answer fails it with
- * MLN_RESOURCE_ERROR_REASON_OTHER.
- */
-typedef uint64_t mln_resource_transform_request
-  MLN_BINDING("kind=handle;dispose=mln_handle_dispose");
-/**
  * A rendered frame that the caller holds to read or show.
  *
  * Give it back with mln_acquired_frame_release() once your GPU's reads are
  * done. Disposing of it instead gives it up without saying when your GPU stops
  * reading it, so the map never renders into its texture again, even when
- * mln_map_set_target() gives it the texture again, until
- * mln_map_release_target() releases the ring. A view that is open on the frame
+ * `set_target` gives it the texture again, until
+ * `release_target` releases the ring. A view that is open on the frame
  * keeps the frame's sync objects in place until it ends.
  */
 typedef uint64_t mln_acquired_frame MLN_BINDING(
@@ -207,9 +181,6 @@ typedef uint64_t mln_acquired_frame MLN_BINDING(
   "view_begin=mln_acquired_frame_view_begin;"
   "view_end=mln_acquired_frame_view_end"
 );
-/** The frame results that mln_map_drain_frame_results() took. */
-typedef uint64_t mln_render_frame_batch
-  MLN_BINDING("kind=handle;dispose=mln_handle_dispose");
 /**
  * A queue that holds callback calls until the caller dispatches them.
  *
@@ -222,7 +193,7 @@ typedef uint64_t mln_delivery_queue
 /**
  * A builder that collects style and rendering registrations for a registry.
  *
- * Dispose of it even after mln_registry_builder_build() succeeds.
+ * Dispose of it even after mln_rpc_build_registry() succeeds.
  */
 typedef uint64_t mln_registry_builder
   MLN_BINDING("kind=handle;dispose=mln_handle_dispose");
@@ -234,13 +205,6 @@ typedef uint64_t mln_registry_builder
  * running after you dispose of it.
  */
 typedef uint64_t mln_registry
-  MLN_BINDING("kind=handle;dispose=mln_handle_dispose");
-/**
- * A tile fetch request that a plugin source answers.
- *
- * Disposing of a request without an answer fails the tile load.
- */
-typedef uint64_t mln_tile_request
   MLN_BINDING("kind=handle;dispose=mln_handle_dispose");
 /**
  * A writable premultiplied RGBA8 2D GPU texture allocated on an mln_gpu_device
@@ -256,6 +220,14 @@ typedef uint64_t mln_gpu_texture MLN_BINDING(
   "view_begin=mln_gpu_texture_view_begin;"
   "view_end=mln_gpu_texture_view_end"
 );
+
+/** A display refresh source for the set_frame_pacing command. */
+typedef uint64_t mln_frame_pacer
+  MLN_BINDING("kind=handle;dispose=mln_handle_dispose");
+
+/** An imported image for a single update_dynamic_images command. */
+typedef uint64_t mln_gpu_image
+  MLN_BINDING("kind=handle;dispose=mln_handle_dispose");
 
 /**
  * Retires a handle of any kind.
@@ -295,42 +267,6 @@ typedef struct mln_buffer_view {
   size_t size MLN_BINDING("kind=count");
 } mln_buffer_view;
 
-/** How an mln_json_value encodes its JSON value. */
-typedef enum mln_json_value_kind : uint32_t {
-  /** UTF-8 JSON text. */
-  MLN_JSON_VALUE_KIND_TEXT = 1,
-  /**
-   * Binary-encoded JSON value in `mln_wire` format (tags 0..7: null, bool,
-   * unsigned varint, zigzag signed varint, little-endian IEEE 754 f64, UTF-8
-   * string, array, object).
-   */
-  MLN_JSON_VALUE_KIND_WIRE = 2,
-} mln_json_value_kind;
-
-/** The bytes of an mln_json_value, tagged by `kind`. */
-typedef union mln_json_value_data {
-  mln_buffer_view text
-    MLN_BINDING("variant=MLN_JSON_VALUE_KIND_TEXT;encoding=json");
-  mln_buffer_view wire
-    MLN_BINDING("variant=MLN_JSON_VALUE_KIND_WIRE;encoding=bytes");
-} mln_json_value_data;
-
-/**
- * A JSON value encoded either as UTF-8 JSON text or as `mln_wire`-encoded
- * binary JSON.
- *
- * Lifetimes:
- * On input, the library borrows the bytes in `data` for the duration of the
- * call. On output (such as an offline region definition reported to a
- * completion callback), the library sets `kind` to `MLN_JSON_VALUE_KIND_TEXT`
- * and lends `data.text` for the duration of the callback.
- */
-typedef struct mln_json_value {
-  uint32_t size;
-  mln_json_value_kind kind MLN_BINDING("required=true");
-  mln_json_value_data data MLN_BINDING("tag=kind");
-} mln_json_value;
-
 /**
  * Frees the `user_data` of a callback registration.
  *
@@ -354,11 +290,8 @@ typedef void (*mln_user_data_release)(void* user_data);
  */
 MLN_API uint32_t mln_c_version(void) MLN_NOEXCEPT;
 
-/** Reads what this build of the library renders with. */
-MLN_API mln_status mln_library_get_capabilities(
-  mln_library_capabilities* out_capabilities MLN_BINDING("direction=out"),
-  mln_diagnostic* out_diagnostic
-) MLN_NOEXCEPT;
+/** Compare with MLN_RPC_COMPATIBILITY_ID before using the generated client. */
+MLN_API uint64_t mln_rpc_compatibility_id(void) MLN_NOEXCEPT;
 
 // Helpers for C callers. Each binding has its own, so the generator skips
 // these.
@@ -380,46 +313,6 @@ static inline mln_buffer_view mln_buffer_view_from_cstr(const char* text) {
   const mln_buffer_view view = {text, size};
   return view;
 }
-
-/** Makes an mln_json_value of UTF-8 JSON text from a NUL-terminated string. */
-static inline mln_json_value mln_json_value_from_cstr(const char* text) {
-  const mln_json_value value = {
-    sizeof(mln_json_value),
-    MLN_JSON_VALUE_KIND_TEXT,
-    {.text = mln_buffer_view_from_cstr(text)},
-  };
-  return value;
-}
-
-/** Makes an mln_json_value of UTF-8 JSON text from a buffer view. */
-static inline mln_json_value mln_json_value_from_text(mln_buffer_view text) {
-  const mln_json_value value = {
-    sizeof(mln_json_value),
-    MLN_JSON_VALUE_KIND_TEXT,
-    {.text = text},
-  };
-  return value;
-}
-
-/** Makes an mln_json_value of `mln_wire`-encoded binary JSON bytes. */
-static inline mln_json_value mln_json_value_from_wire(mln_buffer_view wire) {
-  const mln_json_value value = {
-    sizeof(mln_json_value),
-    MLN_JSON_VALUE_KIND_WIRE,
-    {.wire = wire},
-  };
-  return value;
-}
-
-/**
- * Points at item `index` of an array whose items are `stride` bytes apart.
- *
- * Use it to read arrays whose item size native reports, such as a completion's
- * `value`, because a newer library can return larger items.
- */
-#define MLN_STRIDED_AT(type, items, stride, index) \
-  ((const type*)((const unsigned char*)(items) +   \
-                 ((size_t)(index) * (size_t)(stride))))
 
 #endif  // MLN_BINDGEN
 

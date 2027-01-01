@@ -18,7 +18,6 @@
 //! where its draws clip. A layer sees its frame as a [`LayerFrame`]: the
 //! map's, or a drape's.
 
-use std::any::Any;
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -1371,7 +1370,7 @@ pub struct Lent<'a> {
     /// `mln_wgpu::CustomLayerEncoder`, `mln_webgpu::CustomLayerEncoder` or
     /// `mln_d3d12::CustomLayerEncoder`, and in a pass the same crate's
     /// `CustomLayerPass`, whose docs say what the layer may change.
-    pub raw: &'a mut dyn Any,
+    pub raw: &'a mut dyn mln_gfx::gpu::Commands,
     /// The frame.
     pub frame: &'a LayerFrame<'a>,
     /// Where the frame draws the map, and the depth it writes there.

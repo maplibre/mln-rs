@@ -1,5 +1,4 @@
-//! Thread-safe handles over mln-rs's maps, which mirror
-//! the C API (`mln-rs-c`) one to one.
+//! Thread-safe map handles and the host service used by native and browser transports.
 //!
 //! A [`Runtime`] owns a thread, and the file sources, cache and offline
 //! regions of its maps. Each [`Map`] lives on its runtime's thread, and its
@@ -34,6 +33,9 @@ compile_error!(
     "mln_runtime renders with at least one backend: enable `webgpu`, `metal`, `vulkan`, `gl` or, on Windows, `d3d12`"
 );
 
+#[cfg(feature = "host")]
+pub mod host;
+
 mod completion;
 mod event;
 mod map;
@@ -63,8 +65,7 @@ pub mod registry {
     pub use mln_style::expression::functions::RegisterError;
 }
 
-/// The `tracing` targets of this crate's events. Each names the event that
-/// `mln_c` reports it under (`mln_c::logging`).
+/// Targets for tracing events routed to application log subscribers.
 mod log_target {
     pub(crate) const GENERAL: &str = "mln_runtime::general";
     pub(crate) const CRASH: &str = "mln_runtime::crash";

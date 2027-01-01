@@ -4,7 +4,7 @@
 //! reference system and quadtree tile grid that can be registered either
 //! directly in-process via `mln_engine::RegistryBuilder::add_projection_plugin`
 //! (native and Wasm) or over the MapLibre Native C Plugin ABI via
-//! `mln_plugin_c::RegistryBuilder::register_projection`.
+//! `mln_plugin_guest::PluginRegistrar::register_projection`.
 
 use crate::types::LatLng;
 

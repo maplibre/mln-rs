@@ -19,6 +19,7 @@ doctest = false
 
 [dependencies]
 bytemuck.workspace = true
+mln_plugin.workspace = true
 foldhash.workspace = true
 parking_lot.workspace = true
 sha2 = { workspace = true, optional = true }

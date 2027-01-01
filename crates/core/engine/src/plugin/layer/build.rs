@@ -18,6 +18,7 @@ use mln_style::layer::dynamic::{DynamicDefault, DynamicPropertyValue};
 use mln_style::property::evaluated::Evaluated;
 use mln_style::property::value::PropertyValue;
 use mln_style::tile_id::CanonicalTileID;
+use smallvec::SmallVec;
 
 use super::convert::{
     EngineArcEvaluatedLayer, from_color, from_feature_type, from_identifier, from_lat_lng, from_map_mode,
@@ -49,14 +50,17 @@ pub struct EngineTileBuildCx<'r, 'a> {
     source_layer: &'r TileLayer<'a>,
     layers: Vec<EngineArcEvaluatedLayer>,
     cx: &'r mut DynamicBuildCx<'a>,
-    current: Option<LoadedFeature<'r>>,
+    // Direct calls hold just the current feature inline. Isolated plugins
+    // can revisit any feature in the current batch without decoding it again.
+    loaded: SmallVec<[LoadedFeature<'r>; 1]>,
+    current: usize,
     layout_text: String,
     /// The files the features draw with, for the bucket.
     draw_resources: DynamicBucket,
 }
 
 impl<'r, 'a> EngineTileBuildCx<'r, 'a> {
-    pub fn new(cx: &'r mut DynamicBuildCx<'a>, source_layer: &'r TileLayer<'a>) -> Self {
+    fn new(cx: &'r mut DynamicBuildCx<'a>, source_layer: &'r TileLayer<'a>) -> Self {
         let tile = cx.tile();
         let canonical = *cx.canonical();
         let world = cx.world();
@@ -80,7 +84,8 @@ impl<'r, 'a> EngineTileBuildCx<'r, 'a> {
             source_layer,
             layers,
             cx,
-            current: None,
+            loaded: SmallVec::new(),
+            current: 0,
             layout_text: String::new(),
             draw_resources: DynamicBucket::default(),
         }
@@ -91,17 +96,57 @@ impl<'r, 'a> EngineTileBuildCx<'r, 'a> {
         self.layers.get(index).map(|l| l.inner.as_ref())
     }
 
+    fn selected(&self, selected_index: usize) -> PluginResult<(usize, crate::tile::Feature<'r>)> {
+        let &feature_index = self
+            .selected_features
+            .get(selected_index)
+            .ok_or_else(|| PluginError::not_found("selected_index out of range"))?;
+        let feature = self
+            .source_layer
+            .feature(feature_index)
+            .map_err(|e| PluginError::native(format!("failed to decode feature {feature_index}: {e}")))?;
+        Ok((feature_index, feature))
+    }
+
+    /// Decodes a selected feature and makes it current. Set `append` to
+    /// keep earlier features available to [`Self::select_feature`].
+    pub fn load_selected(&mut self, selected_index: usize, append: bool) -> PluginResult<LoadedFeatureInfo> {
+        let (feature_index, feature) = self.selected(selected_index)?;
+        let feature_type = from_feature_type(feature.feature_type());
+        let id = from_identifier(feature.id());
+        let geometry = feature
+            .geometry()
+            .map_err(|e| PluginError::native(format!("failed to decode feature {feature_index} geometry: {e}")))?
+            .into_owned();
+        let ring_count = geometry.len();
+        if !append {
+            self.loaded.clear();
+        }
+        self.current = self.loaded.len();
+        self.loaded.push(LoadedFeature { feature_index, feature, geometry });
+        Ok(LoadedFeatureInfo { feature_index, feature_type, ring_count, id })
+    }
+
     #[must_use]
-    pub fn has_loaded_feature(&self) -> bool {
-        self.current.is_some()
+    pub fn loaded_count(&self) -> usize {
+        self.loaded.len()
+    }
+
+    /// Selects a feature by its position in the current batch.
+    pub fn select_feature(&mut self, index: usize) -> PluginResult<()> {
+        if index >= self.loaded_count() {
+            return Err(PluginError::invalid_argument("feature outside the current batch"));
+        }
+        self.current = index;
+        Ok(())
     }
 
     #[must_use]
     pub fn raw_feature_ring(&self, ring_index: usize) -> Option<&[mln_style::geometry::Point<i16>]> {
-        self.current.as_ref()?.geometry.get(ring_index).map(Vec::as_slice)
+        self.loaded.get(self.current)?.geometry.get(ring_index).map(Vec::as_slice)
     }
 
-    pub fn take_draw_resources(&mut self) -> Vec<DrawResourceRef> {
+    fn take_draw_resources(&mut self) -> Vec<DrawResourceRef> {
         std::mem::take(&mut self.draw_resources.draw_resources)
     }
 
@@ -147,8 +192,8 @@ impl<'r, 'a> EngineTileBuildCx<'r, 'a> {
         }
         if for_current_feature {
             let loaded = self
-                .current
-                .as_ref()
+                .loaded
+                .get(self.current)
                 .ok_or_else(|| PluginError::invalid_state("no feature loaded; call load_feature first"))?;
             let ctx = EvaluationContext::with_zoom_feature(self.zoom, Some(&loaded.feature))
                 .with_global_state(self.params.global_state.as_deref())
@@ -311,8 +356,7 @@ impl TileBuildCxBackend for EngineTileBuildCx<'_, '_> {
         if url.is_empty() {
             return Ok(None);
         }
-        let url = url.to_owned();
-        let index = self.draw_resources.add_draw_resource(kind, &url, origin);
+        let index = self.draw_resources.add_draw_resource(kind, &self.layout_text, origin);
         u32::try_from(index).map(Some).map_err(|_| PluginError::invalid_state("too many draw resources"))
     }
 
@@ -392,28 +436,12 @@ impl TileBuildCxBackend for EngineTileBuildCx<'_, '_> {
     }
 
     fn load_feature(&mut self, selected_index: usize) -> PluginResult<LoadedFeatureInfo> {
-        let &feature_index = self
-            .selected_features
-            .get(selected_index)
-            .ok_or_else(|| PluginError::not_found("selected_index out of range"))?;
-        let feature = self
-            .source_layer
-            .feature(feature_index)
-            .map_err(|e| PluginError::native(format!("failed to decode feature {feature_index}: {e}")))?;
-        let feature_type = from_feature_type(feature.feature_type());
-        let id = from_identifier(feature.id());
-        let geometry = feature
-            .geometry()
-            .map_err(|e| PluginError::native(format!("failed to decode feature {feature_index} geometry: {e}")))?
-            .into_owned();
-        let ring_count = geometry.len();
-        self.current = Some(LoadedFeature { feature_index, feature, geometry });
-        Ok(LoadedFeatureInfo { feature_index, feature_type, ring_count, id })
+        self.load_selected(selected_index, false)
     }
 
     fn feature_ring(&self, ring_index: usize) -> Option<Cow<'_, [PointI16]>> {
-        self.current
-            .as_ref()?
+        self.loaded
+            .get(self.current)?
             .geometry
             .get(ring_index)
             .map(|ring| Cow::Owned(ring.iter().map(|p| PointI16::new(p.x, p.y)).collect()))
@@ -429,10 +457,20 @@ impl TileBuildCxBackend for EngineTileBuildCx<'_, '_> {
             .collect())
     }
 
+    fn bind_feature(&mut self, selected_index: usize, vertex_count: usize) -> PluginResult<()> {
+        let (index, feature) = self.selected(selected_index)?;
+        let geometry = feature
+            .geometry()
+            .map_err(|e| PluginError::native(format!("failed to decode feature {index} geometry: {e}")))?;
+        self.cx.populate_binders(index, &feature, vertex_count);
+        self.cx.index_feature(index, &geometry);
+        Ok(())
+    }
+
     fn populate_binders(&mut self, vertex_count: usize) -> PluginResult<()> {
         let loaded = self
-            .current
-            .as_ref()
+            .loaded
+            .get(self.current)
             .ok_or_else(|| PluginError::invalid_state("no feature loaded; call load_feature first"))?;
         self.cx.populate_binders(loaded.feature_index, &loaded.feature, vertex_count);
         Ok(())
@@ -440,8 +478,8 @@ impl TileBuildCxBackend for EngineTileBuildCx<'_, '_> {
 
     fn index_current_feature(&mut self) -> PluginResult<()> {
         let loaded = self
-            .current
-            .as_ref()
+            .loaded
+            .get(self.current)
             .ok_or_else(|| PluginError::invalid_state("no feature loaded; call load_feature first"))?;
         self.cx.index_feature(loaded.feature_index, &loaded.geometry);
         Ok(())
@@ -453,13 +491,45 @@ impl TileBuildCxBackend for EngineTileBuildCx<'_, '_> {
     }
 }
 
-pub(super) struct EngineTileGeometryBuilder {
-    pub(super) bucket: DynamicBucket,
+/// Both plugin transports publish a bucket only after the whole build succeeds.
+/// Binders and draw dependencies belong to the same build as the geometry.
+pub fn build_plugin_bucket(
+    cx: &mut DynamicBuildCx<'_>,
+    name: &str,
+    build: impl FnOnce(&mut EngineTileBuildCx<'_, '_>, &mut EngineTileGeometryBuilder) -> PluginResult<()>,
+) -> Result<Option<DynamicBucket>, mln_style::error::Error> {
+    let source_layer = cx.source_layer()?;
+    let mut builder = EngineTileGeometryBuilder { bucket: DynamicBucket::default() };
+    {
+        let mut context = EngineTileBuildCx::new(cx, &source_layer);
+        if let Err(error) = build(&mut context, &mut builder) {
+            if error.status() == mln_plugin::Status::Unsupported {
+                return Ok(None);
+            }
+            return Err(mln_style::error::Error::failed(format!(
+                "plugin layer '{name}' build_tile_geometry failed: {error}"
+            )));
+        }
+        builder.bucket.draw_resources = context.take_draw_resources();
+    }
+    if builder.bucket.is_empty() {
+        return Ok(None);
+    }
+    builder.bucket.binders = cx.take_binders();
+    Ok(Some(builder.bucket))
+}
+
+pub struct EngineTileGeometryBuilder {
+    bucket: DynamicBucket,
 }
 
 impl EngineTileGeometryBuilder {
-    pub(super) fn new() -> Self {
-        Self { bucket: DynamicBucket::default() }
+    /// Transfer decoded indexes directly into the bucket.
+    pub fn add_owned_indexes(&mut self, indexes: Vec<u16>) -> PluginResult<IndexStreamId> {
+        let index = u32::try_from(self.bucket.indexes.len())
+            .map_err(|_| PluginError::invalid_argument("too many index streams"))?;
+        self.bucket.add_indexes(indexes);
+        Ok(IndexStreamId::new(index))
     }
 }
 
@@ -473,10 +543,7 @@ impl TileGeometryBuilderBackend for EngineTileGeometryBuilder {
     }
 
     fn add_indexes(&mut self, indexes: &[u16]) -> PluginResult<IndexStreamId> {
-        let index = u32::try_from(self.bucket.indexes.len())
-            .map_err(|_| PluginError::invalid_argument("too many index streams"))?;
-        self.bucket.add_indexes(indexes.to_vec());
-        Ok(IndexStreamId::new(index))
+        self.add_owned_indexes(indexes.to_vec())
     }
 
     fn add_draw_range(&mut self, range: PluginDrawRange) -> PluginResult<()> {

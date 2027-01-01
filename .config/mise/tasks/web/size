@@ -1,22 +1,18 @@
 #!/usr/bin/env bash
 #MISE description="Report the browser build's size by crate and function, or compare it with another commit's"
-#USAGE flag "--module <module>" default="maplibre_native_c" help="The module: maplibre_native_c or maplibre_native_c_gl (the C library's browser package for WebGPU or WebGL2), mln_web_shaper, or mln_web or mln_web_webgl (the browser demo)"
+#USAGE flag "--module <module>" default="mln_wasm" help="The module: mln_wasm or mln_wasm_gl (the Wasm transport for WebGPU or WebGL2), mln_web_shaper, or mln_web or mln_web_webgl (the browser demo)"
 #USAGE flag "--top <n>" default="20" help="Rows per table"
 #USAGE flag "--json <path>" help="Write a JSON snapshot for the browser demo's size inspector (size.html)"
 #USAGE arg "[base]" help="A Git ref to compare with, uncommitted changes against it"
-# The module is built as `c-web:build --profile release` or `web:build
-# --profile release` builds it, but keeps its function names (wasm-opt -g),
-# which tools/binary-size reads. The C library's package is the default because
-# it exports the whole C API, so all of it is linked, as for a host that ships
-# it; the demo links only the parts it calls. web:size-base builds the base, as
-# this checkout builds (tools/web-build.sh).
+# Build with the shipping flags and retain names for tools/binary-size.
+# web:size-base builds the base, as this checkout builds (tools/web-build.sh).
 set -euo pipefail
 source tools/web-build.sh
-# The shaper as the C library's package ships it.
+# The shaper as the Wasm package ships it.
 case "$usage_module" in
-    maplibre_native_c) build=c-webgpu crate=maplibre_native_c ;;
-    maplibre_native_c_gl) build=c-gl crate=maplibre_native_c ;;
-    mln_web_shaper) build=c-shaper-webgpu crate=mln_web_shaper ;;
+    mln_wasm) build=wasm-webgpu crate=mln_wasm ;;
+    mln_wasm_gl) build=wasm-gl crate=mln_wasm ;;
+    mln_web_shaper) build=wasm-shaper-webgpu crate=mln_web_shaper ;;
     mln_web) build=demo crate=mln_web ;;
     mln_web_webgl) build=demo-webgl crate=mln_web ;;
     *) echo "error: unknown module $usage_module" >&2; exit 1 ;;
@@ -31,8 +27,12 @@ if [[ -n "${usage_json:-}" ]]; then
 fi
 if [[ -n "${usage_base:-}" ]]; then
     commit=$(git rev-parse --verify "$usage_base^{commit}")
-    mise run --no-deps --quiet web:size-base "$commit" "$build" "$crate"
-    args+=(--base "$work/base/${crate}_bg.wasm")
+    base_crate="$crate"
+    if [[ $base_crate == mln_wasm ]] && ! git cat-file -e "$commit:ffi/wasm/Cargo.toml" 2>/dev/null; then
+        base_crate=maplibre_native_c
+    fi
+    mise run --no-deps --quiet web:size-base "$commit" "$build" "$base_crate"
+    args+=(--base "$work/base/${base_crate}_bg.wasm")
 fi
 # Names are cut to the terminal's width.
 if [[ -t 1 ]]; then

@@ -13,7 +13,7 @@ static void call_event_api_from_a_foreign_thread(void* argument) {
   foreign_thread_probe* probe = argument;
   probe->drain_status = mln_test_dispatch_events(probe->runtime, NULL, NULL);
   probe->map_mask_status =
-    mln_test_map_set_event_mask(probe->map, MLN_RUNTIME_EVENT_FLAG_ALL);
+    mln_test_map_set_event_mask(probe->map, MLN_EVENT_MASK_ALL);
 }
 
 // Map creation rejects a mask the setter rejects, so one value is not accepted
@@ -22,16 +22,16 @@ static void options_reject_unknown_event_mask_bits(void) {
   const uint64_t unknown = UINT64_C(1) << 40U;
 
   mln_runtime runtime = mln_test_create_runtime();
-  mln_map_create_options map_options = mln_test_map_options();
-  map_options.fields |= MLN_MAP_CREATE_OPTION_EVENT_MASK;
-  map_options.event_mask = MLN_RUNTIME_EVENT_FLAG_ALL | unknown;
+  mln_msg_create_map map_options = mln_test_map_options();
+  map_options.event_mask.present = true;
+  map_options.event_mask.value = MLN_EVENT_MASK_ALL | unknown;
   mln_map bad_map = MLN_HANDLE_NULL;
   MLN_TEST_INVALID(mln_test_map_create_status(runtime, &map_options, &bad_map));
   TEST_ASSERT_EQUAL_UINT64(MLN_HANDLE_NULL, bad_map);
 
   mln_map map = mln_test_create_map(runtime);
   MLN_TEST_INVALID(
-    mln_test_map_set_event_mask(map, MLN_RUNTIME_EVENT_FLAG_ALL | unknown)
+    mln_test_map_set_event_mask(map, MLN_EVENT_MASK_ALL | unknown)
   );
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
@@ -41,33 +41,30 @@ static void options_reject_unknown_event_mask_bits(void) {
 // unread. A present mask of zero selects none.
 static void options_without_an_event_mask_select_every_event(void) {
   mln_runtime runtime = mln_test_create_runtime();
-  mln_map_create_options map_options = mln_test_map_options();
-  map_options.event_mask = UINT64_C(1) << 40U;
+  mln_msg_create_map map_options = mln_test_map_options();
+  map_options.event_mask.value = UINT64_C(1) << 40U;
   mln_map every = mln_test_create_map_with_options(runtime, &map_options);
   uint64_t mask = 0;
   MLN_TEST_OK(mln_test_map_get_event_mask(every, &mask));
-  TEST_ASSERT_EQUAL_UINT64(MLN_RUNTIME_EVENT_FLAG_ALL, mask);
+  TEST_ASSERT_EQUAL_UINT64(MLN_EVENT_MASK_ALL, mask);
 
-  map_options.fields = MLN_MAP_CREATE_OPTION_EVENT_MASK;
-  map_options.event_mask = MLN_RUNTIME_EVENT_FLAG_NONE;
+  map_options.event_mask.present = true;
+  map_options.event_mask.value = MLN_EVENT_MASK_NONE;
   mln_map none = mln_test_create_map_with_options(runtime, &map_options);
   MLN_TEST_OK(mln_test_map_get_event_mask(none, &mask));
-  TEST_ASSERT_EQUAL_UINT64(MLN_RUNTIME_EVENT_FLAG_NONE, mask);
+  TEST_ASSERT_EQUAL_UINT64(MLN_EVENT_MASK_NONE, mask);
 
   mln_test_destroy_map(none);
   mln_test_destroy_map(every);
   mln_test_destroy_runtime(runtime);
 }
 
-// The fixture runtime sets its handler with a discarded command just before
-// this case creates the map. The handler still receives the camera event that
-// the map's construction raises.
 static void a_handler_accepted_before_a_map_receives_its_first_events(void) {
   mln_runtime runtime = mln_test_create_runtime();
   mln_map map = mln_test_create_map(runtime);
-  mln_runtime_event event;
+  mln_view_runtime_event event;
   TEST_ASSERT_TRUE(mln_test_await_event(
-    runtime, MLN_RUNTIME_EVENT_MAP_CAMERA_WILL_CHANGE, map, &event, NULL, 0
+    runtime, MLN_EVENT_KIND_MAP_CAMERA_WILL_CHANGE, map, &event, NULL, 0
   ));
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
@@ -77,21 +74,20 @@ static void clearing_one_type_leaves_the_others_arriving(void) {
   mln_runtime runtime = mln_test_create_runtime();
   mln_map map = mln_test_create_map(runtime);
   MLN_TEST_OK(mln_test_map_set_event_mask(
-    map, MLN_RUNTIME_EVENT_FLAG_ALL &
-           ~(uint64_t)MLN_RUNTIME_EVENT_FLAG_MAP_STYLE_LOADED
+    map, MLN_EVENT_MASK_ALL & ~(uint64_t)MLN_EVENT_MASK_MAP_STYLE_LOADED
   ));
   mln_test_drain_all(runtime);
 
   mln_test_load_style_and_wait(map, mln_test_background_style_json);
   TEST_ASSERT_EQUAL_size_t(
-    0, mln_test_drain_counting(runtime, MLN_RUNTIME_EVENT_MAP_STYLE_LOADED)
+    0, mln_test_drain_counting(runtime, MLN_EVENT_KIND_MAP_STYLE_LOADED)
   );
 
-  MLN_TEST_OK(mln_test_map_set_event_mask(map, MLN_RUNTIME_EVENT_FLAG_ALL));
+  MLN_TEST_OK(mln_test_map_set_event_mask(map, MLN_EVENT_MASK_ALL));
   mln_test_load_style_and_wait(map, mln_test_background_style_json);
   MLN_TEST_OK(mln_test_map_fence(map));
   TEST_ASSERT_GREATER_THAN_size_t(
-    0, mln_test_drain_counting(runtime, MLN_RUNTIME_EVENT_MAP_STYLE_LOADED)
+    0, mln_test_drain_counting(runtime, MLN_EVENT_KIND_MAP_STYLE_LOADED)
   );
 
   mln_test_destroy_map(map);
@@ -101,18 +97,16 @@ static void clearing_one_type_leaves_the_others_arriving(void) {
 typedef struct map_sourced_count {
   mln_map map;
   size_t events;
-  size_t map_sourced;
   size_t wrong_source;
   size_t missing_message;
 } map_sourced_count;
 
-static void count_map_sourced(const mln_runtime_event* event, void* context) {
+static void count_map_sourced(
+  const mln_view_runtime_event* event, void* context
+) {
   map_sourced_count* count = context;
   count->events += 1;
-  if (event->source_type == MLN_RUNTIME_EVENT_SOURCE_MAP) {
-    if (event->source != count->map) count->wrong_source += 1;
-    count->map_sourced += 1;
-  }
+  if (event->source != count->map) count->wrong_source += 1;
   if (event->message.size != 0 && event->message.data == NULL) {
     count->missing_message += 1;
   }
@@ -127,7 +121,6 @@ static void queued_events_outlive_the_map_that_produced_them(void) {
   map_sourced_count count = {.map = map};
   MLN_TEST_OK(mln_test_dispatch_events(runtime, count_map_sourced, &count));
   TEST_ASSERT_GREATER_THAN_size_t(0, count.events);
-  TEST_ASSERT_GREATER_THAN_size_t(0, count.map_sourced);
   TEST_ASSERT_EQUAL_size_t(0, count.wrong_source);
   TEST_ASSERT_EQUAL_size_t(0, count.missing_message);
 
@@ -150,7 +143,7 @@ static void the_event_queue_and_map_mask_accept_any_thread(void) {
 
   uint64_t map_mask = 0;
   MLN_TEST_OK(mln_test_map_get_event_mask(map, &map_mask));
-  TEST_ASSERT_EQUAL_UINT64(MLN_RUNTIME_EVENT_FLAG_ALL, map_mask);
+  TEST_ASSERT_EQUAL_UINT64(MLN_EVENT_MASK_ALL, map_mask);
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
 }
@@ -171,25 +164,23 @@ typedef struct event_completion_order {
 
 // Records rather than asserts: a failing assertion must not unwind through
 // the dispatch that calls this.
-static void order_event(const mln_runtime_event* event, void* context) {
+static void order_event(const mln_view_runtime_event* event, void* context) {
   event_completion_order* order = context;
   if (order->completed) order->events_after_completion += 1;
   if (event->source != order->map) order->foreign_events += 1;
-  if (event->type != MLN_RUNTIME_EVENT_MAP_STYLE_LOADED) return;
+  if (event->payload.kind != MLN_EVENT_KIND_MAP_STYLE_LOADED) return;
   order->style_loaded = true;
   order->event_generation = event->generation;
-  mln_map_snapshot snapshot = {.size = sizeof(snapshot)};
+  mln_view_map_snapshot snapshot = {0};
   if (
-    mln_map_get_snapshot(order->map, &snapshot, NULL) != MLN_STATUS_OK ||
+    mln_test_snapshot(order->map, &snapshot, NULL) != MLN_STATUS_OK ||
     snapshot.generation < event->generation
   ) {
     order->stale_snapshots += 1;
   }
 }
 
-static void order_completion(
-  void* user_data, const mln_completion_result* result
-) {
+static void order_completion(const mln_msg_envelope* result, void* user_data) {
   event_completion_order* order = user_data;
   order->style_loaded_first = order->style_loaded;
   order->completion_status = result->status;
@@ -199,8 +190,9 @@ static void order_completion(
 
 static bool dispatch_until_completion(void* context) {
   event_completion_order* order = context;
-  const mln_status status =
-    mln_test_dispatch_events(order->runtime, order_event, order);
+  const mln_status status = mln_test_dispatch_with_replies(
+    order->runtime, order_event, order_completion, order
+  );
   MLN_TEST_OK(status);
   return order->completed;
 }
@@ -210,15 +202,12 @@ static void events_and_their_completion_share_fifo_order(void) {
   mln_map map = mln_test_create_map(runtime);
   mln_test_drain_all(runtime);
   event_completion_order order = {.runtime = runtime, .map = map};
-  const mln_completion completion = {
-    .size = sizeof(completion),
-    .callback = order_completion,
-    .user_data = &order,
-    .queue = mln_test_event_queue(runtime),
-  };
-  MLN_TEST_OK(mln_map_set_style(
-    map, MLN_TEST_JSON_TEXT(mln_test_background_style_json), &completion, NULL
+  mln_rpc_client client = {0};
+  MLN_TEST_OK(mln_rpc_set_style_json(
+    &client, map, mln_test_background_style_json,
+    mln_test_event_mailbox(runtime), 1, NULL
   ));
+  mln_rpc_close(&client);
   TEST_ASSERT_TRUE(mln_test_await(
     dispatch_until_completion, &order, mln_test_deadline_default(),
     "events followed by their completion"
@@ -233,76 +222,63 @@ static void events_and_their_completion_share_fifo_order(void) {
   mln_test_destroy_runtime(runtime);
 }
 
-typedef struct callback_events {
-  size_t calls;
-  size_t releases;
-  mln_runtime_event event;
-  mln_status snapshot_status;
-  uint64_t snapshot_generation;
-} callback_events;
-
-static void receive_style_event(
-  void* context, const mln_event_batch_view* events
+static void switching_mailboxes_preserves_pending_events_and_stops_future_ones(
+  void
 ) {
-  callback_events* received = context;
-  received->calls += events->event_count;
-  if (events->event_count != 0) {
-    received->event = events->events[0];
-    mln_map_snapshot snapshot = {.size = sizeof(snapshot)};
-    received->snapshot_status =
-      mln_map_get_snapshot(received->event.source, &snapshot, NULL);
-    received->snapshot_generation = snapshot.generation;
-  }
-}
-
-static void release_event_context(void* context) {
-  callback_events* received = context;
-  received->releases += 1;
-}
-
-static void callback_event_state_retires_after_its_last_event(void) {
   mln_runtime runtime = mln_test_create_runtime();
   mln_map map = mln_test_create_map(runtime);
   MLN_TEST_OK(
-    mln_test_map_set_event_mask(map, MLN_RUNTIME_EVENT_FLAG_MAP_STYLE_LOADED)
+    mln_test_map_set_event_mask(map, MLN_EVENT_MASK_MAP_STYLE_LOADED)
   );
-  callback_events received = {0};
-  mln_runtime_event_handler handler = {
-    .size = sizeof(handler),
-    .callback = receive_style_event,
-    .user_data = &received,
-    .release_user_data = release_event_context,
-  };
-  handler.size = 0;
-  MLN_TEST_INVALID(
-    mln_runtime_set_event_handler(runtime, &handler, NULL, NULL)
-  );
-  TEST_ASSERT_EQUAL_size_t(0, received.releases);
-  handler.size = sizeof(handler);
-  MLN_TEST_AWAIT_OK(mln_runtime_set_event_handler(
-    runtime, &handler, &completion.descriptor, NULL
-  ));
+  mln_test_drain_all(runtime);
   mln_test_load_style_and_wait(map, mln_test_background_style_json);
-  MLN_TEST_AWAIT_OK(
-    mln_runtime_set_event_handler(runtime, NULL, &completion.descriptor, NULL)
+  mln_test_rpc next = mln_test_rpc_open();
+  MLN_TEST_OK(mln_rpc_set_runtime_events(
+    &next.client, runtime, true, next.mailbox, 1, NULL
+  ));
+  mln_test_rpc_wait(&next);
+  MLN_TEST_OK(next.reply.status);
+  mln_test_load_style_and_wait(map, mln_test_empty_style_json);
+  TEST_ASSERT_EQUAL_size_t(
+    1, mln_test_drain_counting(runtime, MLN_EVENT_KIND_MAP_STYLE_LOADED)
   );
-  TEST_ASSERT_EQUAL_size_t(1, received.calls);
-  TEST_ASSERT_EQUAL_size_t(1, received.releases);
-  MLN_TEST_OK(received.snapshot_status);
-  TEST_ASSERT_EQUAL_UINT64(map, received.event.source);
-  TEST_ASSERT_EQUAL_UINT32(
-    MLN_RUNTIME_EVENT_MAP_STYLE_LOADED, received.event.type
-  );
-  TEST_ASSERT_GREATER_OR_EQUAL_UINT64(
-    received.event.generation, received.snapshot_generation
-  );
+  mln_test_rpc stop = mln_test_rpc_open();
+  MLN_TEST_OK(mln_rpc_set_runtime_events(
+    &stop.client, runtime, false, stop.mailbox, 1, NULL
+  ));
+  mln_test_rpc_wait(&stop);
+  MLN_TEST_OK(stop.reply.status);
+  mln_test_rpc_close(&stop);
+  mln_test_load_style_and_wait(map, mln_test_background_style_json);
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
+
+  mln_reply batch = {0};
+  MLN_TEST_OK(mln_mailbox_drain(next.mailbox, &batch, NULL));
+  mln_wire_reader reader = {batch.message.data, batch.message.length};
+  uint64_t count;
+  TEST_ASSERT_TRUE(mln_wire_read_u64(&reader, &count));
+  TEST_ASSERT_EQUAL_UINT64(1, count);
+  mln_msg_envelope envelope;
+  TEST_ASSERT_TRUE(mln_wire_read_envelope(&reader, &envelope));
+  TEST_ASSERT_EQUAL_UINT64(0, envelope.correlation);
+  mln_wire_reader body = {envelope.message.data, envelope.message.size};
+  mln_view_notice notice;
+  TEST_ASSERT_TRUE(mln_wire_read_notice(&body, &notice));
+  TEST_ASSERT_EQUAL_UINT64(runtime, notice.data.runtime_events_value.runtime);
+  mln_wire_sequence events = notice.data.runtime_events_value.events;
+  TEST_ASSERT_EQUAL_size_t(1, events.count);
+  mln_view_runtime_event event;
+  TEST_ASSERT_TRUE(mln_wire_read_runtime_event(&events.items, &event));
+  TEST_ASSERT_EQUAL_UINT64(map, event.source);
+  TEST_ASSERT_EQUAL_UINT32(MLN_EVENT_KIND_MAP_STYLE_LOADED, event.payload.kind);
+  mln_reply_free(&batch);
+  mln_test_rpc_close(&next);
 }
 
 MLN_TEST_GROUP {
   RUN_TEST(a_handler_accepted_before_a_map_receives_its_first_events);
-  RUN_TEST(callback_event_state_retires_after_its_last_event);
+  RUN_TEST(switching_mailboxes_preserves_pending_events_and_stops_future_ones);
   RUN_TEST(events_and_their_completion_share_fifo_order);
   RUN_TEST(the_event_queue_and_map_mask_accept_any_thread);
   RUN_TEST(options_reject_unknown_event_mask_bits);

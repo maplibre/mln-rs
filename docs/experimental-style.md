@@ -5,9 +5,9 @@ mln-rs extends the
 properties and values that may change or disappear. The demo apps enable them.
 
 In your app, call `RegistryBuilder::enable_experimental_style()` in Rust or
-`mln_registry_builder_enable_experimental_style()` in C before building the
-registry. This enables the extensions for every map that uses the registry.
-Register plugins separately.
+`mln_rpc_enable_experimental_style()` in C before building the registry. This
+enables the extensions for every map that uses the registry. Register plugins
+separately.
 
 Without opt-in, the renderer warns and skips experimental properties when
 loading a style. Adding a layer with one of those properties or setting one

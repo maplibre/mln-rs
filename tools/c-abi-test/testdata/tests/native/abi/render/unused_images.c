@@ -2,6 +2,7 @@
 // one once no loaded tile uses it, unless the host set it with keep_unused.
 
 #include "support/map.h"
+#include "support/style.h"
 #include "support/test_support.h"
 
 // A GeoJSON point under two icons whose images the style never provides, so
@@ -17,43 +18,27 @@ static const char style_json[] =
 
 static void supply(mln_map map, const char* id, bool keep_unused) {
   static const uint8_t pixel[4] = {255, 255, 255, 255};
-  mln_premultiplied_rgba8_image image = {
-    .size = sizeof(mln_premultiplied_rgba8_image)
+  const mln_msg_set_style_image input = {
+    .frame = {mln_buffer_view_from_cstr(id), 1, 1, 4},
+    .options = {.keep_unused = keep_unused},
   };
-  image.width = 1;
-  image.height = 1;
-  image.stride = 4;
-  image.pixels = pixel;
-  image.byte_length = sizeof(pixel);
-  mln_style_image_options options = {.size = sizeof(mln_style_image_options)};
-  if (keep_unused) {
-    options.fields = MLN_STYLE_IMAGE_OPTION_KEEP_UNUSED;
-    options.keep_unused = true;
-  }
-  MLN_TEST_AWAIT_OK(mln_map_set_style_image(
-    map, mln_buffer_view_from_cstr(id), &image, &options,
-    &completion.descriptor, NULL
+  MLN_TEST_RPC_OK(mln_rpc_set_style_image(
+    &rpc.client, map, input, (mln_buffer_view){pixel, sizeof(pixel)},
+    rpc.mailbox, 1, NULL
   ));
 }
 
 static void set_icon_image(mln_map map, const char* layer, const char* id) {
   char value[64];
   (void)snprintf(value, sizeof(value), "\"%s\"", id);
-  MLN_TEST_AWAIT_OK(mln_map_set_style_layer_property(
-    map, mln_buffer_view_from_cstr(layer), MLN_BUFFER_LITERAL("icon-image"),
-    MLN_TEST_JSON_VALUE(mln_buffer_view_from_cstr(value)), &completion.descriptor, NULL
+  MLN_TEST_RPC_OK(mln_rpc_set_style_layer_property(
+    &rpc.client, map,
+    (mln_msg_set_layer_property){
+      mln_buffer_view_from_cstr(layer), MLN_BUFFER_LITERAL("icon-image"),
+      mln_json_cstr(value)
+    },
+    rpc.mailbox, 1, NULL
   ));
-}
-
-static bool has_image(mln_map map, const char* id) {
-  mln_test_completion completion = mln_test_completion_default(0);
-  MLN_TEST_OK(mln_map_get_style_image(
-    map, mln_buffer_view_from_cstr(id), &completion.descriptor, NULL
-  ));
-  MLN_TEST_OK(mln_test_completion_finish(&completion));
-  const bool found = mln_test_completion_value_count(&completion) == 1;
-  mln_test_completion_destroy(&completion);
-  return found;
 }
 
 // Cleanup queues image removal to the map's renderer-observer mailbox. A map
@@ -62,21 +47,16 @@ static bool has_image(mln_map map, const char* id) {
 static void reduce_memory_use(
   mln_map map, const mln_test_render_fixture* fixture
 ) {
-  MLN_TEST_RENDER_AWAIT(
-    MLN_STATUS_OK, fixture,
-    mln_map_reduce_memory_use(
-      fixture->map, &completion.descriptor, NULL
-    )
-  );
+  MLN_TEST_OK(mln_test_render_run(fixture, mln_rpc_reduce_memory_use));
   MLN_TEST_OK(mln_test_render_still_image(fixture, map));
 }
 
 static void only_images_set_with_keep_unused_survive_when_unused(void) {
   mln_runtime runtime = mln_test_create_runtime();
-  mln_map_create_options options = mln_test_map_options();
+  mln_msg_create_map options = mln_test_map_options();
   options.initial_extent.width = 64;
   options.initial_extent.height = 64;
-  options.map_mode = MLN_MAP_MODE_STATIC;
+  options.map_mode = MLN_WIRE_MAP_MODE_STATIC;
   mln_map map = mln_test_create_map_with_options(runtime, &options);
   mln_test_render_fixture fixture = {0};
   TEST_ASSERT_TRUE(mln_test_render_fixture_create_offscreen(map, &fixture));
@@ -88,22 +68,22 @@ static void only_images_set_with_keep_unused_survive_when_unused(void) {
   MLN_TEST_OK(mln_test_render_still_image(&fixture, map));
 
   reduce_memory_use(map, &fixture);
-  TEST_ASSERT_TRUE(has_image(map, "kept-icon"));
-  TEST_ASSERT_TRUE(has_image(map, "dropped-icon"));
+  TEST_ASSERT_TRUE(mln_test_has_image(map, "kept-icon"));
+  TEST_ASSERT_TRUE(mln_test_has_image(map, "dropped-icon"));
 
   supply(map, "other-icon", false);
   set_icon_image(map, "kept", "other-icon");
   set_icon_image(map, "dropped", "other-icon");
   MLN_TEST_OK(mln_test_render_still_image(&fixture, map));
   reduce_memory_use(map, &fixture);
-  TEST_ASSERT_TRUE(has_image(map, "kept-icon"));
-  TEST_ASSERT_FALSE(has_image(map, "dropped-icon"));
-  TEST_ASSERT_TRUE(has_image(map, "other-icon"));
+  TEST_ASSERT_TRUE(mln_test_has_image(map, "kept-icon"));
+  TEST_ASSERT_FALSE(mln_test_has_image(map, "dropped-icon"));
+  TEST_ASSERT_TRUE(mln_test_has_image(map, "other-icon"));
 
   supply(map, "kept-icon", false);
   MLN_TEST_OK(mln_test_render_still_image(&fixture, map));
   reduce_memory_use(map, &fixture);
-  TEST_ASSERT_FALSE(has_image(map, "kept-icon"));
+  TEST_ASSERT_FALSE(mln_test_has_image(map, "kept-icon"));
 
   mln_test_render_fixture_destroy(&fixture);
   mln_test_destroy_map(map);

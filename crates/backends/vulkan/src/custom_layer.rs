@@ -42,3 +42,47 @@ pub struct CustomLayerPass {
     /// The size of the pass's attachments.
     pub extent: vk::Extent2D,
 }
+
+use ash::vk::Handle as _;
+
+fn plugin_context(device: &RawDevice) -> mln_plugin::VulkanContextDescriptor {
+    mln_plugin::VulkanContextDescriptor {
+        instance: device.instance.as_raw() as *mut std::ffi::c_void,
+        physical_device: device.physical_device.as_raw() as *mut std::ffi::c_void,
+        device: device.device.as_raw() as *mut std::ffi::c_void,
+        graphics_queue: device.queue.as_raw() as *mut std::ffi::c_void,
+        graphics_queue_family_index: device.queue_family_index,
+        get_instance_proc_addr: device.get_instance_proc_addr as *mut std::ffi::c_void,
+        get_device_proc_addr: device.get_device_proc_addr as *mut std::ffi::c_void,
+    }
+}
+
+impl mln_gfx::gpu::Commands for CustomLayerEncoder {
+    fn plugin_stage(&self, _: f64) -> Option<mln_plugin::LendStage<'_>> {
+        Some(mln_plugin::LendStage::BeforePasses {
+            backend: mln_plugin::RenderBackend::Vulkan,
+            encoder: mln_plugin::LendEncoder::Vulkan(mln_plugin::VulkanEncoder {
+                context: plugin_context(&self.device),
+                command_buffer: self.command_buffer.as_raw() as *mut std::ffi::c_void,
+            }),
+        })
+    }
+}
+
+impl mln_gfx::gpu::Commands for CustomLayerPass {
+    fn plugin_stage(&self, layer_depth: f64) -> Option<mln_plugin::LendStage<'_>> {
+        Some(mln_plugin::LendStage::Pass {
+            backend: mln_plugin::RenderBackend::Vulkan,
+            pass: mln_plugin::LendPass::Vulkan(mln_plugin::VulkanPass {
+                context: plugin_context(&self.device),
+                command_buffer: self.command_buffer.as_raw() as *mut std::ffi::c_void,
+                render_pass: self.render_pass.as_raw(),
+                subpass: self.subpass,
+                sample_count: self.samples.as_raw(),
+                color_format: self.color_format.as_raw() as u32,
+                depth_stencil_format: self.depth_stencil_format.as_raw() as u32,
+            }),
+            layer_depth,
+        })
+    }
+}

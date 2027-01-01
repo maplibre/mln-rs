@@ -16,20 +16,13 @@
 #include <string.h>
 
 #include "maplibre_native_c.h"
+#include "maplibre_rpc.h"
 
 #ifdef _WIN32
 #include <windows.h>
 #else
 #include <pthread.h>
 #endif
-
-// A JSON document of the text, or at the URL, in the C string `text_`.
-#define PROBE_JSON_DOCUMENT(document_kind, text_)       \
-  (&(const mln_json_document){                          \
-    .size = sizeof(mln_json_document),                  \
-    .kind = (document_kind),                            \
-    .data = {.text = mln_buffer_view_from_cstr(text_)}, \
-  })
 
 // Waits for one completion, which a native thread delivers. The deliverer
 // writes the result before it signals, and the waiter reads it after.
@@ -55,37 +48,17 @@ static inline void probe_latch_init(probe_latch* latch) {
 #endif
 }
 
-static inline void probe_latch_deliver(
-  void* user_data, const mln_completion_result* result
-) {
-  probe_latch* latch = user_data;
-  size_t diagnostic_size = result->diagnostic.size;
-  if (diagnostic_size >= sizeof(latch->diagnostic)) {
-    diagnostic_size = sizeof(latch->diagnostic) - 1;
-  }
-  if (diagnostic_size > 0) {
-    memcpy(latch->diagnostic, result->diagnostic.data, diagnostic_size);
-  }
-  latch->diagnostic[diagnostic_size] = '\0';
+static inline void probe_latch_signal(probe_latch* latch, mln_status status) {
 #ifdef _WIN32
-  latch->status = result->status;
+  latch->status = status;
   SetEvent(latch->delivered);
 #else
   pthread_mutex_lock(&latch->lock);
-  latch->status = result->status;
+  latch->status = status;
   latch->done = true;
   pthread_cond_broadcast(&latch->changed);
   pthread_mutex_unlock(&latch->lock);
 #endif
-}
-
-static inline mln_completion probe_latch_completion(probe_latch* latch) {
-  probe_latch_init(latch);
-  return (mln_completion){
-    .size = sizeof(mln_completion),
-    .callback = probe_latch_deliver,
-    .user_data = latch,
-  };
 }
 
 // The program's CTest entry bounds the wait.
@@ -113,41 +86,9 @@ static inline void probe_require(mln_status status, const char* what) {
   }
 }
 
-// Submits a command that takes `completion` and waits for its terminal status.
-#define PROBE_AWAIT(what, expression)                           \
-  do {                                                          \
-    probe_latch latch;                                          \
-    mln_completion completion = probe_latch_completion(&latch); \
-    probe_require((expression), what);                          \
-    probe_require(probe_latch_wait(&latch), what);              \
-  } while (false)
-
-static inline void probe_discard(
-  void* user_data, const mln_completion_result* result
-) {
-  (void)user_data;
-  (void)result;
-}
-
-static const mln_completion probe_discarding_completion = {
-  .size = sizeof(mln_completion),
-  .callback = probe_discard,
-};
-
-static inline void probe_consume_log(
-  void* user_data, uint32_t severity, uint32_t event, int64_t code,
-  mln_buffer_view message
-) {
-  (void)user_data;
-  (void)severity;
-  (void)event;
-  (void)code;
-  (void)message;
-}
-
 // A style whose GeoJSON source keeps the tile workers busy. Its glyph and
 // sprite requests reach the resource provider, which fails them, and the
-// failures reach the log callback.
+// failures reach the log mailbox.
 static const char probe_style_json[] =
   "{\"version\":8,"
   "\"glyphs\":\"custom://glyphs/{fontstack}/{range}.pbf\","
@@ -186,87 +127,172 @@ static inline void probe_write_points(void) {
   );
 }
 
-// Serves the style and its GeoJSON data, and fails every other request, from
-// inside the callback on the file source thread that asks.
-static inline void probe_provide(
-  void* user_data, const mln_resource_request_info* request,
-  mln_resource_request handle
-) {
-  (void)user_data;
-  const char* url = request->requested_url.data;
-  const char* body = NULL;
-  if (strcmp(url, "custom://style.json") == 0) {
-    body = probe_style_json;
-  } else if (strcmp(url, "custom://points.geojson") == 0) {
-    body = probe_points_json;
-  }
-  mln_resource_response response = {.size = sizeof(mln_resource_response)};
-  if (body != NULL) {
-    response.status = MLN_RESOURCE_RESPONSE_STATUS_OK;
-    response.bytes = (const uint8_t*)body;
-    response.byte_count = strlen(body);
-  } else {
-    response.status = MLN_RESOURCE_RESPONSE_STATUS_ERROR;
-    response.error_reason = MLN_RESOURCE_ERROR_REASON_NOT_FOUND;
-  }
-  (void)mln_resource_request_complete(handle, &response, NULL);
+static inline bool probe_url(mln_buffer_view url, const char* value) {
+  return url.size == strlen(value) && memcmp(url.data, value, url.size) == 0;
 }
 
-// Writes the probe's data and installs the process-global log callback,
-// delivering every severity on MapLibre's logging thread.
+static inline void probe_provide(uint64_t handle, mln_buffer_view url) {
+  const char* body = NULL;
+  if (probe_url(url, "custom://style.json")) {
+    body = probe_style_json;
+  } else if (probe_url(url, "custom://points.geojson")) {
+    body = probe_points_json;
+  }
+  mln_msg_resource_answer answer = {0};
+  if (!body) {
+    answer.outcome.kind = MLN_RESOURCE_OUTCOME_FAIL;
+    answer.outcome.data.fail_value.reason = MLN_RESOURCE_FAILURE_NOT_FOUND;
+  }
+  mln_rpc_client client = {0};
+  (void)mln_rpc_answer_resource(
+    &client, handle, answer, mln_buffer_view_from_cstr(body), NULL
+  );
+  mln_rpc_close(&client);
+}
+
+typedef struct probe_provider {
+  uint64_t mailbox;
+  probe_latch ready;
+} probe_provider;
+
+static inline void probe_serve(void* data) {
+  probe_provider* host = data;
+  mln_reply batch = {0};
+  probe_require(
+    mln_mailbox_drain(host->mailbox, &batch, NULL), "reading requests"
+  );
+  mln_wire_reader reader = {batch.message.data, batch.message.length};
+  uint64_t count;
+  if (!mln_wire_read_u64(&reader, &count)) abort();
+  for (uint64_t i = 0; i < count; ++i) {
+    mln_msg_envelope envelope;
+    if (!mln_wire_read_envelope(&reader, &envelope)) abort();
+    if (envelope.correlation) {
+      probe_latch_signal(&host->ready, envelope.status);
+      continue;
+    }
+    mln_wire_reader body = {envelope.message.data, envelope.message.size};
+    mln_view_notice notice;
+    if (!mln_wire_read_notice(&body, &notice)) abort();
+    if (notice.kind == MLN_NOTICE_RESOURCE_REQUEST) {
+      const mln_msg_resource_task task = notice.data.resource_request_value;
+      probe_provide(task.request, task.input.url);
+    }
+  }
+  mln_reply_free(&batch);
+}
+
+// Keep a log mailbox alive during process exit, including the log thread.
 static inline void probe_start(void) {
   probe_write_points();
-  const mln_log_handler handler = {
-    .size = sizeof(mln_log_handler),
-    .callback = probe_consume_log,
+  uint64_t mailbox = 0;
+  probe_require(
+    mln_mailbox_create(NULL, &mailbox, NULL), "creating the log mailbox"
+  );
+  const mln_msg_log_options options = {
+    .subscription = 1, .asynchronous = {true, {true, true, true}}
   };
+  mln_rpc_client rpc = {0};
   probe_require(
-    mln_log_set_callback(&handler, NULL), "installing the log callback"
+    mln_rpc_set_logging(
+      &rpc, (mln_msg_option_log_options){true, options}, mailbox, 1, NULL
+    ),
+    "subscribing to logs"
   );
-  probe_require(
-    mln_log_set_async_severity_mask(MLN_LOG_SEVERITY_FLAG_ALL, NULL),
-    "making every log severity asynchronous"
-  );
+  mln_rpc_close(&rpc);
 }
 
 static inline mln_runtime probe_create_runtime(void) {
-  mln_runtime_options options = {.size = sizeof(mln_runtime_options)};
+  mln_rpc_client rpc = {0};
   mln_runtime runtime = MLN_HANDLE_NULL;
   probe_require(
-    mln_runtime_create(&options, &runtime, NULL), "creating a runtime"
+    mln_rpc_create_runtime(&rpc, (mln_msg_create_runtime){0}, &runtime, NULL),
+    "creating a runtime"
   );
-  const mln_resource_provider provider = {
-    .size = sizeof(mln_resource_provider), .callback = probe_provide
+  // The probe deliberately leaves the runtime live through process exit.
+  probe_provider* provider = calloc(1, sizeof(*provider));
+  if (!provider) abort();
+  probe_latch_init(&provider->ready);
+  const mln_wake wake = {
+    .callback = probe_serve, .user_data = provider, .release_user_data = free
   };
-  PROBE_AWAIT(
-    "installing the resource provider",
-    mln_runtime_set_resource_provider(runtime, &provider, &completion, NULL)
+  probe_require(
+    mln_mailbox_create(&wake, &provider->mailbox, NULL),
+    "creating a provider mailbox"
   );
+  const mln_msg_option_resource_provider input = {.present = true};
+  probe_require(
+    mln_rpc_set_resource_provider(
+      &rpc, runtime, input, provider->mailbox, 1, NULL
+    ),
+    "installing the resource provider"
+  );
+  probe_require(probe_latch_wait(&provider->ready), "waiting for the provider");
+  mln_rpc_close(&rpc);
   return runtime;
 }
 
-// Creates a map on `runtime` and starts loading the probe's style, without
-// waiting for the load.
-static inline mln_map probe_create_map(mln_runtime runtime) {
+static inline void probe_rpc_ready(void* latch) {
+  probe_latch_signal(latch, MLN_STATUS_OK);
+}
+
+static inline uint64_t probe_mailbox(probe_latch* latch) {
+  probe_latch_init(latch);
+  const mln_wake wake = {.callback = probe_rpc_ready, .user_data = latch};
+  uint64_t mailbox = 0;
+  probe_require(mln_mailbox_create(&wake, &mailbox, NULL), "creating mailbox");
+  return mailbox;
+}
+
+static inline void probe_wait_reply(
+  mln_rpc_client* client, uint64_t mailbox, probe_latch* latch
+) {
+  probe_require(probe_latch_wait(latch), "waiting for a reply");
+  probe_require(
+    mln_mailbox_drain(mailbox, &client->reply, NULL), "reading the reply"
+  );
+  mln_wire_reader reader = {
+    client->reply.message.data, client->reply.message.length
+  };
+  uint64_t count;
+  mln_msg_envelope envelope;
+  if (
+    !mln_wire_read_u64(&reader, &count) || count != 1 ||
+    !mln_wire_read_envelope(&reader, &envelope)
+  )
+    exit(1);
+  probe_require(envelope.status, "completing a call");
+  mln_handle_dispose(mailbox, NULL);
+}
+
+static inline mln_map probe_empty_map(mln_runtime runtime) {
   probe_latch latch;
-  const mln_completion completion = probe_latch_completion(&latch);
-  mln_map_create_options options = {.size = sizeof(mln_map_create_options)};
-  options.initial_extent =
-    (mln_logical_extent){.width = 256, .height = 256, .scale_factor = 1.0};
+  const uint64_t mailbox = probe_mailbox(&latch);
+  mln_rpc_client client = {0};
+  const mln_msg_create_map options = {
+    .initial_extent = {.width = 256, .height = 256, .scale_factor = 1.0}
+  };
   mln_map map = MLN_HANDLE_NULL;
   probe_require(
-    mln_runtime_create_map(runtime, &options, &map, &completion, NULL),
+    mln_rpc_create_map(&client, runtime, options, mailbox, 1, &map, NULL),
     "creating a map"
   );
-  probe_require(probe_latch_wait(&latch), "creating a map");
+  probe_wait_reply(&client, mailbox, &latch);
+  mln_rpc_close(&client);
+  return map;
+}
+
+// Starts loading the probe's style without waiting for the load.
+static inline mln_map probe_create_map(mln_runtime runtime) {
+  const mln_map map = probe_empty_map(runtime);
+  mln_rpc_client client = {0};
   probe_require(
-    mln_map_set_style(
-      map,
-      PROBE_JSON_DOCUMENT(MLN_JSON_DOCUMENT_KIND_URL, "custom://style.json"),
-      &probe_discarding_completion, NULL
+    mln_rpc_set_style_url(
+      &client, map, mln_buffer_view_from_cstr("custom://style.json"), 0, 0, NULL
     ),
     "setting the style"
   );
+  mln_rpc_close(&client);
   return map;
 }
 

@@ -11,6 +11,7 @@
 
 #include <stdio.h>
 
+#include "support/frames.h"
 #include "support/map.h"
 #include "support/resources.h"
 #include "support/test_support.h"
@@ -56,21 +57,25 @@ typedef struct mlt_tile {
 } mlt_tile;
 
 static void serve_recorded_tile(
-  void* user_data, const mln_resource_request_info* request,
-  mln_resource_request handle
+  void* user_data, const mln_view_notice* notice, mln_buffer_view bulk
 ) {
+  (void)bulk;
+  uint64_t handle;
+  const mln_msg_resource_request* request = mln_test_resource(notice, &handle);
+  if (!request) return;
   const mlt_tile* tile = user_data;
   (void)request;
-  const mln_resource_response response = {
-    .size = sizeof(mln_resource_response),
-    .status = MLN_RESOURCE_RESPONSE_STATUS_OK,
-    .bytes = tile->bytes,
-    .byte_count = tile->byte_count,
+  const mln_test_response response = {
+    .metadata.outcome.kind = MLN_RESOURCE_OUTCOME_DATA,
+    .body.data = tile->bytes,
+    .body.size = tile->byte_count,
   };
   mln_test_request_answer(handle, &response);
 }
 
 typedef struct mlt_map {
+  mln_test_host tiles;
+  mln_test_host host;
   mlt_tile tile;
   mln_runtime runtime;
   mln_map map;
@@ -80,28 +85,33 @@ typedef struct mlt_map {
 // Runs on a MapLibre worker thread, where tile delivery may be called
 // directly.
 static void deliver_recorded_tile(
-  void* user_data, const mln_plugin_tile_fetch_info* info,
-  mln_tile_request request
+  void* user_data, const mln_view_notice* notice, mln_buffer_view bulk
 ) {
+  (void)bulk;
+  uint64_t request;
+  const mln_msg_tile_fetch* info = mln_test_tile_fetch(notice, &request);
+  if (!info) return;
   const mlt_tile* tile = user_data;
   (void)info;
-  const mln_plugin_tile_response response = {
-    .size = sizeof(mln_plugin_tile_response),
-    .kind = MLN_PLUGIN_TILE_RESPONSE_MLT,
-    .data.mlt = {.bytes = {.data = tile->bytes, .size = tile->byte_count}},
-  };
-  (void)mln_tile_request_deliver(request, &response, NULL);
+  (void)mln_test_tile_data(
+    request, MLN_TILE_OUTCOME_MLT,
+    (mln_buffer_view){tile->bytes, tile->byte_count}
+  );
 }
 
 static void add_plugin_source(mlt_map* map) {
   mln_test_load_style_and_wait(map->map, mln_test_empty_style_json);
-  MLN_TEST_AWAIT_OK(mln_map_add_style_source_json(
-    map->map, MLN_BUFFER_LITERAL("mlt-source"),
-    MLN_TEST_JSON_VALUE(MLN_BUFFER_LITERAL(plugin_source_json)), &completion.descriptor, NULL
+  MLN_TEST_RPC_OK(mln_rpc_add_style_source(
+    &rpc.client, map->map,
+    (mln_msg_add_source){
+      MLN_BUFFER_LITERAL("mlt-source"), MLN_JSON_LITERAL(plugin_source_json)
+    },
+    rpc.mailbox, 1, NULL
   ));
-  MLN_TEST_AWAIT_OK(mln_map_add_style_layer_json(
-    map->map, MLN_TEST_JSON_VALUE(MLN_BUFFER_LITERAL(plugin_source_layer_json)),
-    MLN_BUFFER_LITERAL(""), &completion.descriptor, NULL
+  MLN_TEST_RPC_OK(mln_rpc_add_style_layer(
+    &rpc.client, map->map,
+    (mln_msg_add_layer){.json = MLN_JSON_LITERAL(plugin_source_layer_json)},
+    rpc.mailbox, 1, NULL
   ));
 }
 
@@ -118,45 +128,30 @@ static void render_recorded_tile(
   if (delivery == DELIVER_FROM_PLUGIN_SOURCE) {
     mln_registry_builder builder = MLN_HANDLE_NULL;
     mln_registry registry = MLN_HANDLE_NULL;
-    MLN_TEST_OK(mln_registry_builder_create(true, &builder, NULL));
-    const mln_plugin_source_type_options source_options = {
-      .size = sizeof(mln_plugin_source_type_options),
-      .fields = MLN_PLUGIN_SOURCE_TYPE_OPTION_MAX_ZOOM,
+    builder = mln_test_create_registry_builder(true);
+    const mln_msg_tile_source source_options = {
       .name = MLN_BUFFER_LITERAL("test.mlt-source"),
-      .kind = MLN_PLUGIN_SOURCE_KIND_GEOMETRY,
-      .max_zoom = 0.0,
+      .kind.kind = MLN_TILE_SOURCE_KIND_GEOMETRY,
+      .max_zoom = {true, 0}
     };
-    const mln_plugin_source_handler handler = {
-      .size = sizeof(mln_plugin_source_handler),
-      .fetch_tile = deliver_recorded_tile,
-      .user_data = &out->tile,
-    };
-    MLN_TEST_OK(mln_registry_builder_register_source_type(
-      builder, &source_options, &handler, NULL
-    ));
-    MLN_TEST_OK(mln_registry_builder_build(builder, &registry, NULL));
+    mln_test_host_open(&out->tiles, deliver_recorded_tile, &out->tile);
+    MLN_TEST_OK(mln_test_register_tiles(&out->tiles, builder, source_options));
+    registry = mln_test_build_registry(builder);
     mln_handle_dispose(builder, NULL);
-    out->runtime = mln_test_create_runtime_with_options((mln_runtime_options){
-      .size = sizeof(mln_runtime_options),
-      .registry = registry,
-    });
+    out->runtime =
+      mln_test_create_runtime_with_options((mln_msg_create_runtime){
+        .registry = {true, registry},
+      });
     mln_handle_dispose(registry, NULL);
   } else {
     out->runtime = mln_test_create_runtime();
   }
-  const mln_resource_provider provider = {
-    .size = sizeof(mln_resource_provider),
-    .callback = serve_recorded_tile,
-    .user_data = &out->tile,
-  };
-  MLN_TEST_AWAIT_OK(mln_runtime_set_resource_provider(
-    out->runtime, &provider, &completion.descriptor, NULL
-  ));
+  mln_test_serve(out->runtime, &out->host, serve_recorded_tile, &out->tile);
 
-  mln_map_create_options options = mln_test_map_options();
+  mln_msg_create_map options = mln_test_map_options();
   options.initial_extent =
-    (mln_logical_extent){.width = 64, .height = 64, .scale_factor = 1.0};
-  options.map_mode = MLN_MAP_MODE_STATIC;
+    (mln_msg_logical_extent){.width = 64, .height = 64, .scale_factor = 1.0};
+  options.map_mode = MLN_WIRE_MAP_MODE_STATIC;
   out->map = mln_test_create_map_with_options(out->runtime, &options);
   if (delivery == DELIVER_FROM_URL) {
     mln_test_load_style_and_wait(out->map, MLN_BUFFER_LITERAL(mlt_style_json));
@@ -173,25 +168,27 @@ static void destroy_mlt_map(mlt_map* map) {
   mln_test_render_fixture_destroy(&map->fixture);
   mln_test_destroy_map(map->map);
   mln_test_destroy_runtime(map->runtime);
+  mln_test_host_close(&map->host);
+  if (map->tiles.mailbox) mln_test_host_close(&map->tiles);
   free(map->tile.bytes);
 }
 
 static size_t count_admin_features(const mlt_map* map) {
   const mln_buffer_view source_layers[] = {MLN_BUFFER_LITERAL("admin")};
-  mln_source_feature_query_options options = {
-    .size = sizeof(mln_source_feature_query_options)
+  const mln_msg_source_query input = {
+    .source_id = MLN_BUFFER_LITERAL("mlt-source"),
+    .options.layer_ids = {true, {source_layers, 1}},
   };
-  options.fields |= MLN_SOURCE_FEATURE_QUERY_OPTION_SOURCE_LAYER_IDS;
-  options.source_layer_ids = source_layers;
-  options.source_layer_id_count = 1;
-  mln_test_completion query = mln_test_completion_default(0);
-  MLN_TEST_OK(mln_map_query_source_features(
-    map->fixture.map, MLN_BUFFER_LITERAL("mlt-source"), &options,
-    &query.descriptor, NULL
+  mln_test_rpc rpc = mln_test_rpc_open();
+  MLN_TEST_OK(mln_rpc_query_source_features(
+    &rpc.client, map->fixture.map, input, rpc.mailbox, 1, NULL
   ));
-  MLN_TEST_OK(mln_test_render_fixture_finish_operation(&map->fixture, &query));
-  const size_t count = mln_test_completion_value_count(&query);
-  mln_test_completion_destroy(&query);
+  MLN_TEST_OK(mln_test_render_rpc_wait(&map->fixture, &rpc));
+  mln_wire_reader reader = {rpc.reply.message.data, rpc.reply.message.size};
+  mln_wire_sequence features;
+  TEST_ASSERT_TRUE(mln_wire_read_vec_source_feature(&reader, &features));
+  const size_t count = features.count;
+  mln_test_rpc_close(&rpc);
   return count;
 }
 
@@ -217,6 +214,4 @@ static void a_tile_decodes_with_and_without_fast_pfor(void) {
   }
 }
 
-MLN_TEST_GROUP {
-  RUN_TEST(a_tile_decodes_with_and_without_fast_pfor);
-}
+MLN_TEST_GROUP { RUN_TEST(a_tile_decodes_with_and_without_fast_pfor); }

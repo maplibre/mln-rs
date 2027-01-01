@@ -196,7 +196,7 @@ impl Gpu for Failing<'_> {
         }
         self.gpu.draw(draw)
     }
-    fn lend(&mut self, f: &mut dyn FnMut(&mut dyn std::any::Any)) -> Result<(), GpuError> {
+    fn lend(&mut self, f: &mut dyn FnMut(&mut dyn mln_gfx::gpu::Commands)) -> Result<(), GpuError> {
         self.gpu.lend(f)
     }
     fn end_pass(&mut self) -> Result<(), GpuError> {

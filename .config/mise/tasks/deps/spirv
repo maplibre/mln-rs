@@ -22,8 +22,8 @@
 #MISE   "examples/common/src/app/demos/forecast/sprite.frag.glsl",
 #MISE   "examples/desktop/src/overlay.vert",
 #MISE   "examples/desktop/src/overlay.frag",
-#MISE   "ffi/plugin-c/examples/quad.vert",
-#MISE   "ffi/plugin-c/examples/quad.frag",
+#MISE   "bindings/rust/examples/quad.vert",
+#MISE   "bindings/rust/examples/quad.frag",
 #MISE   "tools/spirv/src/**/*.rs",
 #MISE ]
 #MISE outputs=[
@@ -32,7 +32,7 @@
 #MISE   "crates/plugins/*/src/*.br",
 #MISE   "examples/common/src/app/demos/forecast/shader.br",
 #MISE   "examples/desktop/src/overlay.*.spv",
-#MISE   "ffi/plugin-c/examples/quad.br",
+#MISE   "bindings/rust/examples/quad.br",
 #MISE ]
 #MISE enable_tools=["rust"]
 #MISE cache.enabled=true

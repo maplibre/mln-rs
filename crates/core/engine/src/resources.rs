@@ -176,8 +176,7 @@ fn unsupported_scheme(scheme: &str, url: &str, declined: bool) -> Response {
     let advice = if declined {
         "the registered resource provider declined this request; update it to serve this scheme"
     } else {
-        "register a resource provider with mln_runtime_set_resource_provider() or Runtime::set_resource_provider to \
-         serve this scheme"
+        "register a resource provider with set_resource_provider to serve this scheme"
     };
     let message =
         format!("unsupported URL scheme \"{scheme}\" for network request \"{}\"; {advice}", redacted_url(url));

@@ -3,7 +3,6 @@
 mod elements;
 mod helpers;
 
-use std::any::Any;
 use std::ops::{Deref, DerefMut, RangeInclusive};
 #[cfg(not(target_family = "wasm"))]
 use std::sync::Arc;
@@ -3095,7 +3094,7 @@ impl Gpu for GlGpu {
 
     /// Lends the current context: inside a pass, with its framebuffer bound
     /// and the viewport covering it.
-    fn lend(&mut self, f: &mut dyn FnMut(&mut dyn Any)) -> Result<(), GpuError> {
+    fn lend(&mut self, f: &mut dyn FnMut(&mut dyn mln_gfx::gpu::Commands)) -> Result<(), GpuError> {
         let Some(open) = &self.pass else {
             return self.current(|gpu| {
                 let mut encoder = CustomLayerEncoder {

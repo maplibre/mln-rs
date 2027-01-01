@@ -19,8 +19,7 @@ pub enum CameraChangeMode {
     Animated,
 }
 
-/// What moved the camera, as the C API's
-/// `mln_camera_change_source` reports it.
+/// What moved the camera.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[repr(u32)]
 pub enum CameraChangeSource {
@@ -113,8 +112,7 @@ pub struct RenderFrameStatus {
     pub rendering_stats: Arc<RenderingStats>,
 }
 
-/// An event of a map. The variants match the C API's
-/// `mln_runtime_event_type` values for maps.
+/// An event raised by a map.
 ///
 /// The render events come in continuous mode only. A static map reports
 /// its still images through the callback of

@@ -90,7 +90,7 @@ struct Shared {
 /// Register it on an in-process registry with
 /// `RegistryBuilder::add_layer_plugin(LocationPuckPlugin::new())` or over the
 /// C Plugin ABI with
-/// `mln_plugin_c::RegistryBuilder::register_layer(LocationPuckPlugin::new())`.
+/// `mln_plugin_guest::PluginRegistrar::register_layer(LocationPuckPlugin::new())`.
 #[derive(Debug, Default)]
 pub struct LocationPuckPlugin {
     shared: Option<Shared>,

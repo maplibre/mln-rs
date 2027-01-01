@@ -6,27 +6,37 @@
 #include "support/test_support.h"
 
 static void add_source(mln_map map, const char* id) {
-  MLN_TEST_AWAIT_OK(mln_map_add_style_source_json(
-    map, mln_buffer_view_from_cstr(id),
-    MLN_TEST_JSON_VALUE(MLN_BUFFER_LITERAL(MLN_TEST_EMPTY_GEOJSON_SOURCE)), &completion.descriptor,
-    NULL
+  MLN_TEST_RPC_OK(mln_rpc_add_style_source(
+    &rpc.client, map,
+    (mln_msg_add_source){
+      mln_buffer_view_from_cstr(id),
+      MLN_JSON_LITERAL(MLN_TEST_EMPTY_GEOJSON_SOURCE)
+    },
+    rpc.mailbox, 1, NULL
   ));
 }
 
 static void add_layer(mln_map map, const char* json, const char* before) {
-  MLN_TEST_AWAIT_OK(mln_map_add_style_layer_json(
-    map, MLN_TEST_JSON_VALUE(mln_buffer_view_from_cstr(json)), mln_buffer_view_from_cstr(before),
-    &completion.descriptor, NULL
+  MLN_TEST_RPC_OK(mln_rpc_add_style_layer(
+    &rpc.client, map,
+    (mln_msg_add_layer){
+      .json = mln_json_cstr(json),
+      .before = mln_test_optional_string(mln_buffer_view_from_cstr(before))
+    },
+    rpc.mailbox, 1, NULL
   ));
 }
 
 static void add_dem_source(mln_map map, const char* id) {
-  MLN_TEST_AWAIT_OK(mln_map_add_style_source_json(
-    map, mln_buffer_view_from_cstr(id),
-    MLN_TEST_JSON_VALUE(MLN_BUFFER_LITERAL(
-      "{\"type\":\"raster-dem\",\"tiles\":[\"fixture://dem/{z}/{x}/{y}.png\"]}"
-    )),
-    &completion.descriptor, NULL
+  MLN_TEST_RPC_OK(mln_rpc_add_style_source(
+    &rpc.client, map,
+    (mln_msg_add_source){
+      mln_buffer_view_from_cstr(id), MLN_JSON_LITERAL(
+                                       "{\"type\":\"raster-dem\",\"tiles\":["
+                                       "\"fixture://dem/{z}/{x}/{y}.png\"]}"
+                                     )
+    },
+    rpc.mailbox, 1, NULL
   ));
 }
 
@@ -63,37 +73,49 @@ static void a_listed_layer_reports_scalars_and_carries_the_source_ids(void) {
   TEST_ASSERT_TRUE(probe.found);
   TEST_ASSERT_EQUAL_STRING("info-layer", probe.info.id);
   TEST_ASSERT_EQUAL_STRING("circle", probe.info.type);
-  TEST_ASSERT_EQUAL_UINT32(
-    MLN_STYLE_LAYER_VISIBILITY_VISIBLE, probe.info.visibility
-  );
+  TEST_ASSERT_TRUE(probe.info.visible);
   TEST_ASSERT_EQUAL_STRING("info-source", probe.info.source_id);
   TEST_ASSERT_EQUAL_STRING("", probe.info.source_layer);
   TEST_ASSERT_EQUAL_DOUBLE(-INFINITY, probe.info.min_zoom);
   TEST_ASSERT_EQUAL_DOUBLE(INFINITY, probe.info.max_zoom);
 
-  MLN_TEST_AWAIT_OK(mln_map_set_style_layer_property(
-    map, MLN_BUFFER_LITERAL("info-layer"), MLN_BUFFER_LITERAL("minzoom"),
-    MLN_TEST_JSON_VALUE(MLN_BUFFER_LITERAL("3.0")), &completion.descriptor, NULL
+  MLN_TEST_RPC_OK(mln_rpc_set_style_layer_property(
+    &rpc.client, map,
+    (mln_msg_set_layer_property){
+      MLN_BUFFER_LITERAL("info-layer"), MLN_BUFFER_LITERAL("minzoom"),
+      MLN_JSON_LITERAL("3.0")
+    },
+    rpc.mailbox, 1, NULL
   ));
-  MLN_TEST_AWAIT_OK(mln_map_set_style_layer_property(
-    map, MLN_BUFFER_LITERAL("info-layer"), MLN_BUFFER_LITERAL("maxzoom"),
-    MLN_TEST_JSON_VALUE(MLN_BUFFER_LITERAL("12.0")), &completion.descriptor, NULL
+  MLN_TEST_RPC_OK(mln_rpc_set_style_layer_property(
+    &rpc.client, map,
+    (mln_msg_set_layer_property){
+      MLN_BUFFER_LITERAL("info-layer"), MLN_BUFFER_LITERAL("maxzoom"),
+      MLN_JSON_LITERAL("12.0")
+    },
+    rpc.mailbox, 1, NULL
   ));
-  MLN_TEST_AWAIT_OK(mln_map_set_style_layer_property(
-    map, MLN_BUFFER_LITERAL("info-layer"), MLN_BUFFER_LITERAL("visibility"),
-    MLN_TEST_JSON_VALUE(MLN_BUFFER_LITERAL("\"none\"")), &completion.descriptor, NULL
+  MLN_TEST_RPC_OK(mln_rpc_set_style_layer_property(
+    &rpc.client, map,
+    (mln_msg_set_layer_property){
+      MLN_BUFFER_LITERAL("info-layer"), MLN_BUFFER_LITERAL("visibility"),
+      MLN_JSON_LITERAL("\"none\"")
+    },
+    rpc.mailbox, 1, NULL
   ));
-  MLN_TEST_AWAIT_OK(mln_map_set_style_layer_property(
-    map, MLN_BUFFER_LITERAL("info-layer"), MLN_BUFFER_LITERAL("source-layer"),
-    MLN_TEST_JSON_VALUE(MLN_BUFFER_LITERAL("\"roads\"")), &completion.descriptor, NULL
+  MLN_TEST_RPC_OK(mln_rpc_set_style_layer_property(
+    &rpc.client, map,
+    (mln_msg_set_layer_property){
+      MLN_BUFFER_LITERAL("info-layer"), MLN_BUFFER_LITERAL("source-layer"),
+      MLN_JSON_LITERAL("\"roads\"")
+    },
+    rpc.mailbox, 1, NULL
   ));
   probe = find_layer(map, "info-layer");
   TEST_ASSERT_TRUE(probe.found);
   TEST_ASSERT_EQUAL_DOUBLE(3.0, probe.info.min_zoom);
   TEST_ASSERT_EQUAL_DOUBLE(12.0, probe.info.max_zoom);
-  TEST_ASSERT_EQUAL_UINT32(
-    MLN_STYLE_LAYER_VISIBILITY_NONE, probe.info.visibility
-  );
+  TEST_ASSERT_FALSE(probe.info.visible);
   TEST_ASSERT_EQUAL_STRING("roads", probe.info.source_layer);
 
   mln_test_destroy_map(map);
@@ -104,23 +126,29 @@ static void a_listed_layer_reports_scalars_and_carries_the_source_ids(void) {
 static mln_status read_layer_property(
   mln_map map, const char* layer, const char* name, char* out, size_t capacity
 ) {
-  mln_test_completion completion = mln_test_completion_buffer_view();
-  MLN_TEST_OK(mln_map_get_style_layer_property(
-    map, mln_buffer_view_from_cstr(layer), mln_buffer_view_from_cstr(name),
-    &completion.descriptor, NULL
+  mln_test_rpc rpc = mln_test_rpc_open();
+  MLN_TEST_OK(mln_rpc_style_layer_property(
+    &rpc.client, map,
+    (mln_msg_layer_property){
+      mln_buffer_view_from_cstr(layer), mln_buffer_view_from_cstr(name)
+    },
+    rpc.mailbox, 1, NULL
   ));
-  return mln_test_style_finish_text(&completion, out, capacity, NULL);
+  return mln_test_rpc_text(&rpc, out, capacity, NULL);
 }
 
 static mln_status read_layer_filter(
   mln_map map, const char* layer, char* out, size_t capacity
 ) {
-  mln_test_completion completion = mln_test_completion_buffer_view();
-  MLN_TEST_OK(mln_map_get_style_layer_property(
-    map, mln_buffer_view_from_cstr(layer), MLN_BUFFER_LITERAL("filter"),
-    &completion.descriptor, NULL
+  mln_test_rpc rpc = mln_test_rpc_open();
+  MLN_TEST_OK(mln_rpc_style_layer_property(
+    &rpc.client, map,
+    (mln_msg_layer_property){
+      mln_buffer_view_from_cstr(layer), MLN_BUFFER_LITERAL("filter")
+    },
+    rpc.mailbox, 1, NULL
   ));
-  return mln_test_style_finish_text(&completion, out, capacity, NULL);
+  return mln_test_rpc_text(&rpc, out, capacity, NULL);
 }
 
 #define EXPECT_LAYER_PROPERTY(expected, map, layer, name)             \
@@ -140,12 +168,16 @@ static void collision_groups_require_an_experimental_registry(void) {
   mln_map map = mln_test_create_styled_map(runtime);
   add_source(map, "points");
   add_layer(map, layer, "");
-  MLN_TEST_EXPECT_COMMAND_FAILED(
+  MLN_TEST_RPC_EXPECT(
     MLN_STATUS_INVALID_ARGUMENT, "experimental",
-    mln_map_set_style_layer_property(
-      map, MLN_BUFFER_LITERAL("labels"),
-      MLN_BUFFER_LITERAL("org.maplibre.mlnrs:symbol-collision-groups"),
-      MLN_TEST_JSON_VALUE(MLN_BUFFER_LITERAL("[\"pins\"]")), &completion.descriptor, NULL
+    mln_rpc_set_style_layer_property(
+      &rpc.client, map,
+      (mln_msg_set_layer_property){
+        MLN_BUFFER_LITERAL("labels"),
+        MLN_BUFFER_LITERAL("org.maplibre.mlnrs:symbol-collision-groups"),
+        MLN_JSON_LITERAL("[\"pins\"]")
+      },
+      rpc.mailbox, 1, NULL
     )
   );
   mln_test_destroy_map(map);
@@ -153,22 +185,27 @@ static void collision_groups_require_an_experimental_registry(void) {
 
   mln_registry_builder builder = MLN_HANDLE_NULL;
   mln_registry registry = MLN_HANDLE_NULL;
-  MLN_TEST_OK(mln_registry_builder_create(true, &builder, NULL));
-  MLN_TEST_OK(mln_registry_builder_enable_experimental_style(builder, NULL));
-  MLN_TEST_OK(mln_registry_builder_build(builder, &registry, NULL));
+  builder = mln_test_create_registry_builder(true);
+  MLN_TEST_RPC_DISCARD(
+    mln_rpc_enable_experimental_style(&client, builder, NULL)
+  );
+  registry = mln_test_build_registry(builder);
   mln_handle_dispose(builder, NULL);
-  runtime = mln_test_create_runtime_with_options((mln_runtime_options){
-    .size = sizeof(mln_runtime_options),
-    .registry = registry,
+  runtime = mln_test_create_runtime_with_options((mln_msg_create_runtime){
+    .registry = {true, registry},
   });
   mln_handle_dispose(registry, NULL);
   map = mln_test_create_styled_map(runtime);
   add_source(map, "points");
   add_layer(map, layer, "");
-  MLN_TEST_AWAIT_OK(mln_map_set_style_layer_property(
-    map, MLN_BUFFER_LITERAL("labels"),
-    MLN_BUFFER_LITERAL("org.maplibre.mlnrs:symbol-collision-groups"),
-    MLN_TEST_JSON_VALUE(MLN_BUFFER_LITERAL("[\"pins\"]")), &completion.descriptor, NULL
+  MLN_TEST_RPC_OK(mln_rpc_set_style_layer_property(
+    &rpc.client, map,
+    (mln_msg_set_layer_property){
+      MLN_BUFFER_LITERAL("labels"),
+      MLN_BUFFER_LITERAL("org.maplibre.mlnrs:symbol-collision-groups"),
+      MLN_JSON_LITERAL("[\"pins\"]")
+    },
+    rpc.mailbox, 1, NULL
   ));
   EXPECT_LAYER_PROPERTY(
     "[\"pins\"]", map, "labels", "org.maplibre.mlnrs:symbol-collision-groups"
@@ -186,32 +223,46 @@ static void layer_properties_and_filters_round_trip_through_json(void) {
   );
 
   EXPECT_LAYER_PROPERTY("", map, "dots", "circle-radius");
-  MLN_TEST_AWAIT_OK(mln_map_set_style_layer_property(
-    map, MLN_BUFFER_LITERAL("dots"), MLN_BUFFER_LITERAL("circle-radius"),
-    MLN_TEST_JSON_VALUE(MLN_BUFFER_LITERAL("4")), &completion.descriptor, NULL
+  MLN_TEST_RPC_OK(mln_rpc_set_style_layer_property(
+    &rpc.client, map,
+    (mln_msg_set_layer_property){
+      MLN_BUFFER_LITERAL("dots"), MLN_BUFFER_LITERAL("circle-radius"),
+      MLN_JSON_LITERAL("4")
+    },
+    rpc.mailbox, 1, NULL
   ));
   EXPECT_LAYER_PROPERTY("4.0", map, "dots", "circle-radius");
-  MLN_TEST_AWAIT_OK(mln_map_set_style_layer_property(
-    map, MLN_BUFFER_LITERAL("dots"), MLN_BUFFER_LITERAL("circle-color"),
-    MLN_TEST_JSON_VALUE(MLN_BUFFER_LITERAL("\"#ff0000\"")), &completion.descriptor, NULL
+  MLN_TEST_RPC_OK(mln_rpc_set_style_layer_property(
+    &rpc.client, map,
+    (mln_msg_set_layer_property){
+      MLN_BUFFER_LITERAL("dots"), MLN_BUFFER_LITERAL("circle-color"),
+      MLN_JSON_LITERAL("\"#ff0000\"")
+    },
+    rpc.mailbox, 1, NULL
   ));
-  EXPECT_LAYER_PROPERTY(
-    "\"rgba(255,0,0,1)\"", map, "dots", "circle-color"
-  );
+  EXPECT_LAYER_PROPERTY("\"rgba(255,0,0,1)\"", map, "dots", "circle-color");
 
-  MLN_TEST_EXPECT_COMMAND_FAILED(
+  MLN_TEST_RPC_EXPECT(
     MLN_STATUS_INVALID_ARGUMENT, "property \"fill-color\" of layer \"dots\"",
-    mln_map_set_style_layer_property(
-      map, MLN_BUFFER_LITERAL("dots"), MLN_BUFFER_LITERAL("fill-color"),
-      MLN_TEST_JSON_VALUE(MLN_BUFFER_LITERAL("\"#00ff00\"")), &completion.descriptor, NULL
+    mln_rpc_set_style_layer_property(
+      &rpc.client, map,
+      (mln_msg_set_layer_property){
+        MLN_BUFFER_LITERAL("dots"), MLN_BUFFER_LITERAL("fill-color"),
+        MLN_JSON_LITERAL("\"#00ff00\"")
+      },
+      rpc.mailbox, 1, NULL
     )
   );
-  MLN_TEST_EXPECT_COMMAND_FAILED(
+  MLN_TEST_RPC_EXPECT(
     MLN_STATUS_INVALID_ARGUMENT,
     "property \"circle-radius\" of layer \"dots\" is not valid JSON",
-    mln_map_set_style_layer_property(
-      map, MLN_BUFFER_LITERAL("dots"), MLN_BUFFER_LITERAL("circle-radius"),
-      MLN_TEST_JSON_VALUE(MLN_BUFFER_LITERAL("{\"radius\":")), &completion.descriptor, NULL
+    mln_rpc_set_style_layer_property(
+      &rpc.client, map,
+      (mln_msg_set_layer_property){
+        MLN_BUFFER_LITERAL("dots"), MLN_BUFFER_LITERAL("circle-radius"),
+        MLN_JSON_LITERAL("{\"radius\":")
+      },
+      rpc.mailbox, 1, NULL
     )
   );
   EXPECT_LAYER_PROPERTY("4.0", map, "dots", "circle-radius");
@@ -222,15 +273,22 @@ static void layer_properties_and_filters_round_trip_through_json(void) {
   TEST_ASSERT_EQUAL_STRING("", filter);
   const mln_buffer_view kind_filter =
     MLN_BUFFER_LITERAL("[\"==\",[\"get\",\"kind\"],\"park\"]");
-  MLN_TEST_AWAIT_OK(mln_map_set_style_layer_property(
-    map, MLN_BUFFER_LITERAL("dots"), MLN_BUFFER_LITERAL("filter"), MLN_TEST_JSON_VALUE(kind_filter),
-    &completion.descriptor, NULL
+  MLN_TEST_RPC_OK(mln_rpc_set_style_layer_property(
+    &rpc.client, map,
+    (mln_msg_set_layer_property){
+      MLN_BUFFER_LITERAL("dots"), MLN_BUFFER_LITERAL("filter"), mln_json_text(kind_filter)
+    },
+    rpc.mailbox, 1, NULL
   ));
   MLN_TEST_OK(read_layer_filter(map, "dots", filter, sizeof(filter)));
   TEST_ASSERT_EQUAL_STRING("[\"==\",[\"get\",\"kind\"],\"park\"]", filter);
-  MLN_TEST_AWAIT_OK(mln_map_set_style_layer_property(
-    map, MLN_BUFFER_LITERAL("dots"), MLN_BUFFER_LITERAL("filter"),
-    MLN_TEST_JSON_VALUE(MLN_BUFFER_LITERAL("null")), &completion.descriptor, NULL
+  MLN_TEST_RPC_OK(mln_rpc_set_style_layer_property(
+    &rpc.client, map,
+    (mln_msg_set_layer_property){
+      MLN_BUFFER_LITERAL("dots"), MLN_BUFFER_LITERAL("filter"),
+      MLN_JSON_LITERAL("null")
+    },
+    rpc.mailbox, 1, NULL
   ));
   MLN_TEST_OK(read_layer_filter(map, "dots", filter, sizeof(filter)));
   TEST_ASSERT_EQUAL_STRING("", filter);
@@ -242,11 +300,11 @@ static void layer_properties_and_filters_round_trip_through_json(void) {
 static mln_status read_layer_json(
   mln_map map, const char* layer, char* out, size_t capacity, bool* found
 ) {
-  mln_test_completion completion = mln_test_completion_buffer_view();
-  MLN_TEST_OK(mln_map_get_style_layer_json(
-    map, mln_buffer_view_from_cstr(layer), &completion.descriptor, NULL
+  mln_test_rpc rpc = mln_test_rpc_open();
+  MLN_TEST_OK(mln_rpc_style_layer_json(
+    &rpc.client, map, mln_buffer_view_from_cstr(layer), rpc.mailbox, 1, NULL
   ));
-  return mln_test_style_finish_text(&completion, out, capacity, found);
+  return mln_test_rpc_text(&rpc, out, capacity, found);
 }
 
 static void root_properties_match_serialization_and_null_resets_zoom(void) {
@@ -263,16 +321,22 @@ static void root_properties_match_serialization_and_null_resets_zoom(void) {
 
   static const char* zoom_names[] = {"minzoom", "maxzoom"};
   for (size_t index = 0; index < 2; index += 1) {
-    MLN_TEST_AWAIT_OK(mln_map_set_style_layer_property(
-      map, MLN_BUFFER_LITERAL("dots"),
-      mln_buffer_view_from_cstr(zoom_names[index]), MLN_TEST_JSON_VALUE(MLN_BUFFER_LITERAL("4.5")),
-      &completion.descriptor, NULL
+    MLN_TEST_RPC_OK(mln_rpc_set_style_layer_property(
+      &rpc.client, map,
+      (mln_msg_set_layer_property){
+        MLN_BUFFER_LITERAL("dots"),
+        mln_buffer_view_from_cstr(zoom_names[index]), MLN_JSON_LITERAL("4.5")
+      },
+      rpc.mailbox, 1, NULL
     ));
     EXPECT_LAYER_PROPERTY("4.5", map, "dots", zoom_names[index]);
-    MLN_TEST_AWAIT_OK(mln_map_set_style_layer_property(
-      map, MLN_BUFFER_LITERAL("dots"),
-      mln_buffer_view_from_cstr(zoom_names[index]), MLN_TEST_JSON_VALUE(MLN_BUFFER_LITERAL("null")),
-      &completion.descriptor, NULL
+    MLN_TEST_RPC_OK(mln_rpc_set_style_layer_property(
+      &rpc.client, map,
+      (mln_msg_set_layer_property){
+        MLN_BUFFER_LITERAL("dots"),
+        mln_buffer_view_from_cstr(zoom_names[index]), MLN_JSON_LITERAL("null")
+      },
+      rpc.mailbox, 1, NULL
     ));
     EXPECT_LAYER_PROPERTY("", map, "dots", zoom_names[index]);
   }
@@ -299,9 +363,13 @@ static void layer_json_serializes_the_current_layer(void) {
     "\"background-color\":\"#ff0000\"}}",
     ""
   );
-  MLN_TEST_AWAIT_OK(mln_map_set_style_layer_property(
-    map, MLN_BUFFER_LITERAL("paper"), MLN_BUFFER_LITERAL("minzoom"),
-    MLN_TEST_JSON_VALUE(MLN_BUFFER_LITERAL("2.0")), &completion.descriptor, NULL
+  MLN_TEST_RPC_OK(mln_rpc_set_style_layer_property(
+    &rpc.client, map,
+    (mln_msg_set_layer_property){
+      MLN_BUFFER_LITERAL("paper"), MLN_BUFFER_LITERAL("minzoom"),
+      MLN_JSON_LITERAL("2.0")
+    },
+    rpc.mailbox, 1, NULL
   ));
 
   char json[512];
@@ -315,8 +383,8 @@ static void layer_json_serializes_the_current_layer(void) {
   );
   TEST_ASSERT_NOT_NULL(strstr(json, "\"minzoom\":2.0"));
 
-  MLN_TEST_AWAIT_OK(mln_map_remove_style_layer(
-    map, MLN_BUFFER_LITERAL("paper"), &completion.descriptor, NULL
+  MLN_TEST_RPC_OK(mln_rpc_remove_style_layer(
+    &rpc.client, map, MLN_BUFFER_LITERAL("paper"), rpc.mailbox, 1, NULL
   ));
   add_layer(map, json, "");
   char again[512];
@@ -331,9 +399,13 @@ static void layer_json_serializes_the_current_layer(void) {
 }
 
 static void move_layer(mln_map map, const char* layer, const char* before) {
-  MLN_TEST_AWAIT_OK(mln_map_move_style_layer(
-    map, mln_buffer_view_from_cstr(layer), mln_buffer_view_from_cstr(before),
-    &completion.descriptor, NULL
+  MLN_TEST_RPC_OK(mln_rpc_move_style_layer(
+    &rpc.client, map,
+    (mln_msg_move_layer){
+      .layer_id = mln_buffer_view_from_cstr(layer),
+      .before = mln_test_optional_string(mln_buffer_view_from_cstr(before))
+    },
+    rpc.mailbox, 1, NULL
   ));
 }
 
@@ -341,12 +413,15 @@ static void layers_list_in_style_order_after_moves(void) {
   mln_runtime runtime = mln_test_create_runtime();
   mln_map map = mln_test_create_styled_map(runtime);
   add_source(map, "points");
-  MLN_TEST_AWAIT_OK(mln_map_add_style_source_json(
-    map, MLN_BUFFER_LITERAL("tiles"),
-    MLN_TEST_JSON_VALUE(MLN_BUFFER_LITERAL(
-      "{\"type\":\"vector\",\"tiles\":[\"fixture://dem/{z}/{x}/{y}.png\"]}"
-    )),
-    &completion.descriptor, NULL
+  MLN_TEST_RPC_OK(mln_rpc_add_style_source(
+    &rpc.client, map,
+    (mln_msg_add_source){
+      MLN_BUFFER_LITERAL("tiles"),
+      MLN_JSON_LITERAL(
+        "{\"type\":\"vector\",\"tiles\":[\"fixture://dem/{z}/{x}/{y}.png\"]}"
+      )
+    },
+    rpc.mailbox, 1, NULL
   ));
   add_layer(map, "{\"id\":\"paper\",\"type\":\"background\"}", "");
   add_layer(
@@ -367,7 +442,6 @@ static void layers_list_in_style_order_after_moves(void) {
   const mln_test_style_list layers = mln_test_style_list_layers(map);
   MLN_TEST_OK(layers.status);
   TEST_ASSERT_EQUAL_size_t(3, layers.count);
-  TEST_ASSERT_EQUAL_UINT32(sizeof(mln_style_layer_info), layers.value_size);
   TEST_ASSERT_EQUAL_STRING("roads", layers.entries[0].id);
   TEST_ASSERT_EQUAL_STRING("line", layers.entries[0].type);
   TEST_ASSERT_EQUAL_STRING("tiles", layers.entries[0].source_id);
@@ -394,43 +468,63 @@ static void source_bindings_change_only_on_layers_that_take_a_source(void) {
   );
   add_layer(map, "{\"id\":\"paper\",\"type\":\"background\"}", "");
 
-  MLN_TEST_AWAIT_OK(mln_map_set_style_layer_property(
-    map, MLN_BUFFER_LITERAL("dots"), MLN_BUFFER_LITERAL("source"),
-    MLN_TEST_JSON_VALUE(MLN_BUFFER_LITERAL("\"not-yet-added\"")), &completion.descriptor, NULL
+  MLN_TEST_RPC_OK(mln_rpc_set_style_layer_property(
+    &rpc.client, map,
+    (mln_msg_set_layer_property){
+      MLN_BUFFER_LITERAL("dots"), MLN_BUFFER_LITERAL("source"),
+      MLN_JSON_LITERAL("\"not-yet-added\"")
+    },
+    rpc.mailbox, 1, NULL
   ));
   layer_probe probe = find_layer(map, "dots");
   TEST_ASSERT_EQUAL_STRING("not-yet-added", probe.info.source_id);
   EXPECT_LAYER_PROPERTY("\"not-yet-added\"", map, "dots", "source");
   TEST_ASSERT_EQUAL_STRING("", probe.info.source_layer);
-  MLN_TEST_AWAIT_OK(mln_map_set_style_layer_property(
-    map, MLN_BUFFER_LITERAL("dots"), MLN_BUFFER_LITERAL("source-layer"),
-    MLN_TEST_JSON_VALUE(MLN_BUFFER_LITERAL("\"pois\"")), &completion.descriptor, NULL
+  MLN_TEST_RPC_OK(mln_rpc_set_style_layer_property(
+    &rpc.client, map,
+    (mln_msg_set_layer_property){
+      MLN_BUFFER_LITERAL("dots"), MLN_BUFFER_LITERAL("source-layer"),
+      MLN_JSON_LITERAL("\"pois\"")
+    },
+    rpc.mailbox, 1, NULL
   ));
   probe = find_layer(map, "dots");
   TEST_ASSERT_EQUAL_STRING("pois", probe.info.source_layer);
   EXPECT_LAYER_PROPERTY("\"pois\"", map, "dots", "source-layer");
-  MLN_TEST_AWAIT_OK(mln_map_set_style_layer_property(
-    map, MLN_BUFFER_LITERAL("dots"), MLN_BUFFER_LITERAL("source-layer"),
-    MLN_TEST_JSON_VALUE(MLN_BUFFER_LITERAL("\"\"")), &completion.descriptor, NULL
+  MLN_TEST_RPC_OK(mln_rpc_set_style_layer_property(
+    &rpc.client, map,
+    (mln_msg_set_layer_property){
+      MLN_BUFFER_LITERAL("dots"), MLN_BUFFER_LITERAL("source-layer"),
+      MLN_JSON_LITERAL("\"\"")
+    },
+    rpc.mailbox, 1, NULL
   ));
   probe = find_layer(map, "dots");
   TEST_ASSERT_EQUAL_STRING("", probe.info.source_layer);
   EXPECT_LAYER_PROPERTY("", map, "dots", "source-layer");
 
-  MLN_TEST_EXPECT_COMMAND_FAILED(
+  MLN_TEST_RPC_EXPECT(
     MLN_STATUS_INVALID_ARGUMENT,
     "background layer \"paper\" does not take a source",
-    mln_map_set_style_layer_property(
-      map, MLN_BUFFER_LITERAL("paper"), MLN_BUFFER_LITERAL("source"),
-      MLN_TEST_JSON_VALUE(MLN_BUFFER_LITERAL("\"points\"")), &completion.descriptor, NULL
+    mln_rpc_set_style_layer_property(
+      &rpc.client, map,
+      (mln_msg_set_layer_property){
+        MLN_BUFFER_LITERAL("paper"), MLN_BUFFER_LITERAL("source"),
+        MLN_JSON_LITERAL("\"points\"")
+      },
+      rpc.mailbox, 1, NULL
     )
   );
-  MLN_TEST_EXPECT_COMMAND_FAILED(
+  MLN_TEST_RPC_EXPECT(
     MLN_STATUS_INVALID_ARGUMENT,
     "background layer \"paper\" does not take a source-layer",
-    mln_map_set_style_layer_property(
-      map, MLN_BUFFER_LITERAL("paper"), MLN_BUFFER_LITERAL("source-layer"),
-      MLN_TEST_JSON_VALUE(MLN_BUFFER_LITERAL("\"pois\"")), &completion.descriptor, NULL
+    mln_rpc_set_style_layer_property(
+      &rpc.client, map,
+      (mln_msg_set_layer_property){
+        MLN_BUFFER_LITERAL("paper"), MLN_BUFFER_LITERAL("source-layer"),
+        MLN_JSON_LITERAL("\"pois\"")
+      },
+      rpc.mailbox, 1, NULL
     )
   );
   probe = find_layer(map, "paper");
@@ -450,43 +544,49 @@ static void a_layer_requires_a_source_that_supports_its_type(void) {
   add_dem_source(map, "dem");
   add_source(map, "points");
 
-  const mln_buffer_view hillshade = MLN_BUFFER_LITERAL(
+  const mln_json_value hillshade = MLN_JSON_LITERAL(
     "{\"id\":\"hillshade\",\"type\":\"hillshade\",\"source\":\"dem\"}"
   );
-  MLN_TEST_AWAIT_OK(mln_map_add_style_layer_json(
-    map, MLN_TEST_JSON_VALUE(hillshade), MLN_BUFFER_LITERAL(""), &completion.descriptor, NULL
+  MLN_TEST_RPC_OK(mln_rpc_add_style_layer(
+    &rpc.client, map, (mln_msg_add_layer){.json = hillshade}, rpc.mailbox, 1,
+    NULL
   ));
   const layer_probe probe = find_layer(map, "hillshade");
   TEST_ASSERT_EQUAL_STRING("hillshade", probe.info.type);
   TEST_ASSERT_EQUAL_STRING("dem", probe.info.source_id);
-  MLN_TEST_EXPECT_COMMAND_FAILED(
+  MLN_TEST_RPC_EXPECT(
     MLN_STATUS_ALREADY_EXISTS, "layer \"hillshade\" already exists",
-    mln_map_add_style_layer_json(
-      map, MLN_TEST_JSON_VALUE(hillshade), MLN_BUFFER_LITERAL(""), &completion.descriptor, NULL
+    mln_rpc_add_style_layer(
+      &rpc.client, map, (mln_msg_add_layer){.json = hillshade}, rpc.mailbox, 1,
+      NULL
     )
   );
 
-  MLN_TEST_EXPECT_COMMAND_FAILED(
+  MLN_TEST_RPC_EXPECT(
     MLN_STATUS_INVALID_ARGUMENT,
     "source \"points\" does not support hillshade layer \"on-points\"",
-    mln_map_add_style_layer_json(
-      map,
-      MLN_TEST_JSON_VALUE(MLN_BUFFER_LITERAL(
-        "{\"id\":\"on-points\",\"type\":\"hillshade\",\"source\":"
-        "\"points\"}"
-      )),
-      MLN_BUFFER_LITERAL(""), &completion.descriptor, NULL
+    mln_rpc_add_style_layer(
+      &rpc.client, map,
+      (mln_msg_add_layer){
+        .json = MLN_JSON_LITERAL(
+          "{\"id\":\"on-points\",\"type\":\"hillshade\",\"source\":"
+          "\"points\"}"
+        )
+      },
+      rpc.mailbox, 1, NULL
     )
   );
-  MLN_TEST_EXPECT_COMMAND_FAILED(
+  MLN_TEST_RPC_EXPECT(
     MLN_STATUS_INVALID_ARGUMENT,
     "source \"dem\" does not support circle layer \"dots\"",
-    mln_map_add_style_layer_json(
-      map,
-      MLN_TEST_JSON_VALUE(MLN_BUFFER_LITERAL(
-        "{\"id\":\"dots\",\"type\":\"circle\",\"source\":\"dem\"}"
-      )),
-      MLN_BUFFER_LITERAL(""), &completion.descriptor, NULL
+    mln_rpc_add_style_layer(
+      &rpc.client, map,
+      (mln_msg_add_layer){
+        .json = MLN_JSON_LITERAL(
+          "{\"id\":\"dots\",\"type\":\"circle\",\"source\":\"dem\"}"
+        )
+      },
+      rpc.mailbox, 1, NULL
     )
   );
 

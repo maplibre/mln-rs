@@ -14,26 +14,6 @@
 #include "unity.h"
 #include "wait.h"
 
-static mln_status commit(mln_status status, mln_test_completion* completion) {
-  if (status != MLN_STATUS_OK) mln_test_completion_reject(completion);
-  const mln_status result =
-    status == MLN_STATUS_OK ? mln_test_completion_finish(completion) : status;
-  mln_test_completion_destroy(completion);
-  return result;
-}
-
-mln_status mln_test_set_resource_provider(
-  mln_runtime runtime, const mln_resource_provider* provider
-) {
-  mln_test_completion completion = mln_test_completion_default(0);
-  return commit(
-    mln_runtime_set_resource_provider(
-      runtime, provider, &completion.descriptor, MLN_TEST_DIAGNOSTIC
-    ),
-    &completion
-  );
-}
-
 int64_t mln_test_now_unix_ms(void) {
   struct timespec now = {0};
   (void)timespec_get(&now, TIME_UTC);
@@ -42,45 +22,200 @@ int64_t mln_test_now_unix_ms(void) {
 
 mln_runtime mln_test_create_caching_runtime(void) {
   mln_runtime runtime = mln_test_create_runtime();
-  mln_test_completion completion = mln_test_completion_default(0);
-  MLN_TEST_OK(commit(
-    mln_runtime_set_maximum_ambient_cache_size(
-      runtime, 64 * 1024 * 1024, &completion.descriptor, MLN_TEST_DIAGNOSTIC
-    ),
-    &completion
+  MLN_TEST_RPC_OK(mln_rpc_set_maximum_ambient_cache_size(
+    &rpc.client, runtime, 64 * 1024 * 1024, rpc.mailbox, 1, MLN_TEST_DIAGNOSTIC
   ));
   return runtime;
 }
 
-mln_status mln_test_set_resource_transform(
-  mln_runtime runtime, const mln_resource_transform* transform
+void mln_test_host_drain(
+  mln_test_host* host, mln_test_host_visit visit, void* context
 ) {
-  mln_test_completion completion = mln_test_completion_default(0);
-  return commit(
-    mln_runtime_set_resource_transform(
-      runtime, transform, &completion.descriptor, MLN_TEST_DIAGNOSTIC
-    ),
-    &completion
+  mln_reply batch = {0};
+  MLN_TEST_OK(mln_mailbox_drain(host->mailbox, &batch, NULL));
+  mln_wire_reader reader = {batch.message.data, batch.message.length};
+  mln_wire_reader payload = {batch.payload.data, batch.payload.length};
+  uint64_t count;
+  TEST_ASSERT_TRUE(mln_wire_read_u64(&reader, &count));
+  for (uint64_t i = 0; i < count; ++i) {
+    mln_msg_envelope envelope;
+    TEST_ASSERT_TRUE(mln_wire_read_envelope(&reader, &envelope));
+    MLN_TEST_OK(envelope.status);
+    mln_buffer_view bulk;
+    TEST_ASSERT_TRUE(
+      mln_wire_take_payload(&payload, envelope.payload_size, &bulk)
+    );
+    if (envelope.correlation) {
+      TEST_ASSERT_EQUAL_UINT64(1, envelope.correlation);
+      mln_test_flag_set(&host->ready);
+    } else {
+      mln_wire_reader body = {envelope.message.data, envelope.message.size};
+      mln_view_notice notice;
+      TEST_ASSERT_TRUE(mln_wire_read_notice(&body, &notice));
+      TEST_ASSERT_EQUAL_size_t(0, body.length);
+      visit(context, &notice, bulk);
+    }
+  }
+  TEST_ASSERT_EQUAL_size_t(0, reader.length);
+  TEST_ASSERT_EQUAL_size_t(0, payload.length);
+  mln_reply_free(&batch);
+}
+
+static void host_wake(void* data) {
+  mln_test_host* host = data;
+  atomic_fetch_add(&host->wakes, 1);
+  if (host->visit) mln_test_host_drain(host, host->visit, host->context);
+  mln_test_pulse();
+}
+
+static void host_released(void* data) {
+  mln_test_host* host = data;
+  mln_test_flag_set(&host->released);
+}
+
+void mln_test_host_open(
+  mln_test_host* host, mln_test_host_visit visit, void* context
+) {
+  host->mailbox = MLN_HANDLE_NULL;
+  atomic_init(&host->wakes, 0);
+  atomic_init(&host->released, false);
+  atomic_init(&host->ready, false);
+  host->visit = visit;
+  host->context = context;
+  const mln_wake wake = {
+    .callback = host_wake, .user_data = host, .release_user_data = host_released
+  };
+  MLN_TEST_OK(mln_mailbox_create(&wake, &host->mailbox, NULL));
+}
+
+void mln_test_host_wait(mln_test_host* host) {
+  if (host->visit) {
+    TEST_ASSERT_TRUE(mln_test_wait_for_flag(&host->ready));
+  } else {
+    mln_test_rpc rpc = {.mailbox = host->mailbox};
+    mln_test_rpc_wait(&rpc);
+    MLN_TEST_OK(rpc.reply.status);
+    mln_rpc_close(&rpc.client);
+  }
+}
+
+void mln_test_host_close(mln_test_host* host) {
+  MLN_TEST_OK(mln_handle_dispose(host->mailbox, NULL));
+  TEST_ASSERT_TRUE(mln_test_wait_for_flag(&host->released));
+}
+
+mln_status mln_test_register_tiles(
+  mln_test_host* host, mln_registry_builder builder, mln_msg_tile_source input
+) {
+  atomic_store(&host->ready, false);
+  mln_rpc_client client = {0};
+  const mln_status status = mln_rpc_register_tile_source(
+    &client, builder, input, host->mailbox, 1, MLN_TEST_DIAGNOSTIC
+  );
+  mln_rpc_close(&client);
+  if (status == MLN_STATUS_OK) mln_test_host_wait(host);
+  return status;
+}
+
+const mln_msg_tile_fetch* mln_test_tile_fetch(
+  const mln_view_notice* notice, uint64_t* handle
+) {
+  if (notice->kind != MLN_NOTICE_TILE_REQUEST) return NULL;
+  *handle = notice->data.tile_request_value.request;
+  return &notice->data.tile_request_value.input;
+}
+
+mln_status mln_test_answer_tile(
+  uint64_t handle, mln_msg_tile_answer answer, mln_buffer_view data
+) {
+  mln_rpc_client client = {0};
+  const mln_status status =
+    mln_rpc_answer_tile(&client, handle, answer, data, NULL);
+  mln_rpc_close(&client);
+  return status;
+}
+
+mln_status mln_test_tile_data(
+  uint64_t handle, uint32_t kind, mln_buffer_view data
+) {
+  return mln_test_answer_tile(
+    handle, (mln_msg_tile_answer){.outcome.kind = kind}, data
   );
 }
 
-mln_status mln_test_transform_request_rewrite(
-  mln_resource_transform_request request, const char* url
+void mln_test_enable_provider(
+  mln_runtime runtime, mln_test_host* host, mln_msg_resource_provider config
 ) {
-  const mln_resource_transform_response response = {
-    .size = sizeof(mln_resource_transform_response),
-    .url = mln_buffer_view_from_cstr(url),
-  };
-  return mln_resource_transform_request_complete(request, &response, NULL);
+  const mln_msg_option_resource_provider input = {true, config};
+  MLN_TEST_RPC_DISCARD(mln_rpc_set_resource_provider(
+    &client, runtime, input, host->mailbox, 1, NULL
+  ));
+  mln_test_host_wait(host);
+}
+
+void mln_test_clear_provider(mln_runtime runtime) {
+  MLN_TEST_RPC_OK(mln_rpc_set_resource_provider(
+    &rpc.client, runtime, (mln_msg_option_resource_provider){0}, rpc.mailbox, 1,
+    NULL
+  ));
+}
+
+void mln_test_serve(
+  mln_runtime runtime, mln_test_host* host, mln_test_host_visit visit,
+  void* context
+) {
+  mln_test_host_open(host, visit, context);
+  mln_test_enable_provider(runtime, host, (mln_msg_resource_provider){0});
+}
+
+const mln_msg_resource_request* mln_test_resource(
+  const mln_view_notice* notice, uint64_t* handle
+) {
+  if (notice->kind != MLN_NOTICE_RESOURCE_REQUEST) return NULL;
+  *handle = notice->data.resource_request_value.request;
+  return &notice->data.resource_request_value.input;
+}
+
+void mln_test_enable_transform(mln_runtime runtime, mln_test_host* host) {
+  MLN_TEST_RPC_DISCARD(mln_rpc_set_resource_transform(
+    &client, runtime, true, host->mailbox, 1, NULL
+  ));
+  mln_test_host_wait(host);
+}
+
+void mln_test_clear_transform(mln_runtime runtime) {
+  MLN_TEST_RPC_OK(mln_rpc_set_resource_transform(
+    &rpc.client, runtime, false, rpc.mailbox, 1, NULL
+  ));
+}
+
+mln_status mln_test_answer_transform(
+  uint64_t request, mln_msg_transform_answer answer
+) {
+  mln_rpc_client client = {0};
+  const mln_status result =
+    mln_rpc_answer_transform(&client, request, answer, NULL);
+  mln_rpc_close(&client);
+  return result;
+}
+
+mln_status mln_test_transform_request_rewrite(
+  uint64_t request, const char* url
+) {
+  mln_msg_transform_answer answer = {.kind = MLN_TRANSFORM_ANSWER_SEND};
+  if (url)
+    answer.data.send_value.url =
+      (mln_msg_option_string){true, mln_buffer_view_from_cstr(url)};
+  return mln_test_answer_transform(request, answer);
 }
 
 bool mln_test_await_loading_failure(
   mln_runtime runtime, mln_map map, char* out_message, size_t capacity
 ) {
-  mln_runtime_event event = {0};
+  mln_view_runtime_event event = {0};
   return mln_test_await_event(
-           runtime, MLN_RUNTIME_EVENT_MAP_LOADING_FAILED, map, &event,
-           out_message, capacity
+           runtime, MLN_EVENT_KIND_MAP_LOADING_FAILED, map, &event, out_message,
+           capacity
          ) &&
          event.message.size < capacity;
 }
@@ -91,16 +226,16 @@ typedef struct style_outcome {
   char message[512];
 } style_outcome;
 
-static bool style_settled(const mln_runtime_event* event, void* context) {
+static bool style_settled(const mln_view_runtime_event* event, void* context) {
   style_outcome* outcome = context;
   if (event->source != outcome->map) {
     return false;
   }
-  if (event->type == MLN_RUNTIME_EVENT_MAP_STYLE_LOADED) {
+  if (event->payload.kind == MLN_EVENT_KIND_MAP_STYLE_LOADED) {
     outcome->loaded = true;
     return true;
   }
-  if (event->type == MLN_RUNTIME_EVENT_MAP_LOADING_FAILED) {
+  if (event->payload.kind == MLN_EVENT_KIND_MAP_LOADING_FAILED) {
     const size_t size = event->message.size < sizeof(outcome->message)
                           ? event->message.size
                           : sizeof(outcome->message) - 1;
@@ -122,59 +257,72 @@ bool mln_test_await_style_loaded(mln_runtime runtime, mln_map map) {
   return settled && outcome.loaded;
 }
 
-mln_resource_response mln_test_text_response(const char* text) {
-  return (mln_resource_response){
-    .size = sizeof(mln_resource_response),
-    .status = MLN_RESOURCE_RESPONSE_STATUS_OK,
-    .bytes = (const uint8_t*)text,
-    .byte_count = text == NULL ? 0 : strlen(text),
+mln_test_response mln_test_text_response(const char* text) {
+  return (mln_test_response){
+    .metadata.outcome.kind = MLN_RESOURCE_OUTCOME_DATA,
+    .body.data = (const uint8_t*)text,
+    .body.size = text == NULL ? 0 : strlen(text),
   };
 }
 
-mln_resource_response mln_test_error_response(
+mln_test_response mln_test_error_response(
   uint32_t reason, const char* message
 ) {
-  return (mln_resource_response){
-    .size = sizeof(mln_resource_response),
-    .status = MLN_RESOURCE_RESPONSE_STATUS_ERROR,
-    .error_reason = reason,
-    .error_message = mln_buffer_view_from_cstr(message),
+  return (mln_test_response){
+    .metadata.outcome.kind = MLN_RESOURCE_OUTCOME_FAIL,
+    .metadata.outcome.data.fail_value.reason = reason,
+    .metadata.outcome.data.fail_value.message =
+      mln_buffer_view_from_cstr(message),
   };
 }
 
-void mln_test_request_answer(
-  mln_resource_request handle, const mln_resource_response* response
+mln_status mln_test_request_answer(
+  uint64_t handle, const mln_test_response* response
 ) {
-  (void)mln_resource_request_complete(handle, response, NULL);
+  mln_rpc_client client = {0};
+  const mln_status result = mln_rpc_answer_resource(
+    &client, handle, response->metadata, response->body, NULL
+  );
+  mln_rpc_close(&client);
+  return result;
 }
 
-void mln_test_request_pass_through(mln_resource_request handle) {
-  (void)mln_resource_request_complete(
-    handle,
-    &(mln_resource_response){
-      .size = sizeof(mln_resource_response),
-      .status = MLN_RESOURCE_RESPONSE_STATUS_PASS_THROUGH
-    },
-    NULL
-  );
+mln_status mln_test_request_cancelled(uint64_t handle, bool* cancelled) {
+  mln_rpc_client client = {0};
+  const mln_status result =
+    mln_rpc_resource_cancelled(&client, handle, cancelled, NULL);
+  mln_rpc_close(&client);
+  return result;
+}
+
+mln_status mln_test_request_pass_through(uint64_t handle) {
+  const mln_test_response answer = {
+    .metadata.outcome.kind = MLN_RESOURCE_OUTCOME_PASS_THROUGH
+  };
+  return mln_test_request_answer(handle, &answer);
 }
 
 static void copy_text(mln_buffer_view text, char* out, size_t capacity) {
-  (void)snprintf(out, capacity, "%.*s", (int)text.size, (const char*)text.data);
+  size_t len = text.size < capacity ? text.size : capacity - 1;
+  if (len) memcpy(out, text.data, len);
+  out[len] = 0;
 }
 
 static void scripted_provider(
-  void* user_data, const mln_resource_request_info* request,
-  mln_resource_request handle
+  void* user_data, const mln_view_notice* notice, mln_buffer_view bulk
 ) {
+  (void)bulk;
+  uint64_t handle;
+  const mln_msg_resource_request* request = mln_test_resource(notice, &handle);
+  if (!request) return;
   mln_test_provider* provider = user_data;
   const mln_test_provided_resource* match = NULL;
   bool repeat = false;
   for (size_t index = 0; index < provider->resource_count; index += 1) {
     const char* url = provider->resources[index].url;
     if (
-      strlen(url) == request->requested_url.size &&
-      memcmp(url, request->requested_url.data, request->requested_url.size) == 0
+      strlen(url) == request->url.size &&
+      memcmp(url, request->url.data, request->url.size) == 0
     ) {
       match = &provider->resources[index];
       repeat = atomic_fetch_add(&provider->matches[index], 1) > 0;
@@ -187,23 +335,18 @@ static void scripted_provider(
   if (slot < MLN_TEST_PROVIDER_REQUEST_CAPACITY) {
     mln_test_provider_request* record = &provider->requests[slot];
     copy_text(
-      request->requested_url, record->requested_url,
-      sizeof(record->requested_url)
+      request->url, record->requested_url, sizeof(record->requested_url)
     );
-    record->kind = request->kind;
+    record->kind = request->resource_type;
     record->usage = request->usage;
-    record->fields = request->fields;
     record->range = request->range;
     record->prior_modified_unix_ms = request->prior_modified_unix_ms;
     record->prior_expires_unix_ms = request->prior_expires_unix_ms;
     record->has_prior_etag = request->prior_etag.size != 0;
-    record->text_terminated =
-      mln_test_lent_text_is_terminated(request->requested_url) &&
-      mln_test_lent_text_is_terminated(request->prior_etag);
     copy_text(
       request->prior_etag, record->prior_etag, sizeof(record->prior_etag)
     );
-    record->prior_data_size = request->prior_data_size;
+    record->prior_data_size = bulk.size;
     record->handle = held ? handle : MLN_HANDLE_NULL;
     atomic_store(&record->recorded, true);
   }
@@ -212,10 +355,10 @@ static void scripted_provider(
   if (held) {
     return;
   }
-  mln_resource_response response;
+  mln_test_response response;
   if (match == NULL) {
     response = mln_test_error_response(
-      MLN_RESOURCE_ERROR_REASON_NOT_FOUND,
+      MLN_RESOURCE_FAILURE_NOT_FOUND,
       "the test provider has no route for this URL"
     );
   } else if (repeat && match->has_later_response) {
@@ -223,7 +366,6 @@ static void scripted_provider(
   } else {
     response = match->response;
   }
-  response.size = sizeof(response);
   mln_test_request_answer(handle, &response);
 }
 
@@ -250,6 +392,7 @@ mln_test_provider* mln_test_provider_create(
 
 void mln_test_provider_destroy(mln_test_provider* provider) {
   if (provider != NULL) {
+    if (provider->host.mailbox) mln_test_host_close(&provider->host);
     free(provider->matches);
   }
   free(provider);
@@ -258,12 +401,7 @@ void mln_test_provider_destroy(mln_test_provider* provider) {
 void mln_test_provider_install(
   mln_runtime runtime, mln_test_provider* provider
 ) {
-  const mln_resource_provider descriptor = {
-    .size = sizeof(mln_resource_provider),
-    .callback = scripted_provider,
-    .user_data = provider,
-  };
-  MLN_TEST_OK(mln_test_set_resource_provider(runtime, &descriptor));
+  mln_test_serve(runtime, &provider->host, scripted_provider, provider);
 }
 
 const mln_test_provider_request* mln_test_provider_request_at(

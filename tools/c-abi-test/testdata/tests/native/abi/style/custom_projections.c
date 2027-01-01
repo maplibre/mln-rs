@@ -9,8 +9,10 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "support/resources.h"
 #include "support/style.h"
 #include "support/test_support.h"
+#include "support/view.h"
 
 typedef struct projection_state {
   atomic_int forward_calls;
@@ -76,40 +78,12 @@ static void release_state(void* user_data) {
 }
 
 typedef struct projection_register_args {
-  mln_buffer_view desc;
+  const char* name;
+  double extent;
   mln_plugin_invoke_fn invoke;
   projection_state* state;
   mln_user_data_release release;
 } projection_register_args;
-
-static mln_buffer_view encode_planar_projection_desc(
-  uint8_t* storage, size_t cap, const char* name, double extent_at_zoom0,
-  bool has_valid_bounds
-) {
-  mln_plugin_wire_writer w = mln_plugin_wire_writer_init(storage, cap);
-  mln_plugin_wire_write_str(&w, name);
-  // tile_matrix_set: origin (-90, 90), extent_at_zoom0
-  mln_plugin_wire_write_f64(&w, -90.0);
-  mln_plugin_wire_write_f64(&w, 90.0);
-  mln_plugin_wire_write_f64(&w, extent_at_zoom0);
-  // valid_bounds: Option<WireCrsBounds>
-  mln_plugin_wire_write_bool(&w, has_valid_bounds);
-  if (has_valid_bounds) {
-    mln_plugin_wire_write_f64(&w, -90.0);
-    mln_plugin_wire_write_f64(&w, -90.0);
-    mln_plugin_wire_write_f64(&w, 90.0);
-    mln_plugin_wire_write_f64(&w, 90.0);
-  }
-  // latitude_range: [-90, 90]
-  mln_plugin_wire_write_f64(&w, -90.0);
-  mln_plugin_wire_write_f64(&w, 90.0);
-  // meters_per_unit, wraps, distance_metric = Planar (tag 1)
-  mln_plugin_wire_write_f64(&w, 0.5);
-  mln_plugin_wire_write_bool(&w, false);
-  mln_plugin_wire_write_u8(&w, 1);
-  TEST_ASSERT_FALSE(w.overflow);
-  return mln_plugin_wire_view(&w);
-}
 
 static mln_status register_projection_entry(
   const mln_plugin_host* host, void* user_data, mln_buffer_view config,
@@ -124,61 +98,67 @@ static mln_status register_projection_entry(
     .user_data = args->state,
     .release_user_data = args->release,
   };
-  return host->call(
-    host->context, MLN_PLUGIN_HOST_OP_REGISTER_PROJECTION, 0, args->desc,
-    (mln_buffer_view){
-      .data = (const char*)&callbacks,
-      .size = sizeof(callbacks),
-    },
-    NULL, out_diagnostic
+  // A planar grid with a half-meter unit, using the full matrix bounds.
+  mln_rpc_client writer = {0};
+  TEST_ASSERT_TRUE(
+    mln_wire_write_string(&writer, mln_buffer_view_from_cstr(args->name))
   );
+  TEST_ASSERT_TRUE(mln_wire_write_f64(&writer, -90.0));
+  TEST_ASSERT_TRUE(mln_wire_write_f64(&writer, 90.0));
+  TEST_ASSERT_TRUE(mln_wire_write_f64(&writer, args->extent));
+  TEST_ASSERT_TRUE(mln_wire_write_u64(&writer, 0));  // no explicit bounds
+  TEST_ASSERT_TRUE(mln_wire_write_f64(&writer, -90.0));
+  TEST_ASSERT_TRUE(mln_wire_write_f64(&writer, 90.0));
+  TEST_ASSERT_TRUE(mln_wire_write_f64(&writer, 0.5));
+  TEST_ASSERT_TRUE(mln_wire_write_u64(&writer, 0));  // no wrapping
+  TEST_ASSERT_TRUE(mln_wire_write_u64(&writer, 1));  // planar distance
+  const mln_status status = host->call(
+    host->context, MLN_PLUGIN_HOST_OP_REGISTER_PROJECTION, 0,
+    (mln_buffer_view){writer.data, writer.length},
+    (mln_buffer_view){&callbacks, sizeof(callbacks)}, NULL, out_diagnostic
+  );
+  free(writer.data);
+  return status;
 }
 
 static mln_status load_planar_projection(
-  mln_registry_builder builder, const char* name, double extent_at_zoom0,
-  bool has_valid_bounds, mln_plugin_invoke_fn invoke, projection_state* state,
+  mln_registry_builder builder, const char* name, double extent,
+  mln_plugin_invoke_fn invoke, projection_state* state,
   mln_user_data_release release, mln_diagnostic* out_diagnostic
 ) {
-  uint8_t desc_buf[256];
   projection_register_args args = {
-    .desc = encode_planar_projection_desc(
-      desc_buf, sizeof(desc_buf), name, extent_at_zoom0, has_valid_bounds
-    ),
+    .name = name,
+    .extent = extent,
     .invoke = invoke,
     .state = state,
     .release = release,
   };
-  const mln_plugin_module module = {
-    .size = sizeof(mln_plugin_module),
-    .kind = MLN_PLUGIN_MODULE_KIND_ENTRY_POINT,
-    .data.entry_point = {
-      .entry = register_projection_entry,
-      .user_data = &args,
-    },
+  const mln_plugin_entry_point_module module = {
+    .entry = register_projection_entry,
+    .user_data = &args,
   };
-  return mln_registry_builder_load_plugin(builder, &module, out_diagnostic);
+  return mln_registry_load_entry(builder, &module, out_diagnostic);
 }
 
 static void a_registered_projection_converts_and_releases_user_data(void) {
   projection_state state = {0};
   mln_registry_builder builder = MLN_HANDLE_NULL;
   mln_registry registry = MLN_HANDLE_NULL;
-  MLN_TEST_OK(mln_registry_builder_create(true, &builder, NULL));
+  builder = mln_test_create_registry_builder(true);
 
   MLN_TEST_OK_MESSAGE(
     load_planar_projection(
-      builder, "test:planar-half-m", 180.0, true, planar_projection_invoke,
-      &state, release_state, MLN_TEST_DIAGNOSTIC
+      builder, "test:planar-half-m", 180.0, planar_projection_invoke, &state,
+      release_state, MLN_TEST_DIAGNOSTIC
     ),
     mln_test_last_error()
   );
-  MLN_TEST_OK(mln_registry_builder_build(builder, &registry, NULL));
+  registry = mln_test_build_registry(builder);
   mln_handle_dispose(builder, NULL);
 
   mln_runtime runtime =
-    mln_test_create_runtime_with_options((mln_runtime_options){
-      .size = sizeof(mln_runtime_options),
-      .registry = registry,
+    mln_test_create_runtime_with_options((mln_msg_create_runtime){
+      .registry = {true, registry},
     });
   mln_handle_dispose(registry, NULL);
 
@@ -190,70 +170,102 @@ static void a_registered_projection_converts_and_releases_user_data(void) {
          )
   );
 
-  mln_map_snapshot snapshot = {.size = sizeof(mln_map_snapshot)};
-  MLN_TEST_OK(mln_map_get_snapshot(map, &snapshot, MLN_TEST_DIAGNOSTIC));
-  TEST_ASSERT_EQUAL_STRING("test:planar-half-m", snapshot.view.projection.from);
-  TEST_ASSERT_EQUAL_STRING("test:planar-half-m", snapshot.view.projection.to);
+  mln_view_map_snapshot snapshot = {0};
+  MLN_TEST_OK(mln_test_snapshot(map, &snapshot, MLN_TEST_DIAGNOSTIC));
+  TEST_ASSERT_EQUAL_size_t(
+    sizeof("test:planar-half-m") - 1, snapshot.view.projection.from.size
+  );
+  TEST_ASSERT_EQUAL_MEMORY(
+    "test:planar-half-m", snapshot.view.projection.from.data,
+    snapshot.view.projection.from.size
+  );
+  TEST_ASSERT_EQUAL_size_t(
+    sizeof("test:planar-half-m") - 1, snapshot.view.projection.to.size
+  );
+  TEST_ASSERT_EQUAL_MEMORY(
+    "test:planar-half-m", snapshot.view.projection.to.data,
+    snapshot.view.projection.to.size
+  );
 
-  mln_projected_point projected = {0};
-  const mln_lat_lng target = {.latitude = 20.0, .longitude = 10.0};
+  mln_msg_projected_point projected = {0};
+  const mln_msg_wire_lat_lng target = {.latitude = 20.0, .longitude = 10.0};
   MLN_TEST_OK_MESSAGE(
-    mln_map_pixels_for_lat_lngs(
-      map, NULL, &target, 1, &projected, MLN_TEST_DIAGNOSTIC
+    mln_test_project(
+      map, (mln_msg_project_coordinates){.coordinates = {&target, 1}},
+      &projected, MLN_TEST_DIAGNOSTIC
     ),
     mln_test_last_error()
   );
-  const mln_screen_point pixel = projected.point;
-  mln_lat_lng back = {0};
-  MLN_TEST_OK(
-    mln_map_lat_lngs_for_pixels(map, NULL, &pixel, 1, true, &back, NULL)
-  );
+  const mln_msg_wire_screen_point pixel = projected.point;
+  mln_msg_wire_lat_lng back = {0};
+  MLN_TEST_OK(mln_test_unproject(
+    map, (mln_msg_unproject_pixels){.points = {&pixel, 1}, .wrapped = true},
+    &back, NULL
+  ));
   TEST_ASSERT_DOUBLE_WITHIN(1e-4, target.latitude, back.latitude);
   TEST_ASSERT_DOUBLE_WITHIN(1e-4, target.longitude, back.longitude);
 
   // Planar world extent is 180 * 0.5 = 90 m across a 512 px zoom-0 tile.
-  mln_view_location_info info = {.size = sizeof(mln_view_location_info)};
-  MLN_TEST_OK(mln_map_get_location_info(
-    map, NULL, &target, MLN_VIEW_LOCATION_INFO_METERS_PER_PIXEL, &info, NULL
+  mln_msg_location_info info = {0};
+  MLN_TEST_OK(mln_test_location(
+    map,
+    (mln_msg_location_query){
+      .coordinate = {true, target}, .meters_per_pixel = true
+    },
+    &info, NULL
   ));
-  TEST_ASSERT_DOUBLE_WITHIN(1e-3, 90.0 / 512.0, info.meters_per_pixel);
+  TEST_ASSERT_DOUBLE_WITHIN(1e-3, 90.0 / 512.0, info.meters_per_pixel.value);
 
   // Converting with the saved view resolves the registered projection by name
   // and agrees with the live map.
-  mln_view_location_info view_info = {.size = sizeof(mln_view_location_info)};
+  mln_msg_location_info view_info = {0};
   MLN_TEST_OK_MESSAGE(
-    mln_map_get_location_info(
-      map, &snapshot.view, &target, MLN_VIEW_LOCATION_INFO_METERS_PER_PIXEL,
+    mln_test_location(
+      map,
+      (mln_msg_location_query){
+        .view = mln_test_saved_view(&snapshot.view),
+        .coordinate = {true, target},
+        .meters_per_pixel = true
+      },
       &view_info, MLN_TEST_DIAGNOSTIC
     ),
     mln_test_last_error()
   );
   TEST_ASSERT_DOUBLE_WITHIN(
-    1e-6, info.meters_per_pixel, view_info.meters_per_pixel
+    1e-6, info.meters_per_pixel.value, view_info.meters_per_pixel.value
   );
 
   // A map whose registry excludes built-ins draws in fallback Mercator and
   // still accepts its own snapshot view when converting.
   mln_registry_builder bare_builder = MLN_HANDLE_NULL;
   mln_registry bare_registry = MLN_HANDLE_NULL;
-  MLN_TEST_OK(mln_registry_builder_create(false, &bare_builder, NULL));
-  MLN_TEST_OK(mln_registry_builder_build(bare_builder, &bare_registry, NULL));
+  bare_builder = mln_test_create_registry_builder(false);
+  bare_registry = mln_test_build_registry(bare_builder);
   mln_handle_dispose(bare_builder, NULL);
   mln_runtime bare_runtime =
-    mln_test_create_runtime_with_options((mln_runtime_options){
-      .size = sizeof(mln_runtime_options),
-      .registry = bare_registry,
+    mln_test_create_runtime_with_options((mln_msg_create_runtime){
+      .registry = {true, bare_registry},
     });
   mln_handle_dispose(bare_registry, NULL);
   mln_map bare_map = mln_test_create_map(bare_runtime);
-  mln_map_snapshot bare_snapshot = {.size = sizeof(mln_map_snapshot)};
-  MLN_TEST_OK(mln_map_get_snapshot(bare_map, &bare_snapshot, NULL));
-  TEST_ASSERT_EQUAL_STRING("mercator", bare_snapshot.view.projection.from);
-  mln_projected_point bare_pixel = {0};
+  mln_view_map_snapshot bare_snapshot = {0};
+  MLN_TEST_OK(mln_test_snapshot(bare_map, &bare_snapshot, NULL));
+  TEST_ASSERT_EQUAL_size_t(
+    sizeof("mercator") - 1, bare_snapshot.view.projection.from.size
+  );
+  TEST_ASSERT_EQUAL_MEMORY(
+    "mercator", bare_snapshot.view.projection.from.data,
+    bare_snapshot.view.projection.from.size
+  );
+  mln_msg_projected_point bare_pixel = {0};
   MLN_TEST_OK_MESSAGE(
-    mln_map_pixels_for_lat_lngs(
-      bare_map, &bare_snapshot.view, &target, 1, &bare_pixel,
-      MLN_TEST_DIAGNOSTIC
+    mln_test_project(
+      bare_map,
+      (mln_msg_project_coordinates){
+        .view = mln_test_saved_view(&bare_snapshot.view),
+        .coordinates = {&target, 1}
+      },
+      &bare_pixel, MLN_TEST_DIAGNOSTIC
     ),
     mln_test_last_error()
   );
@@ -270,13 +282,13 @@ static void a_registered_projection_converts_and_releases_user_data(void) {
 static void a_rejected_projection_registration_keeps_user_data(void) {
   projection_state state = {0};
   mln_registry_builder builder = MLN_HANDLE_NULL;
-  MLN_TEST_OK(mln_registry_builder_create(false, &builder, NULL));
+  builder = mln_test_create_registry_builder(false);
 
   // Bare reserved names are rejected without releasing user_data.
   TEST_ASSERT_EQUAL_INT(
     MLN_STATUS_INVALID_ARGUMENT,
     load_planar_projection(
-      builder, "identity", 180.0, false, planar_projection_invoke, &state,
+      builder, "identity", 180.0, planar_projection_invoke, &state,
       release_state, NULL
     )
   );
@@ -285,8 +297,7 @@ static void a_rejected_projection_registration_keeps_user_data(void) {
   TEST_ASSERT_EQUAL_INT(
     MLN_STATUS_INVALID_ARGUMENT,
     load_planar_projection(
-      builder, "test:missing-invoke", 180.0, false, NULL, &state, release_state,
-      NULL
+      builder, "test:missing-invoke", 180.0, NULL, &state, release_state, NULL
     )
   );
 
@@ -294,7 +305,7 @@ static void a_rejected_projection_registration_keeps_user_data(void) {
   TEST_ASSERT_EQUAL_INT(
     MLN_STATUS_INVALID_ARGUMENT,
     load_planar_projection(
-      builder, "test:bad-extent", 0.0, false, planar_projection_invoke, &state,
+      builder, "test:bad-extent", 0.0, planar_projection_invoke, &state,
       release_state, NULL
     )
   );
@@ -303,15 +314,15 @@ static void a_rejected_projection_registration_keeps_user_data(void) {
   // Duplicate namespaced registration returns ALREADY_EXISTS without releasing
   // the second descriptor's user_data.
   MLN_TEST_OK(load_planar_projection(
-    builder, "test:unique", 180.0, false, planar_projection_invoke, &state,
+    builder, "test:unique", 180.0, planar_projection_invoke, &state,
     release_state, NULL
   ));
   projection_state dup_state = {0};
   TEST_ASSERT_EQUAL_INT(
     MLN_STATUS_ALREADY_EXISTS,
     load_planar_projection(
-      builder, "test:unique", 180.0, false, planar_projection_invoke,
-      &dup_state, release_state, NULL
+      builder, "test:unique", 180.0, planar_projection_invoke, &dup_state,
+      release_state, NULL
     )
   );
   TEST_ASSERT_EQUAL_INT(0, atomic_load(&dup_state.releases));
@@ -323,13 +334,16 @@ static void a_rejected_projection_registration_keeps_user_data(void) {
 typedef struct fetch_capture {
   atomic_bool captured;
   char projection_name[64];
-  mln_crs_bounds tile_bounds;
+  mln_msg_crs_bounds tile_bounds;
 } fetch_capture;
 
 static void record_tile_fetch(
-  void* user_data, const mln_plugin_tile_fetch_info* info,
-  mln_tile_request request
+  void* user_data, const mln_view_notice* notice, mln_buffer_view bulk
 ) {
+  (void)bulk;
+  uint64_t request;
+  const mln_msg_tile_fetch* info = mln_test_tile_fetch(notice, &request);
+  if (!info) return;
   fetch_capture* cap = user_data;
   if (!atomic_load(&cap->captured)) {
     const size_t n =
@@ -343,11 +357,9 @@ static void record_tile_fetch(
     cap->tile_bounds = info->tile_bounds;
     atomic_store(&cap->captured, true);
   }
-  const mln_plugin_tile_response response = {
-    .size = sizeof(mln_plugin_tile_response),
-    .kind = MLN_PLUGIN_TILE_RESPONSE_EMPTY,
-  };
-  mln_tile_request_deliver(request, &response, NULL);
+  (void)mln_test_tile_data(
+    request, MLN_TILE_OUTCOME_EMPTY, (mln_buffer_view){0}
+  );
   mln_handle_dispose(request, NULL);
 }
 
@@ -359,36 +371,27 @@ static bool fetch_was_captured(void* context) {
 static void a_plugin_source_receives_projection_name_and_tile_bounds(void) {
   mln_registry_builder builder = MLN_HANDLE_NULL;
   mln_registry registry = MLN_HANDLE_NULL;
-  MLN_TEST_OK(mln_registry_builder_create(true, &builder, NULL));
+  builder = mln_test_create_registry_builder(true);
 
   MLN_TEST_OK(load_planar_projection(
-    builder, "test:fetch-grid", 180.0, true, planar_projection_invoke, NULL,
-    NULL, NULL
+    builder, "test:fetch-grid", 180.0, planar_projection_invoke, NULL, NULL,
+    NULL
   ));
 
   fetch_capture capture = {0};
-  const mln_plugin_source_type_options src_opts = {
-    .size = sizeof(mln_plugin_source_type_options),
+  const mln_msg_tile_source src_opts = {
     .name = MLN_BUFFER_LITERAL("test.fetch-meta"),
-    .kind = MLN_PLUGIN_SOURCE_KIND_GEOMETRY,
-    .min_zoom = 0,
-    .max_zoom = 0,
+    .kind.kind = MLN_TILE_SOURCE_KIND_GEOMETRY
   };
-  const mln_plugin_source_handler src_handler = {
-    .size = sizeof(mln_plugin_source_handler),
-    .fetch_tile = record_tile_fetch,
-    .user_data = &capture,
-  };
-  MLN_TEST_OK(mln_registry_builder_register_source_type(
-    builder, &src_opts, &src_handler, NULL
-  ));
-  MLN_TEST_OK(mln_registry_builder_build(builder, &registry, NULL));
+  mln_test_host tiles;
+  mln_test_host_open(&tiles, record_tile_fetch, &capture);
+  MLN_TEST_OK(mln_test_register_tiles(&tiles, builder, src_opts));
+  registry = mln_test_build_registry(builder);
   mln_handle_dispose(builder, NULL);
 
   mln_runtime runtime =
-    mln_test_create_runtime_with_options((mln_runtime_options){
-      .size = sizeof(mln_runtime_options),
-      .registry = registry,
+    mln_test_create_runtime_with_options((mln_msg_create_runtime){
+      .registry = {true, registry},
     });
   mln_handle_dispose(registry, NULL);
 
@@ -399,17 +402,22 @@ static void a_plugin_source_receives_projection_name_and_tile_bounds(void) {
            "\"center\":[0,0],\"zoom\":0,\"sources\":{},\"layers\":[]}"
          )
   );
-  MLN_TEST_AWAIT_OK(mln_map_add_style_source_json(
-    map, MLN_BUFFER_LITERAL("meta"),
-    MLN_TEST_JSON_VALUE(MLN_BUFFER_LITERAL("{\"type\":\"test.fetch-meta\"}")),
-    &completion.descriptor, NULL
+  MLN_TEST_RPC_OK(mln_rpc_add_style_source(
+    &rpc.client, map,
+    (mln_msg_add_source){
+      MLN_BUFFER_LITERAL("meta"),
+      MLN_JSON_LITERAL("{\"type\":\"test.fetch-meta\"}")
+    },
+    rpc.mailbox, 1, NULL
   ));
-  MLN_TEST_AWAIT_OK(mln_map_add_style_layer_json(
-    map,
-    MLN_TEST_JSON_VALUE(MLN_BUFFER_LITERAL(
-      "{\"id\":\"meta-fill\",\"type\":\"fill\",\"source\":\"meta\"}"
-    )),
-    MLN_BUFFER_LITERAL(""), &completion.descriptor, NULL
+  MLN_TEST_RPC_OK(mln_rpc_add_style_layer(
+    &rpc.client, map,
+    (mln_msg_add_layer){
+      .json = MLN_JSON_LITERAL(
+        "{\"id\":\"meta-fill\",\"type\":\"fill\",\"source\":\"meta\"}"
+      )
+    },
+    rpc.mailbox, 1, NULL
   ));
 
   mln_test_render_fixture fixture = {0};
@@ -426,6 +434,7 @@ static void a_plugin_source_receives_projection_name_and_tile_bounds(void) {
   mln_test_render_fixture_destroy(&fixture);
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
+  mln_test_host_close(&tiles);
 }
 
 MLN_TEST_GROUP {

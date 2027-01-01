@@ -8,44 +8,40 @@
 #include "support/resources.h"
 #include "support/test_support.h"
 
-static void runtime_options_with_small_size(void* descriptor) {
-  ((mln_runtime_options*)descriptor)->size = sizeof(mln_runtime_options) - 1;
-}
-
 static void runtime_options_with_zero_workers(void* descriptor) {
-  mln_runtime_options* options = descriptor;
-  options->fields = MLN_RUNTIME_OPTION_WORKER_THREAD_COUNT;
-  options->worker_thread_count = 0;
+  mln_msg_create_runtime* options = descriptor;
+  options->worker_thread_count.present = true;
+  options->worker_thread_count.value = 0;
 }
 
 static void runtime_options_with_twelve_workers(void* descriptor) {
-  mln_runtime_options* options = descriptor;
-  options->fields = MLN_RUNTIME_OPTION_WORKER_THREAD_COUNT;
-  options->worker_thread_count = 12;
+  mln_msg_create_runtime* options = descriptor;
+  options->worker_thread_count.present = true;
+  options->worker_thread_count.value = 12;
 }
 
 static void runtime_options_with_user_agent(void* descriptor) {
-  ((mln_runtime_options*)descriptor)->user_agent =
-    MLN_BUFFER_LITERAL("MyApp/1.0");
+  ((mln_msg_create_runtime*)descriptor)->user_agent =
+    (mln_msg_option_string){true, MLN_BUFFER_LITERAL("MyApp/1.0")};
 }
 
 static void runtime_options_with_line_break_user_agent(void* descriptor) {
-  ((mln_runtime_options*)descriptor)->user_agent =
-    MLN_BUFFER_LITERAL("MyApp/1.0\r\nX-Injected: 1");
+  ((mln_msg_create_runtime*)descriptor)->user_agent = (mln_msg_option_string){
+    true, MLN_BUFFER_LITERAL("MyApp/1.0\r\nX-Injected: 1")
+  };
 }
 
 static void runtime_options_with_whitespace_user_agent(void* descriptor) {
-  ((mln_runtime_options*)descriptor)->user_agent = MLN_BUFFER_LITERAL("   ");
+  ((mln_msg_create_runtime*)descriptor)->user_agent =
+    (mln_msg_option_string){true, MLN_BUFFER_LITERAL("   ")};
 }
 
 static const mln_test_validation_case runtime_option_cases[] = {
   {"defaults", NULL, MLN_STATUS_OK, NULL},
   {"twelve workers", runtime_options_with_twelve_workers, MLN_STATUS_OK, NULL},
-  {"zero workers", runtime_options_with_zero_workers, MLN_STATUS_INVALID_ARGUMENT,
-   "worker_thread_count"},
+  {"zero workers", runtime_options_with_zero_workers,
+   MLN_STATUS_INVALID_ARGUMENT, "worker_thread_count"},
   {"valid user_agent", runtime_options_with_user_agent, MLN_STATUS_OK, NULL},
-  {"undersized", runtime_options_with_small_size, MLN_STATUS_INVALID_ARGUMENT,
-   "size"},
   {"user_agent with line break", runtime_options_with_line_break_user_agent,
    MLN_STATUS_INVALID_ARGUMENT, "User-Agent"},
   {"whitespace user_agent", runtime_options_with_whitespace_user_agent,
@@ -59,8 +55,9 @@ static mln_status create_runtime_from(
 ) {
   (void)context;
   mln_runtime runtime = MLN_HANDLE_NULL;
-  const mln_status status =
-    mln_runtime_create(descriptor, &runtime, diagnostic);
+  const mln_status status = mln_test_open_runtime(
+    *(const mln_msg_create_runtime*)descriptor, &runtime, diagnostic
+  );
   if (status == MLN_STATUS_OK) {
     MLN_TEST_OK(mln_test_runtime_release(runtime));
   } else {
@@ -70,19 +67,18 @@ static mln_status create_runtime_from(
 }
 
 static void runtime_creation_validates_its_options(void) {
-  const mln_runtime_options defaults = {.size = sizeof(mln_runtime_options)};
+  const mln_msg_create_runtime defaults = {0};
   mln_test_run_validation_table(
     runtime_option_cases,
     sizeof(runtime_option_cases) / sizeof(*runtime_option_cases), &defaults,
     sizeof(defaults), create_runtime_from, NULL
   );
 
+  MLN_TEST_INVALID(mln_test_open_runtime(defaults, NULL, NULL));
+  mln_msg_create_runtime bad = {.registry = {true, UINT64_MAX}};
   mln_runtime runtime = MLN_HANDLE_NULL;
-  MLN_TEST_INVALID(mln_runtime_create(&defaults, NULL, NULL));
-
-  runtime = (mln_runtime)1;
-  MLN_TEST_INVALID(mln_runtime_create(&defaults, &runtime, NULL));
-  TEST_ASSERT_EQUAL_UINT64(1, runtime);
+  MLN_TEST_INVALID(mln_test_open_runtime(bad, &runtime, NULL));
+  TEST_ASSERT_EQUAL_UINT64(MLN_HANDLE_NULL, runtime);
 }
 
 // Creation fails, naming the path, when the cache file can't be created, and
@@ -92,10 +88,13 @@ static void runtime_creation_opens_its_cache_database(void) {
   mln_test_temp_path("missing-directory", directory, sizeof(directory));
   char unwritable[1100];
   (void)snprintf(unwritable, sizeof(unwritable), "%s/cache.db", directory);
-  mln_runtime_options options = {.size = sizeof(mln_runtime_options)};
-  options.cache_path = mln_buffer_view_from_cstr(unwritable);
+  mln_msg_create_runtime options = {0};
+  options.cache_path =
+    (mln_msg_option_string){true, mln_buffer_view_from_cstr(unwritable)};
   mln_runtime runtime = MLN_HANDLE_NULL;
-  MLN_TEST_INVALID(mln_runtime_create(&options, &runtime, MLN_TEST_DIAGNOSTIC));
+  MLN_TEST_INVALID(
+    mln_test_open_runtime(options, &runtime, MLN_TEST_DIAGNOSTIC)
+  );
   TEST_ASSERT_EQUAL_UINT64(MLN_HANDLE_NULL, runtime);
   TEST_ASSERT_NOT_NULL_MESSAGE(
     strstr(mln_test_last_error(), unwritable), mln_test_last_error()
@@ -104,7 +103,8 @@ static void runtime_creation_opens_its_cache_database(void) {
   char writable[1024];
   mln_test_temp_path("lifecycle-cache.db", writable, sizeof(writable));
   (void)remove(writable);
-  options.cache_path = mln_buffer_view_from_cstr(writable);
+  options.cache_path =
+    (mln_msg_option_string){true, mln_buffer_view_from_cstr(writable)};
   runtime = mln_test_create_runtime_with_options(options);
   FILE* file = fopen(writable, "rb");
   TEST_ASSERT_NOT_NULL_MESSAGE(file, "creation didn't create the cache file");
@@ -114,9 +114,11 @@ static void runtime_creation_opens_its_cache_database(void) {
 }
 
 // Null options create a runtime with the defaults, which can host a map.
-static void null_options_create_a_runtime_with_the_defaults(void) {
+static void empty_options_create_a_runtime_with_the_defaults(void) {
   mln_runtime runtime = MLN_HANDLE_NULL;
-  MLN_TEST_OK(mln_runtime_create(NULL, &runtime, NULL));
+  MLN_TEST_OK(
+    mln_test_open_runtime((mln_msg_create_runtime){0}, &runtime, NULL)
+  );
   mln_map map = mln_test_create_map(runtime);
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
@@ -125,16 +127,20 @@ static void null_options_create_a_runtime_with_the_defaults(void) {
 static void expect_runtime_calls_reject(
   mln_runtime handle, mln_status expected
 ) {
-  const mln_completion discard = mln_test_discard_completion();
-  const mln_map_create_options map_options = mln_test_map_options();
+  const mln_msg_create_map map_options = mln_test_map_options();
   mln_map map = MLN_HANDLE_NULL;
-  MLN_TEST_STATUS(expected, mln_runtime_release(handle, &discard, NULL));
+  MLN_TEST_STATUS(expected, mln_test_runtime_release(handle));
+  mln_test_rpc rpc = mln_test_rpc_open();
   MLN_TEST_STATUS(
-    expected, mln_runtime_set_event_handler(handle, NULL, &discard, NULL)
+    expected,
+    mln_rpc_set_runtime_events(&rpc.client, handle, true, rpc.mailbox, 1, NULL)
   );
   MLN_TEST_STATUS(
-    expected, mln_runtime_create_map(handle, &map_options, &map, &discard, NULL)
+    expected, mln_rpc_create_map(
+                &rpc.client, handle, map_options, rpc.mailbox, 1, &map, NULL
+              )
   );
+  mln_test_rpc_close(&rpc);
   TEST_ASSERT_EQUAL_UINT64(MLN_HANDLE_NULL, map);
 }
 
@@ -156,40 +162,26 @@ static void runtime_calls_reject_a_value_that_names_no_runtime(void) {
   mln_test_destroy_runtime(live);
 }
 
-static void map_options_with_small_size(void* descriptor) {
-  ((mln_map_create_options*)descriptor)->size =
-    sizeof(mln_map_create_options) - 1;
-}
-
 static void map_options_with_unknown_mode(void* descriptor) {
-  ((mln_map_create_options*)descriptor)->map_mode = 999;
-}
-
-static void map_options_with_unknown_field(void* descriptor) {
-  ((mln_map_create_options*)descriptor)->fields = 1U << 31U;
+  ((mln_msg_create_map*)descriptor)->map_mode = 999;
 }
 
 // The initial extent is required, so the zeroed default options are rejected.
 static void map_options_without_extent(void* descriptor) {
-  *(mln_map_create_options*)descriptor =
-    (mln_map_create_options){.size = sizeof(mln_map_create_options)};
+  *(mln_msg_create_map*)descriptor = (mln_msg_create_map){0};
 }
 
 static void map_options_with_zero_width(void* descriptor) {
-  ((mln_map_create_options*)descriptor)->initial_extent.width = 0;
+  ((mln_msg_create_map*)descriptor)->initial_extent.width = 0;
 }
 
 static void map_options_with_infinite_scale(void* descriptor) {
-  ((mln_map_create_options*)descriptor)->initial_extent.scale_factor = INFINITY;
+  ((mln_msg_create_map*)descriptor)->initial_extent.scale_factor = INFINITY;
 }
 
 static const mln_test_validation_case map_creation_cases[] = {
-  {"undersized", map_options_with_small_size, MLN_STATUS_INVALID_ARGUMENT,
-   "mln_map_create_options.size"},
   {"unknown map mode", map_options_with_unknown_mode,
-   MLN_STATUS_INVALID_ARGUMENT, "map_mode"},
-  {"unknown field", map_options_with_unknown_field, MLN_STATUS_INVALID_ARGUMENT,
-   "mln_map_create_options.fields"},
+   MLN_STATUS_INVALID_ARGUMENT, NULL},
   {"zero initial extent", map_options_without_extent,
    MLN_STATUS_INVALID_ARGUMENT, "initial extent"},
   {"zero width", map_options_with_zero_width, MLN_STATUS_INVALID_ARGUMENT,
@@ -201,23 +193,22 @@ static const mln_test_validation_case map_creation_cases[] = {
 static mln_status create_map_from(
   void* context, const void* descriptor, mln_diagnostic* diagnostic
 ) {
-  mln_test_completion completion = mln_test_completion_default(0);
+  mln_test_rpc rpc = mln_test_rpc_open();
   mln_map map = MLN_HANDLE_NULL;
-  const mln_status status = mln_runtime_create_map(
-    *(const mln_runtime*)context, descriptor, &map, &completion.descriptor,
-    diagnostic
+  const mln_status status = mln_rpc_create_map(
+    &rpc.client, *(const mln_runtime*)context,
+    *(const mln_msg_create_map*)descriptor, rpc.mailbox, 1, &map, diagnostic
   );
   TEST_ASSERT_NOT_EQUAL_INT(MLN_STATUS_OK, status);
   TEST_ASSERT_EQUAL_UINT64(MLN_HANDLE_NULL, map);
-  TEST_ASSERT_FALSE(mln_test_completion_poll(&completion));
-  mln_test_completion_reject(&completion);
-  mln_test_completion_destroy(&completion);
+  TEST_ASSERT_FALSE(mln_test_rpc_received(&rpc));
+  mln_test_rpc_close(&rpc);
   return status;
 }
 
 static void map_creation_validates_its_options(void) {
   mln_runtime runtime = mln_test_create_runtime();
-  const mln_map_create_options defaults = mln_test_map_options();
+  const mln_msg_create_map defaults = mln_test_map_options();
   mln_test_run_validation_table(
     map_creation_cases,
     sizeof(map_creation_cases) / sizeof(*map_creation_cases), &defaults,
@@ -226,24 +217,19 @@ static void map_creation_validates_its_options(void) {
   mln_test_destroy_runtime(runtime);
 }
 
-// Null options carry no initial extent, so creation rejects them.
 static void map_creation_checks_its_output(void) {
   mln_runtime runtime = mln_test_create_runtime();
-  const mln_map_create_options options = mln_test_map_options();
-  const mln_completion discard = mln_test_discard_completion();
-  mln_map rejected = MLN_HANDLE_NULL;
-  MLN_TEST_INVALID(
-    mln_runtime_create_map(runtime, NULL, &rejected, &discard, NULL)
-  );
-  TEST_ASSERT_EQUAL_UINT64(MLN_HANDLE_NULL, rejected);
-  MLN_TEST_INVALID(
-    mln_runtime_create_map(runtime, &options, NULL, &discard, NULL)
-  );
-  mln_map map = runtime;
-  MLN_TEST_INVALID(
-    mln_runtime_create_map(runtime, &options, &map, &discard, NULL)
-  );
-  TEST_ASSERT_EQUAL_UINT64(runtime, map);
+  const mln_msg_create_map options = mln_test_map_options();
+  mln_test_rpc rpc = mln_test_rpc_open();
+  MLN_TEST_INVALID(mln_rpc_create_map(
+    &rpc.client, runtime, options, rpc.mailbox, 1, NULL, NULL
+  ));
+  mln_map map = MLN_HANDLE_NULL;
+  MLN_TEST_OK(mln_rpc_create_map(
+    &rpc.client, runtime, options, rpc.mailbox, 1, &map, NULL
+  ));
+  MLN_TEST_OK(mln_test_rpc_finish(&rpc));
+  MLN_TEST_OK(mln_test_map_release(map));
   mln_test_destroy_runtime(runtime);
 }
 
@@ -251,30 +237,16 @@ static void style_functions_reject_null_inputs(void) {
   mln_runtime runtime = mln_test_create_runtime();
   mln_map map = mln_test_create_map(runtime);
   MLN_TEST_INVALID(mln_test_map_set_style_json(map, (mln_buffer_view){0}));
-  TEST_ASSERT_NOT_NULL_MESSAGE(
-    strstr(mln_test_last_error(), "style text must not be empty"),
-    mln_test_last_error()
-  );
-  MLN_TEST_INVALID(mln_map_set_style(map, NULL, NULL, MLN_TEST_DIAGNOSTIC));
-  TEST_ASSERT_NOT_NULL_MESSAGE(
-    strstr(mln_test_last_error(), "style must not be null"),
-    mln_test_last_error()
-  );
-
-  // A rejected style read never invokes or releases the completion, so the
-  // caller still owns the user_data and releases it itself.
-  mln_test_completion held = mln_test_completion_buffer_view();
-  MLN_TEST_INVALID(mln_map_get_style_url(map, NULL, NULL));
+  mln_test_rpc rpc = mln_test_rpc_open();
+  MLN_TEST_INVALID(mln_rpc_style_url(&rpc.client, map, 0, 0, NULL));
+  MLN_TEST_INVALID(mln_rpc_loaded_style_json(
+    &rpc.client, MLN_HANDLE_NULL, rpc.mailbox, 1, NULL
+  ));
   MLN_TEST_INVALID(
-    mln_map_get_loaded_style_json(MLN_HANDLE_NULL, &held.descriptor, NULL)
+    mln_rpc_style_url(&rpc.client, MLN_HANDLE_NULL, rpc.mailbox, 1, NULL)
   );
-  MLN_TEST_INVALID(
-    mln_map_get_style_url(MLN_HANDLE_NULL, &held.descriptor, NULL)
-  );
-  TEST_ASSERT_FALSE(mln_test_completion_poll(&held));
-  mln_test_completion_reject(&held);
-  mln_test_completion_destroy(&held);
-
+  TEST_ASSERT_FALSE(mln_test_rpc_received(&rpc));
+  mln_test_rpc_close(&rpc);
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
 }
@@ -282,12 +254,9 @@ static void style_functions_reject_null_inputs(void) {
 static void release_preflight_keeps_a_runtime_with_a_live_child(void) {
   mln_runtime runtime = mln_test_create_runtime();
   mln_map map = mln_test_create_map(runtime);
-  const mln_completion discard = mln_test_discard_completion();
-  MLN_TEST_STATUS(
-    MLN_STATUS_INVALID_STATE, mln_runtime_release(runtime, &discard, NULL)
-  );
+  MLN_TEST_STATUS(MLN_STATUS_INVALID_STATE, mln_test_runtime_release(runtime));
 
-  MLN_TEST_OK(mln_test_set_resource_transform(runtime, NULL));
+  mln_test_clear_transform(runtime);
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
 }
@@ -300,24 +269,13 @@ typedef struct creator_thread_probe {
 
 static void create_on_temporary_thread(void* argument) {
   creator_thread_probe* probe = argument;
-  const mln_runtime_options options = {.size = sizeof(mln_runtime_options)};
-  probe->status = mln_runtime_create(&options, &probe->runtime, NULL);
+  const mln_msg_create_runtime options = {0};
+  probe->status = mln_test_open_runtime(options, &probe->runtime, NULL);
   if (probe->status != MLN_STATUS_OK) return;
 
-  mln_test_completion create_map = mln_test_completion_default(0);
-  const mln_map_create_options map_options = mln_test_map_options();
-  probe->status = mln_runtime_create_map(
-    probe->runtime, &map_options, &probe->map, &create_map.descriptor, NULL
-  );
-  if (probe->status == MLN_STATUS_OK) {
-    probe->status = mln_test_completion_settle(&create_map);
-    if (probe->status != MLN_STATUS_OK) {
-      (void)mln_handle_dispose(probe->map, NULL);
-    }
-  } else {
-    mln_test_completion_reject(&create_map);
-    mln_test_completion_destroy(&create_map);
-  }
+  const mln_msg_create_map map_options = mln_test_map_options();
+  probe->status =
+    mln_test_map_create_status(probe->runtime, &map_options, &probe->map);
   if (probe->status != MLN_STATUS_OK) {
     (void)mln_test_runtime_release(probe->runtime);
   }
@@ -330,19 +288,16 @@ static void runtime_and_map_outlive_the_creating_host_thread(void) {
   );
   MLN_TEST_OK(probe.status);
 
-  const mln_logical_extent extent = {320, 240, 1.0};
-  mln_test_completion resize = mln_test_completion_default(0);
-  mln_status resize_status =
-    mln_map_resize(probe.map, extent, &resize.descriptor, NULL);
-  if (resize_status == MLN_STATUS_OK) {
-    resize_status = mln_test_completion_settle(&resize);
-  } else {
-    mln_test_completion_reject(&resize);
-    mln_test_completion_destroy(&resize);
-  }
-  mln_map_snapshot snapshot = {.size = sizeof(mln_map_snapshot)};
+  const mln_msg_logical_extent extent = {320, 240, 1.0};
+  mln_test_rpc resize = mln_test_rpc_open();
+  mln_status resize_status = mln_test_resize(probe.map, extent, &resize);
+  if (resize_status == MLN_STATUS_OK)
+    resize_status = mln_test_rpc_finish(&resize);
+  else
+    mln_test_rpc_close(&resize);
+  mln_view_map_snapshot snapshot = {0};
   const mln_status snapshot_status =
-    mln_map_get_snapshot(probe.map, &snapshot, NULL);
+    mln_test_snapshot(probe.map, &snapshot, NULL);
   const mln_status map_release_status = mln_test_map_release(probe.map);
   const mln_status runtime_release_status =
     mln_test_runtime_release(probe.runtime);
@@ -357,21 +312,24 @@ static void runtime_and_map_outlive_the_creating_host_thread(void) {
 
 typedef struct release_probe {
   mln_runtime runtime;
+  mln_test_rpc rpc;
   atomic_int status;
 } release_probe;
 
 static mln_runtime create_untracked_runtime(void) {
-  const mln_runtime_options options = {.size = sizeof(mln_runtime_options)};
+  const mln_msg_create_runtime options = {0};
   mln_runtime runtime = MLN_HANDLE_NULL;
-  MLN_TEST_OK(mln_runtime_create(&options, &runtime, NULL));
+  MLN_TEST_OK(mln_test_open_runtime(options, &runtime, NULL));
   return runtime;
 }
 
 static void release_from_foreign_thread(void* argument) {
   release_probe* probe = argument;
-  const mln_completion discard = mln_test_discard_completion();
   atomic_store(
-    &probe->status, mln_runtime_release(probe->runtime, &discard, NULL)
+    &probe->status,
+    mln_rpc_release_runtime(
+      &probe->rpc.client, probe->runtime, probe->rpc.mailbox, 1, NULL
+    )
   );
 }
 
@@ -379,6 +337,7 @@ static void accepted_release_is_any_thread_and_retires_the_handle(void) {
   mln_runtime runtime = create_untracked_runtime();
   release_probe probe = {
     .runtime = runtime,
+    .rpc = mln_test_rpc_open(),
   };
   atomic_init(&probe.status, MLN_STATUS_NATIVE_ERROR);
   mln_test_thread* thread =
@@ -386,56 +345,27 @@ static void accepted_release_is_any_thread_and_retires_the_handle(void) {
   mln_test_thread_join(thread);
   MLN_TEST_OK(atomic_load(&probe.status));
 
-  const mln_completion discard = mln_test_discard_completion();
-  MLN_TEST_INVALID_STATE(
-    mln_runtime_set_resource_transform(runtime, NULL, &discard, NULL)
-  );
+  MLN_TEST_INVALID_STATE(mln_test_runtime_release(runtime));
+  mln_test_rpc_wait(&probe.rpc);
+  MLN_TEST_OK(probe.rpc.reply.status);
+  mln_test_rpc_close(&probe.rpc);
 }
 
-static void pass_resource(
-  void* context, const mln_resource_request_info* request,
-  mln_resource_request handle
-) {
-  (void)context;
-  (void)request;
-  mln_test_request_pass_through(handle);
-}
-
-static void disposal_release(void* user_data) {
-  mln_test_flag_set((atomic_bool*)user_data);
-}
-
-static void disposal_waits_for_children_and_retires_callback_state(void) {
-  atomic_bool released;
-  atomic_init(&released, false);
-  mln_runtime_options options = {.size = sizeof(mln_runtime_options)};
-  mln_runtime runtime = MLN_HANDLE_NULL;
-  MLN_TEST_OK(mln_runtime_create(&options, &runtime, NULL));
-  const mln_resource_provider provider = {
-    .size = sizeof(provider),
-    .callback = pass_resource,
-    .user_data = &released,
-    .release_user_data = disposal_release,
-  };
-  MLN_TEST_OK(mln_test_set_resource_provider(runtime, &provider));
+static void disposing_the_runtime_keeps_existing_maps_alive(void) {
+  mln_runtime runtime = create_untracked_runtime();
   mln_map map = MLN_HANDLE_NULL;
-  const mln_map_create_options map_options = mln_test_map_options();
-  MLN_TEST_OK(mln_test_map_create_status(runtime, &map_options, &map));
+  const mln_msg_create_map options = mln_test_map_options();
+  MLN_TEST_OK(mln_test_map_create_status(runtime, &options, &map));
   MLN_TEST_OK(mln_handle_dispose(runtime, NULL));
-  const mln_completion discard = mln_test_discard_completion();
-  MLN_TEST_INVALID_STATE(
-    mln_runtime_set_resource_transform(runtime, NULL, &discard, NULL)
-  );
-  TEST_ASSERT_FALSE(atomic_load(&released));
+  MLN_TEST_INVALID_STATE(mln_test_runtime_release(runtime));
+  MLN_TEST_OK(mln_test_map_fence(map));
   MLN_TEST_OK(mln_handle_dispose(map, NULL));
-  TEST_ASSERT_TRUE(mln_test_wait_for_flag(&released));
 }
 
 // A dispose after a release or another dispose succeeds, and leaves the
 // handle retired.
 static void dispose_after_a_teardown_succeeds(void) {
-  const mln_completion discard = mln_test_discard_completion();
-  const mln_map_create_options map_options = mln_test_map_options();
+  const mln_msg_create_map map_options = mln_test_map_options();
   mln_runtime runtime = create_untracked_runtime();
   mln_map released_map = MLN_HANDLE_NULL;
   MLN_TEST_OK(mln_test_map_create_status(runtime, &map_options, &released_map));
@@ -446,11 +376,11 @@ static void dispose_after_a_teardown_succeeds(void) {
   MLN_TEST_OK(mln_test_map_create_status(runtime, &map_options, &disposed_map));
   MLN_TEST_OK(mln_handle_dispose(disposed_map, NULL));
   MLN_TEST_OK(mln_handle_dispose(disposed_map, NULL));
-  MLN_TEST_INVALID_STATE(mln_map_release(disposed_map, &discard, NULL));
+  MLN_TEST_INVALID_STATE(mln_test_map_release(disposed_map));
 
   MLN_TEST_OK(mln_handle_dispose(runtime, NULL));
   MLN_TEST_OK(mln_handle_dispose(runtime, NULL));
-  MLN_TEST_INVALID_STATE(mln_runtime_release(runtime, &discard, NULL));
+  MLN_TEST_INVALID_STATE(mln_test_runtime_release(runtime));
 
   mln_runtime released_runtime = mln_test_create_runtime();
   mln_test_destroy_runtime(released_runtime);
@@ -470,6 +400,7 @@ typedef struct retirement_wait {
   atomic_bool entered;
   atomic_bool other_released;
   atomic_bool observed_other;
+  atomic_bool returned;
 } retirement_wait;
 
 static void wait_for_other_retirement(void* user_data) {
@@ -478,121 +409,92 @@ static void wait_for_other_retirement(void* user_data) {
   atomic_store(
     &wait->observed_other, mln_test_wait_for_flag(&wait->other_released)
   );
+  mln_test_flag_set(&wait->returned);
 }
 
-typedef struct retirement_result {
-  atomic_int status;
-  atomic_bool released;
-} retirement_result;
-
-static void record_retirement(
-  void* user_data, const mln_completion_result* result
-) {
-  retirement_result* probe = user_data;
-  atomic_store(&probe->status, result->status);
-}
-
-static void release_retirement(void* user_data) {
-  retirement_result* result = user_data;
-  mln_test_flag_set(&result->released);
-}
-
-static void complete_other_retirement(void* user_data) {
-  mln_test_flag_set(&((retirement_wait*)user_data)->other_released);
-}
-
-static void runtime_state_release_can_wait_for_another_runtime(void) {
+static void a_release_wake_can_wait_for_another_runtime(void) {
   retirement_wait wait = {0};
-  retirement_result result = {.status = MLN_STATUS_NATIVE_ERROR};
-  mln_runtime_options options = {.size = sizeof(mln_runtime_options)};
+  mln_msg_create_runtime options = {0};
   mln_runtime waiting = MLN_HANDLE_NULL;
-  MLN_TEST_OK(mln_runtime_create(&options, &waiting, NULL));
-  const mln_resource_provider provider = {
-    .size = sizeof(provider),
-    .callback = pass_resource,
-    .user_data = &wait,
-    .release_user_data = wait_for_other_retirement,
-  };
-  MLN_TEST_OK(mln_test_set_resource_provider(waiting, &provider));
+  MLN_TEST_OK(mln_test_open_runtime(options, &waiting, NULL));
   const mln_runtime other = create_untracked_runtime();
-  const mln_completion waiting_release = {
-    .size = sizeof(waiting_release),
-    .callback = record_retirement,
-    .user_data = &result,
-    .release_user_data = release_retirement,
+  const mln_wake wake = {
+    .callback = wait_for_other_retirement, .user_data = &wait
   };
-  MLN_TEST_OK(mln_runtime_release(waiting, &waiting_release, NULL));
+  mln_test_rpc waiting_release = {0};
+  MLN_TEST_OK(mln_mailbox_create(&wake, &waiting_release.mailbox, NULL));
+  MLN_TEST_OK(mln_rpc_release_runtime(
+    &waiting_release.client, waiting, waiting_release.mailbox, 1, NULL
+  ));
   const bool entered = mln_test_wait_for_flag(&wait.entered);
-  mln_completion other_release = mln_test_discard_completion();
-  other_release.user_data = &wait;
-  other_release.release_user_data = complete_other_retirement;
-  const mln_status other_status =
-    mln_runtime_release(other, &other_release, NULL);
-  const bool other_released = mln_test_wait_for_flag(&wait.other_released);
-  const bool waiting_released = mln_test_wait_for_flag(&result.released);
+  const mln_status other_status = mln_test_runtime_release(other);
+  mln_test_flag_set(&wait.other_released);
+  TEST_ASSERT_TRUE(mln_test_wait_for_flag(&wait.returned));
+  mln_test_rpc_wait(&waiting_release);
+  MLN_TEST_OK(waiting_release.reply.status);
+  mln_test_rpc_close(&waiting_release);
   TEST_ASSERT_TRUE(entered);
   MLN_TEST_OK(other_status);
-  TEST_ASSERT_TRUE(other_released);
-  TEST_ASSERT_TRUE(waiting_released);
-  MLN_TEST_OK(atomic_load(&result.status));
   TEST_ASSERT_TRUE(atomic_load(&wait.observed_other));
 }
 
 typedef struct release_parent {
   mln_runtime runtime;
-  const mln_completion* completion;
-  atomic_int map_status;
+  mln_test_rpc* release;
+  atomic_bool submitted;
   atomic_int submission_status;
 } release_parent;
 
-static void release_runtime_from_map_completion(
-  void* user_data, const mln_completion_result* result
-) {
+static void release_runtime_from_map_completion(void* user_data) {
   release_parent* parent = user_data;
-  atomic_store(&parent->map_status, result->status);
   atomic_store(
-    &parent->submission_status,
-    mln_runtime_release(parent->runtime, parent->completion, NULL)
+    &parent->submission_status, mln_rpc_release_runtime(
+                                  &parent->release->client, parent->runtime,
+                                  parent->release->mailbox, 1, NULL
+                                )
   );
+  mln_test_flag_set(&parent->submitted);
 }
 
 static void a_map_release_completion_can_release_its_runtime(void) {
   const mln_runtime runtime = create_untracked_runtime();
   mln_map map = MLN_HANDLE_NULL;
-  const mln_map_create_options map_options = mln_test_map_options();
+  const mln_msg_create_map map_options = mln_test_map_options();
   MLN_TEST_OK(mln_test_map_create_status(runtime, &map_options, &map));
-  mln_test_completion runtime_release = mln_test_completion_default(0);
+  mln_test_rpc runtime_release = mln_test_rpc_open();
   release_parent parent = {
     .runtime = runtime,
-    .completion = &runtime_release.descriptor,
-    .map_status = MLN_STATUS_NATIVE_ERROR,
+    .release = &runtime_release,
     .submission_status = MLN_STATUS_NATIVE_ERROR,
   };
-  const mln_completion map_release = {
-    .size = sizeof(map_release),
-    .callback = release_runtime_from_map_completion,
-    .user_data = &parent,
+  const mln_wake wake = {
+    .callback = release_runtime_from_map_completion, .user_data = &parent
   };
-  MLN_TEST_OK(mln_map_release(map, &map_release, NULL));
-  MLN_TEST_OK(mln_test_completion_settle(&runtime_release));
-  MLN_TEST_OK(atomic_load(&parent.map_status));
+  mln_test_rpc release = {0};
+  MLN_TEST_OK(mln_mailbox_create(&wake, &release.mailbox, NULL));
+  MLN_TEST_OK(
+    mln_rpc_release_map(&release.client, map, release.mailbox, 1, NULL)
+  );
+  TEST_ASSERT_TRUE(mln_test_wait_for_flag(&parent.submitted));
   MLN_TEST_OK(atomic_load(&parent.submission_status));
+  MLN_TEST_OK(mln_test_rpc_finish(&release));
+  MLN_TEST_OK(mln_test_rpc_finish(&runtime_release));
 }
 
 MLN_TEST_GROUP {
   RUN_TEST(runtime_creation_validates_its_options);
   RUN_TEST(runtime_creation_opens_its_cache_database);
-  RUN_TEST(null_options_create_a_runtime_with_the_defaults);
+  RUN_TEST(empty_options_create_a_runtime_with_the_defaults);
   RUN_TEST(runtime_calls_reject_a_value_that_names_no_runtime);
   RUN_TEST(map_creation_validates_its_options);
   RUN_TEST(map_creation_checks_its_output);
   RUN_TEST(style_functions_reject_null_inputs);
-  RUN_TEST(disposal_waits_for_children_and_retires_callback_state);
+  RUN_TEST(disposing_the_runtime_keeps_existing_maps_alive);
   RUN_TEST(dispose_after_a_teardown_succeeds);
   RUN_TEST(dispose_accepts_the_null_handle_and_rejects_what_is_no_handle);
   RUN_TEST(release_preflight_keeps_a_runtime_with_a_live_child);
   RUN_TEST(accepted_release_is_any_thread_and_retires_the_handle);
   RUN_TEST(runtime_and_map_outlive_the_creating_host_thread);
-  RUN_TEST(runtime_state_release_can_wait_for_another_runtime);
+  RUN_TEST(a_release_wake_can_wait_for_another_runtime);
   RUN_TEST(a_map_release_completion_can_release_its_runtime);
 }

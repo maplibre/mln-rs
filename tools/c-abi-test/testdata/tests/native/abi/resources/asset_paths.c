@@ -11,24 +11,28 @@ static void host_string_views_reject_nul_and_null_data_with_a_length(void) {
   for (size_t index = 0; index < sizeof(invalid) / sizeof(invalid[0]);
        ++index) {
     mln_runtime runtime = MLN_HANDLE_NULL;
-    mln_runtime_options options = {.size = sizeof(mln_runtime_options)};
-    options.asset_path = invalid[index];
-    MLN_TEST_INVALID(mln_runtime_create(&options, &runtime, NULL));
-    options.asset_path = (mln_buffer_view){0};
-    options.cache_path = invalid[index];
-    MLN_TEST_INVALID(mln_runtime_create(&options, &runtime, NULL));
+    mln_msg_create_runtime options = {0};
+    options.asset_path = (mln_msg_option_string){true, invalid[index]};
+    MLN_TEST_INVALID(mln_test_open_runtime(options, &runtime, NULL));
+    options.asset_path = (mln_msg_option_string){true, (mln_buffer_view){0}};
+    options.cache_path = (mln_msg_option_string){true, invalid[index]};
+    MLN_TEST_INVALID(mln_test_open_runtime(options, &runtime, NULL));
     TEST_ASSERT_EQUAL_UINT64(MLN_HANDLE_NULL, runtime);
   }
   mln_runtime runtime = mln_test_create_runtime();
   mln_map map = mln_test_create_map(runtime);
   for (size_t index = 0; index < sizeof(invalid) / sizeof(invalid[0]);
        ++index) {
+    mln_rpc_client client = {0};
     MLN_TEST_INVALID(
-      mln_map_set_style(map, MLN_TEST_JSON_URL(invalid[index]), NULL, NULL)
+      mln_rpc_set_style_url(&client, map, invalid[index], 0, 0, NULL)
     );
-    MLN_TEST_INVALID(
-      mln_runtime_merge_offline_regions(runtime, invalid[index], NULL, NULL)
-    );
+    mln_test_rpc rpc = mln_test_rpc_open();
+    MLN_TEST_INVALID(mln_rpc_merge_offline_regions(
+      &client, runtime, invalid[index], rpc.mailbox, 1, NULL
+    ));
+    mln_test_rpc_close(&rpc);
+    mln_rpc_close(&client);
   }
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
@@ -65,16 +69,17 @@ static void an_asset_style_resolves_under_the_runtime_asset_path(void) {
   (void)snprintf(url, sizeof(url), "asset://%s", separator + 1);
   *separator = '\0';
 
-  mln_runtime_options options = {.size = sizeof(mln_runtime_options)};
-  options.asset_path = mln_buffer_view_from_cstr(directory);
+  mln_msg_create_runtime options = {0};
+  options.asset_path =
+    (mln_msg_option_string){true, mln_buffer_view_from_cstr(directory)};
   mln_runtime runtime = mln_test_create_runtime_with_options(options);
   mln_map map = mln_test_create_map(runtime);
   const size_t url_size = strlen(url);
   url[url_size] = '!';
   url[url_size + 1] = '\0';
-  MLN_TEST_AWAIT_OK(mln_map_set_style(
-    map, MLN_TEST_JSON_URL((mln_buffer_view){.data = url, .size = url_size}),
-    &completion.descriptor, NULL
+  MLN_TEST_RPC_OK(mln_rpc_set_style_url(
+    &rpc.client, map, (mln_buffer_view){.data = url, .size = url_size},
+    rpc.mailbox, 1, NULL
   ));
   TEST_ASSERT_TRUE_MESSAGE(mln_test_await_style_loaded(runtime, map), url);
   mln_test_destroy_map(map);

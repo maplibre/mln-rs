@@ -57,7 +57,7 @@ const RANGE_QUADS: usize = u16::MAX as usize / 4;
 ///
 /// Register it on an in-process registry with
 /// `RegistryBuilder::add_layer_plugin(NgonPlugin::new())` or over the C Plugin
-/// ABI with `mln_plugin_c::RegistryBuilder::register_layer(NgonPlugin::new())`.
+/// ABI with `mln_plugin_guest::PluginRegistrar::register_layer(NgonPlugin::new())`.
 #[derive(Debug, Default)]
 pub struct NgonPlugin {
     program: Option<(Program, TextureSlot)>,
@@ -362,8 +362,11 @@ impl LayerInstance for NgonInstance {
             {
                 let _ = tile_res.mesh.set_paint(&mut res, &paint);
             }
-            let centers = decode_centers(geometry.metadata());
-            let _ = tile_res.ground_heights.apply(&tile_res.mesh, &mut res, frame, draw_id, "ground_height", &centers);
+            if frame.info().has_ground {
+                let centers = decode_centers(geometry.metadata());
+                let _ =
+                    tile_res.ground_heights.apply(&tile_res.mesh, &mut res, frame, draw_id, "ground_height", &centers);
+            }
             let _ = tile_res.mesh.set_texture(&mut res, self.ground_depth_slot, ground_depth.as_ref());
             if let Ok((draw_ubo, projection)) = ngon_uniforms(evaluated, tile, geometry, frame) {
                 let _ = main.push_at(

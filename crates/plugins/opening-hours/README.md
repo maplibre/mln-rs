@@ -9,7 +9,7 @@ An OpenStreetMap `opening_hours` style expression plugin for
   host-controlled [`OpeningHoursClock`].
 
 Register it on an in-process `RegistryBuilder` (native or Wasm) or over the C
-Plugin ABI (`mln_plugin_c::RegistryBuilder`):
+Plugin ABI (`mln_plugin_guest::PluginRegistrar`):
 
 ```rust,ignore
 let clock = mln_opening_hours::OpeningHoursClock::new(local_unix_seconds);

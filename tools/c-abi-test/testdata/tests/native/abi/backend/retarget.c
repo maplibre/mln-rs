@@ -81,47 +81,57 @@ static void expect_surface_configured(
 }
 
 static void finish(
-  const mln_test_render_fixture* fixture, mln_test_completion* completion,
-  mln_status expected, const char* what
+  const mln_test_render_fixture* fixture, mln_test_rpc* rpc, bool borrowed,
+  const char* what
 ) {
   TEST_ASSERT_EQUAL_INT_MESSAGE(
-    expected, mln_test_render_fixture_finish_operation(fixture, completion),
-    what
+    MLN_STATUS_OK, mln_test_render_rpc_wait(fixture, rpc), what
   );
-  mln_test_completion_destroy(completion);
+  TEST_ASSERT_EQUAL_UINT32(MLN_OP_SET_TARGET, rpc->reply.opcode);
+  mln_wire_reader reader = {rpc->reply.message.data, rpc->reply.message.size};
+  mln_msg_option_gpu_sync sync;
+  TEST_ASSERT_TRUE(mln_wire_read_option_gpu_sync(&reader, &sync));
+  TEST_ASSERT_EQUAL_size_t(0, reader.length);
+  TEST_ASSERT_EQUAL_INT(borrowed, sync.present);
+  mln_test_rpc_close(rpc);
 }
 
 // No transition, so the next frame shows the change.
 static void paint_background_blue(mln_map map) {
-  MLN_TEST_AWAIT_OK(mln_map_set_style_layer_property(
-    map, MLN_BUFFER_LITERAL("bg"),
-    MLN_BUFFER_LITERAL("background-color-transition"),
-    MLN_TEST_JSON_VALUE(MLN_BUFFER_LITERAL("{\"duration\":0}")), &completion.descriptor, NULL
+  MLN_TEST_RPC_OK(mln_rpc_set_style_layer_property(
+    &rpc.client, map,
+    (mln_msg_set_layer_property){
+      MLN_BUFFER_LITERAL("bg"),
+      MLN_BUFFER_LITERAL("background-color-transition"),
+      MLN_JSON_LITERAL("{\"duration\":0}")
+    },
+    rpc.mailbox, 1, NULL
   ));
-  MLN_TEST_AWAIT_OK(mln_map_set_style_layer_property(
-    map, MLN_BUFFER_LITERAL("bg"), MLN_BUFFER_LITERAL("background-color"),
-    MLN_TEST_JSON_VALUE(MLN_BUFFER_LITERAL("\"#0000ff\"")), &completion.descriptor, NULL
+  MLN_TEST_RPC_OK(mln_rpc_set_style_layer_property(
+    &rpc.client, map,
+    (mln_msg_set_layer_property){
+      MLN_BUFFER_LITERAL("bg"), MLN_BUFFER_LITERAL("background-color"),
+      MLN_JSON_LITERAL("\"#0000ff\"")
+    },
+    rpc.mailbox, 1, NULL
   ));
 }
 
 static uint32_t render_frame(const mln_test_render_fixture* fixture) {
   static uint64_t next_token = 1;
-  mln_frame_demand demand = {.size = sizeof(mln_frame_demand)};
-  demand.flags = MLN_FRAME_DEMAND_FORCE;
+  mln_msg_frame_demand demand = {0};
+  demand.mode = MLN_DEMAND_MODE_FORCE;
   demand.token = next_token++;
-  MLN_TEST_OK(mln_map_demand_frame(fixture->map, &demand, NULL));
-  const mln_render_frame_batch batch =
-    mln_test_render_wait_for_results(fixture);
-  const mln_render_frame_batch_view view = mln_test_render_batch_view(batch);
+  MLN_TEST_OK(mln_test_demand_frame(fixture->map, demand, NULL));
+  mln_test_frame_batch* batch = mln_test_render_wait_for_results(fixture);
   uint32_t disposition = UINT32_MAX;
-  for (size_t index = 0; index < view.result_count; index += 1) {
-    const mln_render_frame_result* result =
-      mln_test_render_view_result(&view, index);
+  for (size_t index = 0; index < batch->count; index += 1) {
+    const mln_msg_frame_result* result = &batch->results[index];
     if (result->token == demand.token) {
       disposition = result->disposition;
     }
   }
-  mln_handle_dispose(batch, NULL);
+  mln_test_free_frames(batch);
   return disposition;
 }
 
@@ -155,34 +165,25 @@ static void expect_offscreen_color(
   const mln_test_render_fixture* fixture, const uint8_t color[4],
   const char* what
 ) {
-  mln_test_completion readback = mln_test_completion_readback();
-  MLN_TEST_OK(mln_map_read_texture(
-    fixture->map, &readback.descriptor, NULL
-  ));
-  MLN_TEST_OK(mln_test_render_fixture_finish_operation(fixture, &readback));
-  mln_texture_readback_result result = {0};
-  TEST_ASSERT_TRUE(
-    mln_test_completion_copy_value(&readback, &result, sizeof(result))
-  );
-  const size_t offset = (size_t)(result.info.height / 2) * result.info.stride +
-                        (size_t)(result.info.width / 2) * 4;
+  mln_test_rpc readback = mln_test_rpc_open();
+  const mln_msg_pixel_layout layout = mln_test_read_texture(fixture, &readback);
+  const size_t offset = (size_t)(layout.height / 2) * layout.stride +
+                        (size_t)(layout.width / 2) * 4;
   TEST_ASSERT_EQUAL_HEX8_ARRAY_MESSAGE(
-    color, (const uint8_t*)result.data.data + offset, 4, what
+    color, (const uint8_t*)readback.payload.data + offset, 4, what
   );
-  mln_test_completion_destroy(&readback);
+  mln_test_rpc_close(&readback);
 }
 
 static void release_target(
-  const mln_test_render_fixture* fixture, mln_status expected
+  const mln_test_render_fixture* fixture, bool borrowed
 );
 
 static bool has_target(const mln_test_render_fixture* fixture) {
-  mln_render_snapshot snapshot = {
-    .size = sizeof(mln_render_snapshot)
-  };
-  MLN_TEST_OK(mln_map_get_render_snapshot(
-    fixture->map, &snapshot, MLN_TEST_DIAGNOSTIC
-  ));
+  mln_msg_render_snapshot snapshot = {0};
+  MLN_TEST_OK(
+    mln_test_render_snapshot(fixture->map, &snapshot, MLN_TEST_DIAGNOSTIC)
+  );
   return snapshot.has_target;
 }
 
@@ -227,24 +228,26 @@ static void a_borrowed_texture_retarget_renders_into_the_new_texture(void) {
   retarget_map map = {0};
   open_map(TARGET_BORROWED, &map);
   const mln_test_render_fixture* fixture = &map.fixture;
-  TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_RENDERED, render_frame(fixture));
+  TEST_ASSERT_EQUAL_UINT32(
+    MLN_FRAME_DISPOSITION_RENDERED, render_frame(fixture)
+  );
   expect_texture_color(fixture, NULL, red, "the first texture");
 
   mln_test_graphics_texture* replacement =
     mln_test_render_fixture_new_texture(fixture);
   TEST_ASSERT_NOT_NULL_MESSAGE(replacement, mln_test_graphics_last_error());
-  mln_test_completion completion = mln_test_completion_default(0);
+  mln_test_rpc completion = mln_test_rpc_open();
   MLN_TEST_OK_MESSAGE(
-    mln_test_render_fixture_set_textures(
-      fixture, &replacement, 1, &completion.descriptor
-    ),
+    mln_test_render_fixture_set_textures(fixture, &replacement, 1, &completion),
     mln_test_last_error()
   );
-  finish(fixture, &completion, MLN_STATUS_OK, "the texture replacement");
+  finish(fixture, &completion, true, "the texture replacement");
 
   paint_background_blue(map.map);
   MLN_TEST_OK(mln_test_map_fence(map.map));
-  TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_RENDERED, render_frame(fixture));
+  TEST_ASSERT_EQUAL_UINT32(
+    MLN_FRAME_DISPOSITION_RENDERED, render_frame(fixture)
+  );
   expect_texture_color(fixture, replacement, blue, "the replacement");
   expect_texture_color(fixture, NULL, red, "the replaced texture");
   tear_down_map(&map);
@@ -266,7 +269,7 @@ static mln_status acquire(
   const mln_test_render_fixture* fixture, mln_acquired_frame* out_frame
 ) {
   *out_frame = MLN_HANDLE_NULL;
-  return mln_map_acquire_frame(fixture->map, out_frame, NULL);
+  return mln_test_acquire_frame(fixture->map, out_frame, NULL);
 }
 
 static void release(mln_acquired_frame* frame) {
@@ -290,29 +293,27 @@ static void a_borrowed_retarget_is_refused_while_a_frame_is_acquired(void) {
   TEST_ASSERT_NOT_NULL_MESSAGE(replacements[0], mln_test_graphics_last_error());
   TEST_ASSERT_NOT_NULL_MESSAGE(replacements[1], mln_test_graphics_last_error());
   restore_fixture_context(fixture);
-  TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_RENDERED, render_frame(fixture));
+  TEST_ASSERT_EQUAL_UINT32(
+    MLN_FRAME_DISPOSITION_RENDERED, render_frame(fixture)
+  );
   mln_acquired_frame held = MLN_HANDLE_NULL;
   MLN_TEST_OK(acquire(fixture, &held));
 
-  mln_test_completion refused = mln_test_completion_default(0);
+  mln_test_rpc refused = mln_test_rpc_open();
   TEST_ASSERT_EQUAL_INT(
-    MLN_STATUS_INVALID_STATE, mln_test_render_fixture_set_textures(
-                                fixture, replacements, 2, &refused.descriptor
-                              )
+    MLN_STATUS_INVALID_STATE,
+    mln_test_render_fixture_set_textures(fixture, replacements, 2, &refused)
   );
-  TEST_ASSERT_FALSE(mln_test_completion_poll(&refused));
-  mln_test_completion_reject(&refused);
-  mln_test_completion_destroy(&refused);
+  TEST_ASSERT_FALSE(mln_test_rpc_received(&refused));
+  mln_test_rpc_close(&refused);
 
   release(&held);
-  mln_test_completion completion = mln_test_completion_default(0);
+  mln_test_rpc completion = mln_test_rpc_open();
   MLN_TEST_OK_MESSAGE(
-    mln_test_render_fixture_set_textures(
-      fixture, replacements, 2, &completion.descriptor
-    ),
+    mln_test_render_fixture_set_textures(fixture, replacements, 2, &completion),
     mln_test_last_error()
   );
-  finish(fixture, &completion, MLN_STATUS_OK, "the ring replacement");
+  finish(fixture, &completion, true, "the ring replacement");
   tear_down_map(&map);
 }
 
@@ -332,29 +333,30 @@ static void a_borrowed_retarget_returns_quarantined_slots_to_service(void) {
   TEST_ASSERT_NOT_NULL_MESSAGE(replacements[1], mln_test_graphics_last_error());
   restore_fixture_context(fixture);
   for (int index = 0; index < 2; index += 1) {
-    TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_RENDERED, render_frame(fixture));
+    TEST_ASSERT_EQUAL_UINT32(
+      MLN_FRAME_DISPOSITION_RENDERED, render_frame(fixture)
+    );
     mln_acquired_frame frame = MLN_HANDLE_NULL;
     MLN_TEST_OK(acquire(fixture, &frame));
     MLN_TEST_OK(mln_handle_dispose(frame, NULL));
   }
-  mln_frame_demand demand = {.size = sizeof(mln_frame_demand)};
-  demand.flags = MLN_FRAME_DEMAND_FORCE;
+  mln_msg_frame_demand demand = {0};
+  demand.mode = MLN_DEMAND_MODE_FORCE;
   demand.token = 2000;
   TEST_ASSERT_EQUAL_INT(
-    MLN_STATUS_INVALID_STATE,
-    mln_map_demand_frame(fixture->map, &demand, NULL)
+    MLN_STATUS_INVALID_STATE, mln_test_demand_frame(fixture->map, demand, NULL)
   );
 
-  mln_test_completion completion = mln_test_completion_default(0);
+  mln_test_rpc completion = mln_test_rpc_open();
   MLN_TEST_OK_MESSAGE(
-    mln_test_render_fixture_set_textures(
-      fixture, replacements, 2, &completion.descriptor
-    ),
+    mln_test_render_fixture_set_textures(fixture, replacements, 2, &completion),
     mln_test_last_error()
   );
-  finish(fixture, &completion, MLN_STATUS_OK, "the ring replacement");
+  finish(fixture, &completion, true, "the ring replacement");
 
-  TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_RENDERED, render_frame(fixture));
+  TEST_ASSERT_EQUAL_UINT32(
+    MLN_FRAME_DISPOSITION_RENDERED, render_frame(fixture)
+  );
   mln_acquired_frame frame = MLN_HANDLE_NULL;
   MLN_TEST_OK(acquire(fixture, &frame));
   uint32_t slot = UINT32_MAX;
@@ -380,38 +382,39 @@ static void frames_published_before_a_retarget_cannot_be_acquired(void) {
   TEST_ASSERT_NOT_NULL_MESSAGE(replacements[0], mln_test_graphics_last_error());
   TEST_ASSERT_NOT_NULL_MESSAGE(replacements[1], mln_test_graphics_last_error());
   restore_fixture_context(fixture);
-  TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_RENDERED, render_frame(fixture));
+  TEST_ASSERT_EQUAL_UINT32(
+    MLN_FRAME_DISPOSITION_RENDERED, render_frame(fixture)
+  );
 
   // Forced, since the map may have published nothing newer than the frame
   // above.
-  mln_frame_demand demand = {.size = sizeof(mln_frame_demand)};
-  demand.flags = MLN_FRAME_DEMAND_FORCE;
+  mln_msg_frame_demand demand = {0};
+  demand.mode = MLN_DEMAND_MODE_FORCE;
   demand.token = 1000;
-  MLN_TEST_OK(mln_map_demand_frame(fixture->map, &demand, NULL));
-  mln_test_completion completion = mln_test_completion_default(0);
+  MLN_TEST_OK(mln_test_demand_frame(fixture->map, demand, NULL));
+  mln_test_rpc completion = mln_test_rpc_open();
   MLN_TEST_OK_MESSAGE(
-    mln_test_render_fixture_set_textures(
-      fixture, replacements, 2, &completion.descriptor
-    ),
+    mln_test_render_fixture_set_textures(fixture, replacements, 2, &completion),
     mln_test_last_error()
   );
   mln_acquired_frame frame = MLN_HANDLE_NULL;
   MLN_TEST_OK(acquire(fixture, &frame));
   TEST_ASSERT_EQUAL_UINT64(MLN_HANDLE_NULL, frame);
 
-  const mln_render_frame_batch batch =
-    mln_test_render_wait_for_results(fixture);
-  const mln_render_frame_result result = mln_test_render_batch_result(batch, 0);
-  mln_handle_dispose(batch, NULL);
+  mln_test_frame_batch* batch = mln_test_render_wait_for_results(fixture);
+  const mln_msg_frame_result result = mln_test_render_batch_result(batch, 0);
+  mln_test_free_frames(batch);
   TEST_ASSERT_EQUAL_UINT64(demand.token, result.token);
-  TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_RENDERED, result.disposition);
-  finish(fixture, &completion, MLN_STATUS_OK, "the ring replacement");
+  TEST_ASSERT_EQUAL_UINT32(MLN_FRAME_DISPOSITION_RENDERED, result.disposition);
+  finish(fixture, &completion, true, "the ring replacement");
   MLN_TEST_OK(acquire(fixture, &frame));
   TEST_ASSERT_EQUAL_UINT64(MLN_HANDLE_NULL, frame);
 
   paint_background_blue(map.map);
   MLN_TEST_OK(mln_test_map_fence(map.map));
-  TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_RENDERED, render_frame(fixture));
+  TEST_ASSERT_EQUAL_UINT32(
+    MLN_FRAME_DISPOSITION_RENDERED, render_frame(fixture)
+  );
   MLN_TEST_OK(acquire(fixture, &frame));
   uint32_t slot = UINT32_MAX;
   const uint64_t texture = mln_test_frame_texture_handle(frame, &slot);
@@ -436,32 +439,28 @@ static void a_borrowed_retarget_renders_a_waiting_demand(void) {
   TEST_ASSERT_NOT_NULL_MESSAGE(replacement, mln_test_graphics_last_error());
   restore_fixture_context(fixture);
 
-  mln_frame_demand demand = {.size = sizeof(mln_frame_demand)};
-  demand.flags = MLN_FRAME_DEMAND_WAIT_FOR_UPDATE;
+  mln_msg_frame_demand demand = {0};
+  demand.mode = MLN_DEMAND_MODE_WAIT_FOR_UPDATE;
   demand.token = 3000;
-  MLN_TEST_OK(mln_map_demand_frame(fixture->map, &demand, NULL));
+  MLN_TEST_OK(mln_test_demand_frame(fixture->map, demand, NULL));
   // The fence runs after the driver evaluated the demand, which then waits.
   // It publishes no map update, which would end the wait.
-  mln_test_completion fence = mln_test_completion_default(0);
-  MLN_TEST_OK(mln_test_render_fence(fixture->map, &fence.descriptor));
-  finish(fixture, &fence, MLN_STATUS_OK, "the fence");
-  mln_render_frame_batch batch = MLN_HANDLE_NULL;
+  mln_test_render_fence(fixture);
+  mln_test_frame_batch* batch = NULL;
   MLN_TEST_OK(mln_test_drain_frame_results(fixture->map, &batch, NULL));
-  TEST_ASSERT_EQUAL_UINT64(MLN_HANDLE_NULL, batch);
+  TEST_ASSERT_NULL(batch);
 
-  mln_test_completion completion = mln_test_completion_default(0);
+  mln_test_rpc completion = mln_test_rpc_open();
   MLN_TEST_OK_MESSAGE(
-    mln_test_render_fixture_set_textures(
-      fixture, &replacement, 1, &completion.descriptor
-    ),
+    mln_test_render_fixture_set_textures(fixture, &replacement, 1, &completion),
     mln_test_last_error()
   );
-  finish(fixture, &completion, MLN_STATUS_OK, "the texture replacement");
+  finish(fixture, &completion, true, "the texture replacement");
   batch = mln_test_render_wait_for_results(fixture);
-  const mln_render_frame_result result = mln_test_render_batch_result(batch, 0);
-  mln_handle_dispose(batch, NULL);
+  const mln_msg_frame_result result = mln_test_render_batch_result(batch, 0);
+  mln_test_free_frames(batch);
   TEST_ASSERT_EQUAL_UINT64(3000, result.token);
-  TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_RENDERED, result.disposition);
+  TEST_ASSERT_EQUAL_UINT32(MLN_FRAME_DISPOSITION_RENDERED, result.disposition);
   expect_texture_color(fixture, replacement, red, "the replacement");
   tear_down_map(&map);
 }
@@ -479,57 +478,49 @@ static void a_retarget_to_the_current_target_renders_nothing(void) {
     mln_test_render_fixture_new_texture(fixture);
   TEST_ASSERT_NOT_NULL_MESSAGE(texture, mln_test_graphics_last_error());
   restore_fixture_context(fixture);
-  mln_test_completion completion = mln_test_completion_default(0);
+  mln_test_rpc completion = mln_test_rpc_open();
   MLN_TEST_OK_MESSAGE(
-    mln_test_render_fixture_set_textures(
-      fixture, &texture, 1, &completion.descriptor
-    ),
+    mln_test_render_fixture_set_textures(fixture, &texture, 1, &completion),
     mln_test_last_error()
   );
-  finish(fixture, &completion, MLN_STATUS_OK, "the texture replacement");
+  finish(fixture, &completion, true, "the texture replacement");
   mln_test_render_until_idle(map.runtime, map.map, fixture);
 
-  mln_frame_demand demand = {.size = sizeof(mln_frame_demand)};
-  demand.flags = MLN_FRAME_DEMAND_WAIT_FOR_UPDATE;
+  mln_msg_frame_demand demand = {0};
+  demand.mode = MLN_DEMAND_MODE_WAIT_FOR_UPDATE;
   demand.token = 3500;
-  MLN_TEST_OK(mln_map_demand_frame(fixture->map, &demand, NULL));
-  completion = mln_test_completion_default(0);
+  MLN_TEST_OK(mln_test_demand_frame(fixture->map, demand, NULL));
+  completion = mln_test_rpc_open();
   MLN_TEST_OK_MESSAGE(
-    mln_test_render_fixture_set_textures(
-      fixture, &texture, 1, &completion.descriptor
-    ),
+    mln_test_render_fixture_set_textures(fixture, &texture, 1, &completion),
     mln_test_last_error()
   );
-  finish(fixture, &completion, MLN_STATUS_OK, "the same texture again");
+  finish(fixture, &completion, true, "the same texture again");
   TEST_ASSERT_TRUE(has_target(fixture));
   // The fence runs after the replacement. It publishes no map update, which
   // would end the wait.
-  mln_test_completion fence = mln_test_completion_default(0);
-  MLN_TEST_OK(mln_test_render_fence(fixture->map, &fence.descriptor));
-  finish(fixture, &fence, MLN_STATUS_OK, "the fence");
-  mln_render_frame_batch batch = MLN_HANDLE_NULL;
+  mln_test_render_fence(fixture);
+  mln_test_frame_batch* batch = NULL;
   MLN_TEST_OK(mln_test_drain_frame_results(fixture->map, &batch, NULL));
-  TEST_ASSERT_EQUAL_UINT64(MLN_HANDLE_NULL, batch);
+  TEST_ASSERT_NULL(batch);
 
   // A release ends the wait, which shows the demand was still waiting.
-  release_target(fixture, MLN_STATUS_OK);
+  release_target(fixture, true);
   batch = mln_test_render_wait_for_results(fixture);
-  const mln_render_frame_result result = mln_test_render_batch_result(batch, 0);
-  mln_handle_dispose(batch, NULL);
+  const mln_msg_frame_result result = mln_test_render_batch_result(batch, 0);
+  mln_test_free_frames(batch);
   TEST_ASSERT_EQUAL_UINT64(demand.token, result.token);
   TEST_ASSERT_EQUAL_UINT32(
-    MLN_RENDER_RESULT_TARGET_NOT_READY, result.disposition
+    MLN_FRAME_DISPOSITION_TARGET_NOT_READY, result.disposition
   );
   TEST_ASSERT_FALSE(has_target(fixture));
 
-  completion = mln_test_completion_default(0);
+  completion = mln_test_rpc_open();
   MLN_TEST_OK_MESSAGE(
-    mln_test_render_fixture_set_textures(
-      fixture, &texture, 1, &completion.descriptor
-    ),
+    mln_test_render_fixture_set_textures(fixture, &texture, 1, &completion),
     mln_test_last_error()
   );
-  finish(fixture, &completion, MLN_STATUS_OK, "the released texture again");
+  finish(fixture, &completion, true, "the released texture again");
   TEST_ASSERT_TRUE(has_target(fixture));
   tear_down_map(&map);
 }
@@ -539,9 +530,11 @@ static void a_retarget_sizes_the_map_to_the_new_target(enum target_kind kind) {
   retarget_map map = {0};
   open_map(kind, &map);
   const mln_test_render_fixture* fixture = &map.fixture;
-  TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_RENDERED, render_frame(fixture));
+  TEST_ASSERT_EQUAL_UINT32(
+    MLN_FRAME_DISPOSITION_RENDERED, render_frame(fixture)
+  );
 
-  mln_test_completion completion = mln_test_completion_default(0);
+  mln_test_rpc completion = mln_test_rpc_open();
   mln_test_render_surface* surface = NULL;
   if (kind == TARGET_SURFACE) {
     surface = mln_test_render_fixture_new_sized_surface(fixture, width, height);
@@ -549,9 +542,7 @@ static void a_retarget_sizes_the_map_to_the_new_target(enum target_kind kind) {
     unconfigure_surface(surface);
     restore_fixture_context(fixture);
     MLN_TEST_OK_MESSAGE(
-      mln_test_render_fixture_set_surface(
-        fixture, surface, &completion.descriptor
-      ),
+      mln_test_render_fixture_set_surface(fixture, surface, &completion),
       mln_test_last_error()
     );
   } else {
@@ -560,23 +551,23 @@ static void a_retarget_sizes_the_map_to_the_new_target(enum target_kind kind) {
     TEST_ASSERT_NOT_NULL_MESSAGE(texture, mln_test_graphics_last_error());
     restore_fixture_context(fixture);
     MLN_TEST_OK_MESSAGE(
-      mln_test_render_fixture_set_textures(
-        fixture, &texture, 1, &completion.descriptor
-      ),
+      mln_test_render_fixture_set_textures(fixture, &texture, 1, &completion),
       mln_test_last_error()
     );
   }
-  finish(fixture, &completion, MLN_STATUS_OK, "the replacement");
+  finish(fixture, &completion, kind == TARGET_BORROWED, "the replacement");
   if (surface != NULL) {
     expect_surface_configured(surface, width, height);
   }
   // A later query completes after the resize that the replacement submitted.
   MLN_TEST_OK(mln_test_map_fence(map.map));
-  mln_map_snapshot snapshot = {.size = sizeof(mln_map_snapshot)};
-  MLN_TEST_OK(mln_map_get_snapshot(map.map, &snapshot, NULL));
+  mln_view_map_snapshot snapshot = {0};
+  MLN_TEST_OK(mln_test_snapshot(map.map, &snapshot, NULL));
   TEST_ASSERT_EQUAL_UINT32(width, snapshot.view.extent.width);
   TEST_ASSERT_EQUAL_UINT32(height, snapshot.view.extent.height);
-  TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_RENDERED, render_frame(fixture));
+  TEST_ASSERT_EQUAL_UINT32(
+    MLN_FRAME_DISPOSITION_RENDERED, render_frame(fixture)
+  );
   tear_down_map(&map);
 }
 
@@ -702,7 +693,7 @@ static void expect_old_target_rendering(
   paint_background_blue(map->map);
   MLN_TEST_OK(mln_test_map_fence(map->map));
   TEST_ASSERT_EQUAL_UINT32_MESSAGE(
-    MLN_RENDER_RESULT_RENDERED, render_frame(fixture), row->label
+    MLN_FRAME_DISPOSITION_RENDERED, render_frame(fixture), row->label
   );
   if (row->session == TARGET_BORROWED) {
     expect_texture_color(fixture, NULL, blue, row->label);
@@ -711,7 +702,7 @@ static void expect_old_target_rendering(
 
 static mln_status submit_metal_texture(
   const mln_test_render_fixture* fixture, void* texture,
-  const mln_test_completion* completion
+  mln_test_rpc* completion
 ) {
 #if defined(MLN_FFI_TEST_BACKEND_METAL)
   void* const entry = texture;
@@ -730,8 +721,8 @@ static mln_status submit_metal_texture(
       .texture_count = 1,
     },
   };
-  return mln_map_set_target(
-    fixture->map, &replacement, &completion->descriptor, MLN_TEST_DIAGNOSTIC
+  return mln_test_set_target(
+    fixture->map, &replacement, completion, MLN_TEST_DIAGNOSTIC
   );
 #else
   (void)fixture;
@@ -749,37 +740,34 @@ static void refused_retargets_leave_the_old_target_rendering(void) {
     open_map(row->session, &map);
     const mln_test_render_fixture* fixture = &map.fixture;
     TEST_ASSERT_EQUAL_UINT32_MESSAGE(
-      MLN_RENDER_RESULT_RENDERED, render_frame(fixture), row->label
+      MLN_FRAME_DISPOSITION_RENDERED, render_frame(fixture), row->label
     );
 
     replacement made = make_replacement(row, fixture);
-    mln_test_completion completion = mln_test_completion_default(0);
+    mln_test_rpc completion = mln_test_rpc_open();
     const mln_status submitted =
       made.metal_texture != NULL
         ? submit_metal_texture(fixture, made.metal_texture, &completion)
-      : made.surface != NULL
-        ? mln_test_render_fixture_set_surface(
-            fixture, made.surface, &completion.descriptor
-          )
-        : mln_test_render_fixture_set_textures(
-            fixture, &made.texture, 1, &completion.descriptor
-          );
+      : made.surface != NULL ? mln_test_render_fixture_set_surface(
+                                 fixture, made.surface, &completion
+                               )
+                             : mln_test_render_fixture_set_textures(
+                                 fixture, &made.texture, 1, &completion
+                               );
     TEST_ASSERT_EQUAL_INT_MESSAGE(row->submission, submitted, row->label);
-    const char* diagnostic = mln_test_last_error();
     if (submitted == MLN_STATUS_OK) {
       TEST_ASSERT_EQUAL_INT_MESSAGE(
-        row->completion,
-        mln_test_render_fixture_finish_operation(fixture, &completion),
+        row->completion, mln_test_render_rpc_wait(fixture, &completion),
         row->label
       );
-      diagnostic = mln_test_completion_diagnostic(&completion);
+      mln_test_rpc_expect(&completion, row->completion, row->diagnostic);
     } else {
-      mln_test_completion_reject(&completion);
+      const char* diagnostic = mln_test_last_error();
+      TEST_ASSERT_NOT_NULL_MESSAGE(
+        strstr(diagnostic, row->diagnostic), diagnostic
+      );
     }
-    TEST_ASSERT_NOT_NULL_MESSAGE(
-      strstr(diagnostic, row->diagnostic), diagnostic
-    );
-    mln_test_completion_destroy(&completion);
+    mln_test_rpc_close(&completion);
 
     expect_old_target_rendering(row, &map);
     tear_down_map(&map);
@@ -788,16 +776,24 @@ static void refused_retargets_leave_the_old_target_rendering(void) {
 }
 
 static void release_target(
-  const mln_test_render_fixture* fixture, mln_status expected
+  const mln_test_render_fixture* fixture, bool borrowed
 ) {
-  mln_test_completion completion = mln_test_completion_default(0);
-  MLN_TEST_OK_MESSAGE(
-    mln_map_release_target(
-      fixture->map, &completion.descriptor, MLN_TEST_DIAGNOSTIC
-    ),
-    mln_test_last_error()
-  );
-  finish(fixture, &completion, expected, "the release");
+  mln_test_rpc rpc = mln_test_rpc_open();
+  MLN_TEST_OK(mln_rpc_release_target(
+    &rpc.client, fixture->map, rpc.mailbox, 1, MLN_TEST_DIAGNOSTIC
+  ));
+  MLN_TEST_OK(mln_test_render_rpc_wait(fixture, &rpc));
+  mln_wire_reader reader = {rpc.reply.message.data, rpc.reply.message.size};
+  mln_msg_option_gpu_sync sync;
+  TEST_ASSERT_TRUE(mln_wire_read_option_gpu_sync(&reader, &sync));
+  TEST_ASSERT_EQUAL_size_t(0, reader.length);
+  TEST_ASSERT_EQUAL_INT(borrowed, sync.present);
+  if (sync.present) {
+    mln_msg_render_capabilities caps;
+    MLN_TEST_OK(mln_test_render_capabilities(fixture->map, &caps, NULL));
+    TEST_ASSERT_EQUAL_UINT32(caps.producer_sync_kind, sync.value.kind);
+  }
+  mln_test_rpc_close(&rpc);
 }
 
 // The snapshot reports the session without a target from the release until
@@ -813,15 +809,13 @@ static void a_released_target_can_be_destroyed_before_the_next(
   // A target that the case owns, so that it can destroy it.
   mln_test_graphics_texture* texture = NULL;
   mln_test_render_surface* surface = NULL;
-  mln_test_completion completion = mln_test_completion_default(0);
+  mln_test_rpc completion = mln_test_rpc_open();
   if (kind == TARGET_SURFACE) {
     surface = mln_test_render_surface_create(fixture);
     TEST_ASSERT_NOT_NULL_MESSAGE(surface, mln_test_graphics_last_error());
     restore_fixture_context(fixture);
     MLN_TEST_OK_MESSAGE(
-      mln_test_render_fixture_set_surface(
-        fixture, surface, &completion.descriptor
-      ),
+      mln_test_render_fixture_set_surface(fixture, surface, &completion),
       mln_test_last_error()
     );
   } else {
@@ -831,26 +825,28 @@ static void a_released_target_can_be_destroyed_before_the_next(
     TEST_ASSERT_NOT_NULL_MESSAGE(texture, mln_test_graphics_last_error());
     restore_fixture_context(fixture);
     MLN_TEST_OK_MESSAGE(
-      mln_test_render_fixture_set_textures(
-        fixture, &texture, 1, &completion.descriptor
-      ),
+      mln_test_render_fixture_set_textures(fixture, &texture, 1, &completion),
       mln_test_last_error()
     );
   }
-  finish(fixture, &completion, MLN_STATUS_OK, "the first replacement");
-  TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_RENDERED, render_frame(fixture));
+  finish(
+    fixture, &completion, kind == TARGET_BORROWED, "the first replacement"
+  );
+  TEST_ASSERT_EQUAL_UINT32(
+    MLN_FRAME_DISPOSITION_RENDERED, render_frame(fixture)
+  );
 
   TEST_ASSERT_TRUE(has_target(fixture));
-  release_target(fixture, MLN_STATUS_OK);
+  release_target(fixture, kind == TARGET_BORROWED);
   TEST_ASSERT_FALSE(has_target(fixture));
   mln_test_render_surface_destroy(fixture, surface);
   mln_test_graphics_texture_destroy(texture);
   restore_fixture_context(fixture);
   TEST_ASSERT_EQUAL_UINT32(
-    MLN_RENDER_RESULT_TARGET_NOT_READY, render_frame(fixture)
+    MLN_FRAME_DISPOSITION_TARGET_NOT_READY, render_frame(fixture)
   );
 
-  completion = mln_test_completion_default(0);
+  completion = mln_test_rpc_open();
   mln_test_graphics_texture* next_texture = NULL;
   if (kind == TARGET_SURFACE) {
     mln_test_render_surface* next =
@@ -858,9 +854,7 @@ static void a_released_target_can_be_destroyed_before_the_next(
     TEST_ASSERT_NOT_NULL_MESSAGE(next, mln_test_graphics_last_error());
     restore_fixture_context(fixture);
     MLN_TEST_OK_MESSAGE(
-      mln_test_render_fixture_set_surface(
-        fixture, next, &completion.descriptor
-      ),
+      mln_test_render_fixture_set_surface(fixture, next, &completion),
       mln_test_last_error()
     );
   } else {
@@ -869,16 +863,18 @@ static void a_released_target_can_be_destroyed_before_the_next(
     restore_fixture_context(fixture);
     MLN_TEST_OK_MESSAGE(
       mln_test_render_fixture_set_textures(
-        fixture, &next_texture, 1, &completion.descriptor
+        fixture, &next_texture, 1, &completion
       ),
       mln_test_last_error()
     );
   }
-  finish(fixture, &completion, MLN_STATUS_OK, "the next target");
+  finish(fixture, &completion, kind == TARGET_BORROWED, "the next target");
   TEST_ASSERT_TRUE(has_target(fixture));
   paint_background_blue(map.map);
   MLN_TEST_OK(mln_test_map_fence(map.map));
-  TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_RENDERED, render_frame(fixture));
+  TEST_ASSERT_EQUAL_UINT32(
+    MLN_FRAME_DISPOSITION_RENDERED, render_frame(fixture)
+  );
   if (next_texture != NULL) {
     expect_texture_color(fixture, next_texture, blue, "the next texture");
   }
@@ -920,7 +916,7 @@ static void a_released_target_keeps_the_renderer(void) {
     &fixture, renders_one_feature, (void*)&fixture, "the point to render"
   ));
 
-  release_target(&fixture, MLN_STATUS_OK);
+  release_target(&fixture, false);
   const mln_test_feature_list list = mln_test_style_query_rendered(&fixture);
   TEST_ASSERT_EQUAL_INT(MLN_STATUS_OK, list.status);
   TEST_ASSERT_EQUAL_size_t(1, list.count);
@@ -929,14 +925,11 @@ static void a_released_target_keeps_the_renderer(void) {
     .width = MLN_TEST_HOST_TARGET_SIZE / 2,
     .height = MLN_TEST_HOST_TARGET_SIZE / 2,
   };
-  mln_test_completion resized = mln_test_completion_default(0);
-  MLN_TEST_OK(mln_map_resize(
-    fixture.map, mln_test_render_extent(fixture.map, size),
-    &resized.descriptor, MLN_TEST_DIAGNOSTIC
-  ));
-  finish(&fixture, &resized, MLN_STATUS_OK, "the resize");
+  MLN_TEST_OK(
+    mln_test_render_resize(&fixture, mln_test_render_extent(fixture.map, size))
+  );
   TEST_ASSERT_EQUAL_UINT32(
-    MLN_RENDER_RESULT_TARGET_NOT_READY, render_frame(&fixture)
+    MLN_FRAME_DISPOSITION_TARGET_NOT_READY, render_frame(&fixture)
   );
 
   mln_test_render_fixture_destroy(&fixture);
@@ -950,23 +943,20 @@ static void a_release_finishes_a_waiting_demand(void) {
   const mln_test_render_fixture* fixture = &map.fixture;
   mln_test_render_until_idle(map.runtime, map.map, fixture);
 
-  mln_frame_demand demand = {.size = sizeof(mln_frame_demand)};
-  demand.flags = MLN_FRAME_DEMAND_WAIT_FOR_UPDATE;
+  mln_msg_frame_demand demand = {0};
+  demand.mode = MLN_DEMAND_MODE_WAIT_FOR_UPDATE;
   demand.token = 4000;
-  MLN_TEST_OK(mln_map_demand_frame(fixture->map, &demand, NULL));
+  MLN_TEST_OK(mln_test_demand_frame(fixture->map, demand, NULL));
   // The fence runs after the driver evaluated the demand, which then waits.
-  mln_test_completion fence = mln_test_completion_default(0);
-  MLN_TEST_OK(mln_test_render_fence(fixture->map, &fence.descriptor));
-  finish(fixture, &fence, MLN_STATUS_OK, "the fence");
+  mln_test_render_fence(fixture);
 
-  release_target(fixture, MLN_STATUS_OK);
-  const mln_render_frame_batch batch =
-    mln_test_render_wait_for_results(fixture);
-  const mln_render_frame_result result = mln_test_render_batch_result(batch, 0);
-  mln_handle_dispose(batch, NULL);
+  release_target(fixture, true);
+  mln_test_frame_batch* batch = mln_test_render_wait_for_results(fixture);
+  const mln_msg_frame_result result = mln_test_render_batch_result(batch, 0);
+  mln_test_free_frames(batch);
   TEST_ASSERT_EQUAL_UINT64(demand.token, result.token);
   TEST_ASSERT_EQUAL_UINT32(
-    MLN_RENDER_RESULT_TARGET_NOT_READY, result.disposition
+    MLN_FRAME_DISPOSITION_TARGET_NOT_READY, result.disposition
   );
   tear_down_map(&map);
 }
@@ -989,58 +979,51 @@ static void an_offscreen_session_refuses_targets(void) {
   mln_test_graphics_texture* texture =
     mln_test_render_fixture_new_texture(&ring);
   TEST_ASSERT_NOT_NULL_MESSAGE(texture, mln_test_graphics_last_error());
-  mln_test_completion refused = mln_test_completion_default(0);
+  mln_test_rpc refused = mln_test_rpc_open();
   TEST_ASSERT_EQUAL_INT(
-    MLN_STATUS_UNSUPPORTED, mln_test_render_fixture_set_textures(
-                              fixture, &texture, 1, &refused.descriptor
-                            )
+    MLN_STATUS_UNSUPPORTED,
+    mln_test_render_fixture_set_textures(fixture, &texture, 1, &refused)
   );
   TEST_ASSERT_NOT_NULL_MESSAGE(
     strstr(mln_test_last_error(), "offscreen session"), mln_test_last_error()
   );
-  mln_test_completion_reject(&refused);
-  mln_test_completion_destroy(&refused);
+  mln_test_rpc_close(&refused);
   mln_test_render_fixture_destroy(&ring);
   mln_test_destroy_map(ring_map);
 
-  refused = mln_test_completion_default(0);
-  TEST_ASSERT_EQUAL_INT(
-    MLN_STATUS_UNSUPPORTED,
-    mln_map_release_target(
-      fixture->map, &refused.descriptor, MLN_TEST_DIAGNOSTIC
-    )
+  MLN_TEST_STATUS(
+    MLN_STATUS_UNSUPPORTED, mln_test_render_run(fixture, mln_rpc_release_target)
   );
   TEST_ASSERT_NOT_NULL_MESSAGE(
     strstr(mln_test_last_error(), "offscreen session"), mln_test_last_error()
   );
-  mln_test_completion_reject(&refused);
-  mln_test_completion_destroy(&refused);
 
-  TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_RENDERED, render_frame(fixture));
+  TEST_ASSERT_EQUAL_UINT32(
+    MLN_FRAME_DISPOSITION_RENDERED, render_frame(fixture)
+  );
   expect_offscreen_color(fixture, red, "the offscreen session's own texture");
   tear_down_map(&offscreen);
 }
 
 static void releases_that_a_ring_refuses(void) {
-  mln_test_completion refused = mln_test_completion_default(0);
   retarget_map map = {0};
   open_borrowed_ring(&map, MLN_TEST_PRESET_DRIVER);
   const mln_test_render_fixture* fixture = &map.fixture;
-  TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_RENDERED, render_frame(fixture));
+  TEST_ASSERT_EQUAL_UINT32(
+    MLN_FRAME_DISPOSITION_RENDERED, render_frame(fixture)
+  );
   mln_acquired_frame held = MLN_HANDLE_NULL;
   MLN_TEST_OK(acquire(fixture, &held));
-  TEST_ASSERT_EQUAL_INT(
+  MLN_TEST_STATUS(
     MLN_STATUS_INVALID_STATE,
-    mln_map_release_target(
-      fixture->map, &refused.descriptor, MLN_TEST_DIAGNOSTIC
-    )
+    mln_test_render_run(fixture, mln_rpc_release_target)
   );
-  mln_test_completion_reject(&refused);
-  mln_test_completion_destroy(&refused);
   release(&held);
 
-  TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_RENDERED, render_frame(fixture));
-  release_target(fixture, MLN_STATUS_OK);
+  TEST_ASSERT_EQUAL_UINT32(
+    MLN_FRAME_DISPOSITION_RENDERED, render_frame(fixture)
+  );
+  release_target(fixture, true);
   mln_acquired_frame frame = MLN_HANDLE_NULL;
   MLN_TEST_OK(acquire(fixture, &frame));
   TEST_ASSERT_EQUAL_UINT64(MLN_HANDLE_NULL, frame);

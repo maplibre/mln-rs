@@ -91,7 +91,7 @@ A change to a motion property, by a transition or a zoom or camera expression,
 changes how particles move on from where they are. Layers with the same seed
 stay in step only while their motion changes in the same frames, so change them
 before the same frame renders: in one handler, or from the C API between
-`mln_map_begin_command_group()` and `mln_map_end_command_group()`.
+`mln_rpc_begin_command_group()` and `mln_rpc_end_command_group()`.
 
 Its code is under the root license ([LICENSE.md](LICENSE.md)).
 

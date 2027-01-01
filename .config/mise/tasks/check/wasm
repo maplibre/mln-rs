@@ -12,8 +12,8 @@
 # turns SQLite back on in the browser build, or brings in a C build (`cc`), or
 # if either of the map's modules gets the other's backend (mln_gl and its GL
 # bindings, mln_webgpu) or native wgpu. The browser build also leaves out ICU4X
-# because it takes its locale services from the browser's `Intl`. Then the C
-# library (ffi/c, with mln_runtime) as its browser package builds it, once per
+# because it takes its locale services from the browser's `Intl`. Then the
+# Wasm transport (ffi/wasm, with mln_runtime) as its browser package builds it, once per
 # backend, with the same checks on what it brings in, and neither backend's
 # package may carry the other's.
 set -euo pipefail
@@ -47,16 +47,18 @@ lacks '^(mln-rs-gl|glow|mln-rs-wgpu|wgpu) ' -p mln-rs-web --edges normal
 lacks '^(mln-rs-webgpu|mln-rs-wgpu|wgpu) ' -p mln-rs-web --no-default-features --features webgl --edges normal
 # `resvg` 0.50 enables `tiny-skia`'s default `png-format` feature, bringing
 # `png` into `mln-rs-web` via `mln-rs-vector-sprites` (stripped by LTO in
-# release builds); `mln-rs-c` below still forbids `png` outright.
+# release builds); `mln-rs-wasm` below still forbids `png` outright.
 lacks '^(image-webp|harfrust|skrifa|ab_glyph_rasterizer|wuff) ' -p mln-rs-web --edges normal
 lacks '^icu_' -p mln-rs-web --edges normal
 lacks '^tracing-subscriber ' -p mln-rs-web --edges normal
 for backend in webgpu gl; do
     for features in "$backend" "$backend,mvt,pmtiles,spatial-expressions,locale,mlt,layers,video,plugins"; do
-        cargo clippy --target wasm32-unknown-unknown -p mln-rs-c --no-default-features --features "$features"
-        lacks '^(rusqlite|icu_|png|image-webp|harfrust|skrifa|ab_glyph_rasterizer|wuff) ' -p mln-rs-c --no-default-features --features "$features" --edges normal
-        lacks '^cc ' -p mln-rs-c --no-default-features --features "$features" --edges normal,build
+        cargo clippy --target wasm32-unknown-unknown -p mln-rs-wasm --no-default-features --features "$features"
+        lacks '^icu_|^(mln-rs-c|mln-rs-plugin-guest|rusqlite|png|image-webp|harfrust|skrifa|ab_glyph_rasterizer|wuff|geojson) ' -p mln-rs-wasm --no-default-features --features "$features" --edges normal
+        lacks '^cc ' -p mln-rs-wasm --no-default-features --features "$features" --edges normal,build
     done
 done
-lacks '^(mln-rs-gl|glow|mln-rs-wgpu|wgpu) ' -p mln-rs-c --no-default-features --features webgpu,mvt,pmtiles,spatial-expressions,locale,mlt,layers,video,plugins --edges normal
-lacks '^(mln-rs-webgpu|mln-rs-wgpu|wgpu) ' -p mln-rs-c --no-default-features --features gl,mvt,pmtiles,spatial-expressions,locale,mlt,layers,video,plugins --edges normal
+lacks '^(mln-rs-gl|glow|mln-rs-wgpu|wgpu) ' -p mln-rs-wasm --no-default-features --features webgpu,mvt,pmtiles,spatial-expressions,locale,mlt,layers,video,plugins --edges normal
+lacks '^(mln-rs-webgpu|mln-rs-wgpu|wgpu) ' -p mln-rs-wasm --no-default-features --features gl,mvt,pmtiles,spatial-expressions,locale,mlt,layers,video,plugins --edges normal
+# A guest module is built separately, without a renderer or host transport.
+lacks '^mln-rs-(c|wasm|runtime|engine|style|gfx) ' -p mln-rs-plugin-guest --edges normal

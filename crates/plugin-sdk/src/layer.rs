@@ -340,6 +340,7 @@ impl Default for LayerDesc<'_> {
 
 /// Output of [`LayerInstance::evaluate`].
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "wire", derive(mln_wire::Wire))]
 pub struct Evaluation {
     pub passes: RenderPasses,
     pub solid_color: Option<Color>,
@@ -395,6 +396,7 @@ pub enum Hit {
 
 /// Compositing blend mode for a draw group.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "wire", derive(mln_wire::Wire))]
 pub enum LayerBlend {
     #[default]
     Normal,
@@ -418,6 +420,7 @@ pub enum LayerBlend {
 
 /// Compositing configuration for a [`DrawGroup`].
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "wire", derive(mln_wire::Wire))]
 pub struct Composite {
     pub opacity: f32,
     pub blend: LayerBlend,
@@ -1334,10 +1337,10 @@ impl<'a, T: 'static> PrepareCx<'a, T> {
         self.rw.style_image_texture(name)
     }
 
-    /// Borrowed premultiplied RGBA8 bytes, or `None` for a missing or
+    /// Premultiplied RGBA8 bytes, or `None` for a missing or
     /// dynamic image. This never reads back GPU pixels.
     #[must_use]
-    pub fn style_image_pixels(&self, name: &str) -> Option<&'a [u8]> {
+    pub fn style_image_pixels(&self, name: &str) -> Option<Cow<'a, [u8]>> {
         self.ro.style_image_pixels(name)
     }
 
@@ -1644,6 +1647,35 @@ impl<'a> TileBuildCx<'a> {
         self.backend.eval_draw_resource(layer_index, layout_slot, for_current_feature)
     }
 
+    /// Visits selected features of `kind` with a nonempty draw resource, in
+    /// tile order. The visitor receives the selected index, resource index,
+    /// and the loaded geometry. Only matching features request resources.
+    pub fn for_each_draw_feature(
+        &mut self,
+        layer_index: usize,
+        layout_slot: u32,
+        kind: FeatureType,
+        mut visit: impl FnMut(usize, u32, &LoadedFeatureInfo, &Self) -> Result<()>,
+    ) -> Result<()> {
+        let mut resources = Vec::new();
+        let mut next = 0;
+        for index in 0..self.feature_count() {
+            let info = self.load_feature(index)?;
+            if next == resources.len() {
+                resources.clear();
+                self.backend.draw_resource_batch(layer_index, layout_slot, kind, &info, &mut resources)?;
+                next = 0;
+            }
+            let resource =
+                resources.get(next).ok_or_else(|| crate::Error::invalid_state("empty draw resource batch"))?;
+            next += 1;
+            if let Some(resource) = resource {
+                visit(index, *resource, &info, self)?;
+            }
+        }
+        Ok(())
+    }
+
     /// Evaluates the layout resource property at `layout_slot`
     /// ([`ResourceUse::LAYOUT`]) and returns its resolved compact layout bytes,
     /// or `None` for an empty URL or a file that failed to load or decode.
@@ -1689,6 +1721,13 @@ impl<'a> TileBuildCx<'a> {
 
     pub fn populate_binders(&mut self, vertex_count: usize) -> Result<()> {
         self.backend.populate_binders(vertex_count)
+    }
+
+    /// Populate binders through the cumulative vertex count and index the
+    /// selected feature without changing the current feature. Use this when
+    /// grouping geometry in a different order from its source.
+    pub fn bind_feature(&mut self, selected_index: usize, vertex_count: usize) -> Result<()> {
+        self.backend.bind_feature(selected_index, vertex_count)
     }
 
     pub fn index_current_feature(&mut self) -> Result<()> {
@@ -2055,7 +2094,8 @@ impl<'a> Draws<'a> {
     }
 
     /// Schedules a raw backend GPU command lending callback ([`LayerInstance::lend`])
-    /// for this frame at stage `at`.
+    /// for this frame at stage `at`. Direct Rust plugins and standalone Wasm
+    /// plugins cannot borrow GPU commands in the browser.
     pub fn lend(&mut self, at: LendAt) -> Result<()> {
         self.backend.lend(at)
     }
@@ -2402,7 +2442,7 @@ impl<'a> FrameQueryCx<'a> {
 ///
 /// One `LayerPlugin` value is registered once per registry builder (either
 /// directly in `mln_engine::RegistryBuilder::add_layer_plugin` or over the C
-/// Plugin ABI via `mln_plugin_c::RegistryBuilder::register_layer`) and lives
+/// Plugin ABI via `mln_plugin_guest::PluginRegistrar::register_layer`) and lives
 /// for the lifetime of the registered type.
 pub trait LayerPlugin: Send + Sync + 'static {
     /// Per-style-layer instance state owned on the render thread.

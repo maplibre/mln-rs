@@ -95,7 +95,7 @@ bool mln_test_render_fixture_create_vulkan_on(
 
 // Destroys the textures of a borrowed fixture's ring now, for a case whose
 // session no longer renders to them, such as after
-// mln_map_release_target().
+// mln_rpc_release_target().
 void mln_test_render_fixture_destroy_textures(
   const mln_test_render_fixture* fixture
 );
@@ -104,7 +104,7 @@ void mln_test_render_fixture_destroy_textures(
 // worker drives.
 mln_status mln_test_render_fixture_start_surface_attach(
   mln_map map, const mln_render_attach_options* options,
-  const mln_completion* completion, mln_test_render_fixture* fixture
+  mln_test_rpc* completion, mln_test_render_fixture* fixture
 );
 
 // A window or layer that a surface fixture presents to: on Linux and FreeBSD,
@@ -182,18 +182,18 @@ void* mln_test_render_surface_metal_layer(
 #endif
 
 // Submits the backend's borrowed-texture set_target, or
-// mln_map_set_target() with a surface, for the fixture's map,
+// mln_test_set_target() with a surface, for the fixture's map,
 // naming the `count` `textures`, up to MLN_TEXTURE_RING_MAX_DEPTH, or
 // `surface`, at their own size in logical pixels. Returns the submission
 // status, or MLN_STATUS_NATIVE_ERROR when the target cannot be described.
 mln_status mln_test_render_fixture_set_textures(
   const mln_test_render_fixture* fixture,
   mln_test_graphics_texture* const* textures, size_t count,
-  const mln_completion* completion
+  mln_test_rpc* completion
 );
 mln_status mln_test_render_fixture_set_surface(
   const mln_test_render_fixture* fixture,
-  const mln_test_render_surface* surface, const mln_completion* completion
+  const mln_test_render_surface* surface, mln_test_rpc* completion
 );
 
 #ifdef __cplusplus

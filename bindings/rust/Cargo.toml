@@ -1,0 +1,58 @@
+[package]
+name = "mln-rs-plugin-guest"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Rust binding for standalone native and WebAssembly plugins"
+license.workspace = true
+repository.workspace = true
+include.workspace = true
+publish = false
+autotests = false
+
+[lib]
+name = "mln_plugin_guest"
+
+[[test]]
+name = "guest"
+path = "tests/main.rs"
+
+[[example]]
+name = "dynamic_test_plugin"
+path = "examples/dynamic_test_plugin.rs"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "vector_sprites"
+path = "examples/vector_sprites.rs"
+crate-type = ["cdylib"]
+
+[dependencies]
+mln_plugin.workspace = true
+mln_rpc = { workspace = true, features = ["plugin"] }
+mln_wire.workspace = true
+
+[dev-dependencies]
+mln_vector_sprites.workspace = true
+
+[target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
+approx.workspace = true
+bytemuck.workspace = true
+maplibre_native_c = { package = "mln-rs-c", path = "../../ffi/c" }
+mln_clip.workspace = true
+mln_debug_overlays = { workspace = true, default-features = true }
+mln_engine.workspace = true
+mln_gltf = { workspace = true, default-features = true }
+mln_image_process = { workspace = true, default-features = true }
+mln_location_puck = { workspace = true, default-features = true }
+mln_ngon = { workspace = true, default-features = true }
+mln_projections.workspace = true
+mln_rpc = { workspace = true, features = ["application"] }
+mln_space = { workspace = true, default-features = true }
+mln_style.workspace = true
+parking_lot.workspace = true
+render_test.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

@@ -1525,7 +1525,7 @@ pub trait Gpu {
     /// `CustomLayerPass`, which records into the pass after its draws so
     /// far; outside a pass, its `CustomLayerEncoder`, which records after
     /// the work so far. The docs of each say what `f` may record.
-    fn lend(&mut self, f: &mut dyn FnMut(&mut dyn Any)) -> Result<(), GpuError>;
+    fn lend(&mut self, f: &mut dyn FnMut(&mut dyn Commands)) -> Result<(), GpuError>;
     /// Ends the open pass, storing its color attachment, and its depth and
     /// stencil as their [`StoreOp`]s say.
     fn end_pass(&mut self) -> Result<(), GpuError>;
@@ -1578,6 +1578,14 @@ pub fn destroy_unused(gpu: &mut (impl Gpu + ?Sized), resources: impl IntoIterato
         if let Err(error) = gpu.destroy(resource) {
             tracing::error!(target: log_target::RENDER, resource = ?resource, error = %error, "Destroying a GPU resource failed");
         }
+    }
+}
+
+/// A backend encoder or pass borrowed by [`Gpu::lend`]. A backend with
+/// portable native handles also lends those handles to SDK plugins.
+pub trait Commands: Any {
+    fn plugin_stage(&self, _layer_depth: f64) -> Option<mln_plugin::LendStage<'_>> {
+        None
     }
 }
 
