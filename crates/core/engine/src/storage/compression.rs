@@ -1,3 +1,4 @@
+#[cfg(not(target_family = "wasm"))]
 use std::io::Write;
 
 /// Compresses `raw` into a zlib stream (`windowBits = MAX_WBITS`) at
@@ -5,6 +6,7 @@ use std::io::Write;
 ///
 /// The compressed bytes (and so their length) can differ from those of
 /// another zlib implementation at the same settings.
+#[cfg(not(target_family = "wasm"))]
 pub fn compress(raw: &[u8]) -> Result<Vec<u8>, String> {
     let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::new(6));
     encoder.write_all(raw).map_err(|_| "failed to deflate".to_owned())?;
@@ -38,7 +40,7 @@ pub(crate) fn is_compressed(v: &[u8]) -> bool {
 /// Inflates a zlib or gzip stream (zlib's header auto-detection,
 /// `MAX_WBITS + 32`). Bytes after the end of the stream are ignored, and a
 /// stream that ends early is an error.
-#[cfg(any(has_cache_database, feature = "pmtiles", test))]
+#[cfg(all(not(target_family = "wasm"), any(has_cache_database, feature = "pmtiles", test)))]
 pub(crate) fn decompress(raw: &[u8]) -> Result<Vec<u8>, String> {
     if raw.len() >= 2 && raw[0] == 0x1f && raw[1] == 0x8b {
         // gzip (rfc1952): one member; zlib checks the CRC-32 and size trailer.
@@ -72,7 +74,7 @@ pub(crate) fn decompress(raw: &[u8]) -> Result<Vec<u8>, String> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_family = "wasm")))]
 mod tests {
     use super::*;
 

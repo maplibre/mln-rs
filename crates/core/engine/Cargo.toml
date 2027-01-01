@@ -69,6 +69,7 @@ gl = ["dep:mln_gl", "mln_gl?/macos"]
 # ffi/web-shaper, which its map loads only for styles with font faces.
 font-face-shaper = [
   "dep:ab_glyph_rasterizer",
+  "dep:flate2",
   "dep:harfrust",
   "dep:png",
   "dep:skrifa",
@@ -132,7 +133,7 @@ buffa.workspace = true
 bytes = { workspace = true, optional = true }
 etagere.workspace = true
 fast-mvt = { workspace = true, optional = true }
-flate2.workspace = true
+flate2 = { workspace = true, optional = true }
 geo-types.workspace = true
 geo-index.workspace = true
 geojson.workspace = true
@@ -253,6 +254,7 @@ ureq = { workspace = true, features = [
 # The host's WebGPU devices and surfaces.
 mln_wgpu = { workspace = true, optional = true }
 wgpu = { workspace = true, optional = true }
+flate2.workspace = true
 image-webp.workspace = true
 memmap2 = { workspace = true, optional = true }
 png.workspace = true

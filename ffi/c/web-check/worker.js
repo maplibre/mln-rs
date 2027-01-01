@@ -1766,6 +1766,124 @@ async function showFontFaces() {
   }
 }
 
+/**
+ * Verifies PMTiles loading with browser `DecompressionStream("gzip")`:
+ * 1. A gzipped MVT archive (gzipped root directory, metadata, and tile).
+ * 2. A real raster PMTiles fixture (`geography-class-png.pmtiles`, gzipped
+ *    root directory and metadata with PNG raster tiles).
+ */
+async function showPmtiles() {
+  const origin = new URL(self.location.href).origin;
+  let checkPixels = () => false;
+  let seen = "no frame";
+  const session = startCanvasSession(map, {
+    label: "pmtiles",
+    onFrame() {
+      const data = scratch.getImageData(0, 0, SIZE, SIZE).data;
+      if (checkPixels(data)) settled?.resolve();
+      const mid = ((SIZE >> 1) * SIZE + (SIZE >> 1)) * 4;
+      seen = `mid=${[data[mid], data[mid + 1], data[mid + 2]]}`;
+    },
+  });
+  check(await session.attached, "pmtiles: the attach");
+
+  const setMapStyle = async (s, label) => {
+    const done = completion();
+    check(
+      wasm.mln_map_set_style(
+        map,
+        jsonText(JSON.stringify(s)),
+        done.pointer,
+        prepare(),
+      ),
+      `${label}: set_style`,
+    );
+    check(await done.done, `${label}: style`);
+  };
+
+  const cases = [
+    {
+      name: "pmtiles-gzip-mvt",
+      style: {
+        version: 8,
+        sources: {
+          vec: {
+            type: "vector",
+            url: `pmtiles://${origin}/pmtiles/gzip-mvt.pmtiles`,
+          },
+        },
+        layers: [
+          {
+            id: "bg",
+            type: "background",
+            paint: { "background-color": "#000000" },
+          },
+          {
+            id: "box",
+            type: "fill",
+            source: "vec",
+            "source-layer": "box",
+            paint: { "fill-color": "#00ff88" },
+          },
+        ],
+      },
+      checkPixels: (d) => {
+        const mid = ((SIZE >> 1) * SIZE + (SIZE >> 1)) * 4;
+        return d[mid] < 30 && d[mid + 1] > 200 && d[mid + 2] > 100;
+      },
+    },
+    {
+      name: "pmtiles-geography-class-png",
+      style: {
+        version: 8,
+        sources: {
+          ras: {
+            type: "raster",
+            url: `pmtiles://${origin}/pmtiles/geography-class-png.pmtiles`,
+            tileSize: 256,
+          },
+        },
+        layers: [
+          {
+            id: "bg",
+            type: "background",
+            paint: { "background-color": "#000000" },
+          },
+          { id: "ras", type: "raster", source: "ras" },
+        ],
+      },
+      checkPixels: (d) => {
+        let nonBlack = 0;
+        for (let i = 0; i < d.length; i += 4)
+          if (d[i] > 20 || d[i + 1] > 20 || d[i + 2] > 20) nonBlack++;
+        return nonBlack > 500;
+      },
+    },
+  ];
+
+  try {
+    for (const c of cases) {
+      session.setLabel(c.name);
+      checkPixels = c.checkPixels;
+      seen = "no frame";
+      const outcome = new Promise(
+        (resolve, reject) => (settled = { resolve, reject }),
+      );
+      const timer = setTimeout(
+        () => settled.reject(new Error(`${c.name}: timed out (${seen})`)),
+        15000,
+      );
+      await setMapStyle(c.style, c.name);
+      session.demandFrame();
+      await outcome.finally(() => clearTimeout(timer));
+      log(c.name, "passed;", seen);
+    }
+  } finally {
+    await session.detach();
+    await setMapStyle(style, "pmtiles: restore");
+  }
+}
+
 try {
   await show("the first session", "detach");
   if (liveWorkers.size !== 0)
@@ -1786,6 +1904,7 @@ try {
   await show("after silent worker preemption", "preempt");
   await show("after closed MessagePorts", "closed-ports");
   await showFontFaces();
+  await showPmtiles();
   await showPluginSourceAndLayer();
   if (liveWorkers.size !== 0)
     throw new Error(
@@ -1794,7 +1913,7 @@ try {
   postMessage({
     ok: true,
     backend: params.get("backend"),
-    sessions: params.get("backend") === "gl" ? 11 : 7,
+    sessions: params.get("backend") === "gl" ? 12 : 8,
     frames,
     spawned,
   });

@@ -18,7 +18,7 @@ path = "src/main.rs"
 # The street tiles as MLT, and the tiles' layers and label text.
 mlt-core = { workspace = true, features = ["full-encoding"] }
 # Writes the snapshot's archives, and reads them back to check them.
-pmtiles = { workspace = true, features = ["write"] }
+pmtiles = { workspace = true, features = ["gzip", "write"] }
 serde_json.workspace = true
 sha2.workspace = true
 tempfile.workspace = true
