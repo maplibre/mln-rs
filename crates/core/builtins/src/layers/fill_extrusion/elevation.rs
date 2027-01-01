@@ -24,10 +24,9 @@ use mln_gfx::AttributeDataType;
 use mln_gfx::texture2d::SamplerState;
 use mln_gfx::types::{TextureFilterType, TextureWrapType};
 use mln_style::bitmap::PremultipliedImage;
-use mln_style::collections::VecMap;
 use mln_style::color::Color;
 use mln_style::expression::{Dependency, EvaluationContext, feature_property_keys};
-use mln_style::feature::GeometryTileFeature;
+use mln_style::feature::{GeometryTileFeature, Value};
 use mln_style::layers::FillExtrusion;
 use mln_style::property::evaluated::Evaluated;
 use mln_style::property::expression::PropertyExpression;
@@ -85,7 +84,7 @@ pub(crate) struct ElevationColors {
     keys: Option<Vec<String>>,
     /// The run of each of those values, by the values.
     #[wire(skip)]
-    shared: VecMap<String, Run>,
+    shared: Vec<(Vec<Option<Value>>, Run)>,
 }
 
 impl ElevationColors {
@@ -103,7 +102,7 @@ impl ElevationColors {
             zooms,
             vertex_data: InterleavedVertexData::Uninitialized,
             texels: Vec::new(),
-            shared: VecMap::new(),
+            shared: Vec::new(),
         }
     }
 
@@ -162,11 +161,9 @@ impl ElevationColors {
         // A step past the top, which the top blends toward.
         let most = (MAX_TEXELS / 2) as f32 / STEPS_PER_METER;
         let steps = (top.clamp(0.0, most) * STEPS_PER_METER) as u32 + 2;
-        let key = self.keys.as_ref().map(|keys| {
-            let values: Vec<_> = keys.iter().map(|key| feature.value(key)).collect();
-            format!("{values:?}")
-        });
-        let shared = key.as_ref().and_then(|key| self.shared.get(key)).copied();
+        let key = self.keys.as_ref().map(|keys| keys.iter().map(|key| feature.value(key)).collect::<Vec<_>>());
+        let existing_idx = key.as_ref().and_then(|key| self.shared.iter().position(|(k, _)| k == key));
+        let shared = existing_idx.map(|i| self.shared[i].1);
         let run = match shared {
             Some(run) if run.steps >= steps => run,
             // The last run grows in place.
@@ -187,8 +184,10 @@ impl ElevationColors {
                 if steps == 0 { Run { start: 0, steps: 1 } } else { Run { start, steps } }
             }
         };
-        if let Some(key) = key {
-            self.shared.insert(key, run);
+        if let Some(i) = existing_idx {
+            self.shared[i].1 = run;
+        } else if let Some(key) = key {
+            self.shared.push((key, run));
         }
         let value = [run.start as f32, run.steps as f32];
         buffer.fill(row..row + 1, offset, bytemuck::cast_slice(&value));
