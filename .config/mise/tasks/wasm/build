@@ -20,4 +20,18 @@ rm -rf "$pkg"
 web_bind "$target" "$profile" mln_wasm "$pkg" --strip-debug
 web_build . "$target" "$profile" "wasm-shaper-$backend"
 web_bind "$target" "$profile" mln_web_shaper "$pkg" --strip-debug
-cp ffi/wasm/package/index.js ffi/wasm/package/index.d.ts ffi/wasm/package/plugin_bridge.js ffi/wasm/package/tile_worker.js crates/core/wire/src/json/json_wire.js "$pkg/"
+cp ffi/wasm/package/index.js ffi/wasm/package/index.d.ts ffi/wasm/package/plugin_bridge.js ffi/wasm/package/tile_worker.js "$pkg/"
+# Hoist wasm-bindgen's emitted json_wire.js snippet to $pkg/json_wire.js so
+# index.js and mln_wasm.js share a single copy instead of shipping two.
+shopt -s nullglob
+wire_snippets=("$pkg"/snippets/mln-rs-wire-*/src/json/json_wire.js)
+shopt -u nullglob
+if [[ ${#wire_snippets[@]} -eq 1 ]]; then
+    wire_rel="${wire_snippets[0]#"$pkg"/}"
+    mv "${wire_snippets[0]}" "$pkg/json_wire.js"
+    rm -rf "${wire_snippets[0]%/src/json/json_wire.js}"
+    sed "s|\./${wire_rel}|./json_wire.js|g" "$pkg/mln_wasm.js" > "$pkg/mln_wasm.js.tmp"
+    mv "$pkg/mln_wasm.js.tmp" "$pkg/mln_wasm.js"
+else
+    cp crates/core/wire/src/json/json_wire.js "$pkg/"
+fi
