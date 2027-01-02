@@ -40,7 +40,8 @@ const offline = "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1";
 /**
  * Launches `browser` (`chromium`, `firefox` or `webkit`) headless and
  * offline: Playwright's build, the one of `channel` or at `executable`, or
- * with `baseline` the one from Baseline 2023.
+ * with `baseline` the one from Baseline 2023. `angle` names what Chromium's
+ * WebGL draws with, in place of the choice below.
  * Chromium draws its WebGPU on SwiftShader unless `onGpu`; the others draw on the
  * machine's GPU, and only Chromium is kept offline. Returns the browser,
  * whose `open(url)` opens a tab in a window as large as the largest view,
@@ -54,6 +55,7 @@ export async function launch({
   executable,
   onGpu,
   baseline,
+  angle,
 }) {
   const { chromium, firefox, webkit } = baseline ? old.default : current;
   const type = { chromium, firefox, webkit }[browser];
@@ -81,6 +83,8 @@ export async function launch({
           offline,
           "--use-mock-keychain",
           ...(baseline ? ["--headless=new"] : []),
+          // The last one counts.
+          ...(angle ? [`--use-angle=${angle}`] : []),
         ]
       : [],
     env,

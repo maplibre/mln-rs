@@ -131,13 +131,14 @@ const server = await startServer({
   views: [...views, inspectionView],
   fixtures,
 });
-const browser = await launch({
+const launchOptions = {
   browser: options.browser,
   channel: options.channel,
   executable: options.executable,
   onGpu: options.gpu,
   baseline: options.baseline,
-});
+};
+const browser = await launch(launchOptions);
 const context = { browser, server, workers, backend: options.backend };
 let failures = [];
 try {
@@ -181,7 +182,7 @@ try {
     `a comparison with GL JS: ${comparing ?? "GL JS's map covers the page's, right of the divider"}`,
   );
   if (comparing) failures.push(`a comparison with GL JS: ${comparing}`);
-  const video = await checkVideo(context);
+  const video = await checkVideoSource();
   console.log(
     `a video source: ${video ?? "its quarters keep their colors and places, and it moves on"}`,
   );
@@ -203,6 +204,25 @@ try {
 if (failures.length > 0) {
   console.log(`\nfailed:\n  ${failures.join("\n  ")}`);
   process.exitCode = 1;
+}
+
+/**
+ * Checks a video source, for which the old Chromium gets a browser of its own,
+ * on SwiftShader: on Mesa's llvmpipe, which its WebGL may draw with, it loses
+ * the context or fails to make an ImageBitmap of a video, in any page.
+ */
+async function checkVideoSource() {
+  if (!options.baseline || options.browser !== "chromium")
+    return checkVideo(context);
+  const onSwiftshader = await launch({
+    ...launchOptions,
+    angle: "swiftshader",
+  });
+  try {
+    return await checkVideo({ ...context, browser: onSwiftshader });
+  } finally {
+    await onSwiftshader.close();
+  }
 }
 
 /** Loads every view, then compares the frames with native renders; returns what failed. */
