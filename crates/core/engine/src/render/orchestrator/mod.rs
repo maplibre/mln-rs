@@ -410,6 +410,8 @@ impl RenderOrchestrator {
         let feature_transforms = self.registry.feature_transforms();
         if !feature_transforms.is_empty() && style_changed {
             self.transform_plan = TransformPlanning::of(feature_transforms, style);
+            #[cfg(all(target_family = "wasm", mln_wasm_split))]
+            self.transform_plan.preload_splits();
         }
         if self.layer_maps_dirty
             || sources_changed

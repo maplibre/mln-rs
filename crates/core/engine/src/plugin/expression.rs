@@ -43,6 +43,101 @@ pub(crate) fn register_expression_plugin<P: ExpressionPlugin>(
     functions.add_dynamic(&name, overloads).map_err(map_register_error)
 }
 
+/// Builds the per-overload [`DynamicEvaluator`]s of `plugin`, for lazy Wasm
+/// split-chunk entry points.
+#[cfg(all(target_family = "wasm", mln_wasm_split))]
+#[doc(hidden)]
+#[must_use]
+pub fn build_expression_evaluators<P: ExpressionPlugin>(plugin: P) -> Vec<Arc<dyn DynamicEvaluator>> {
+    let descs = plugin.overloads();
+    let plugin = Arc::new(plugin);
+    descs
+        .into_iter()
+        .enumerate()
+        .map(|(index, desc)| -> Arc<dyn DynamicEvaluator> {
+            Arc::new(PluginEvaluator {
+                plugin: Arc::clone(&plugin),
+                overload_index: index,
+                result_type: convert_type(&desc.result),
+                capabilities: desc.capabilities,
+            })
+        })
+        .collect()
+}
+
+#[cfg(all(target_family = "wasm", mln_wasm_split))]
+struct LazyExpressionEvaluator {
+    chunk: crate::web::split::SplitChunk,
+    init: unsafe fn() -> Option<Vec<Arc<dyn DynamicEvaluator>>>,
+    overload_index: usize,
+    resolved: Arc<std::sync::OnceLock<Vec<Arc<dyn DynamicEvaluator>>>>,
+}
+
+#[cfg(all(target_family = "wasm", mln_wasm_split))]
+impl std::fmt::Debug for LazyExpressionEvaluator {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LazyExpressionEvaluator")
+            .field("chunk", &self.chunk.name)
+            .field("overload_index", &self.overload_index)
+            .finish_non_exhaustive()
+    }
+}
+
+#[cfg(all(target_family = "wasm", mln_wasm_split))]
+impl DynamicEvaluator for LazyExpressionEvaluator {
+    fn evaluate(&self, args: &[Expr], cx: &EvaluationContext<'_>) -> EvaluationResult {
+        let evaluators = if let Some(evaluators) = self.resolved.get() {
+            evaluators
+        } else {
+            if !(self.chunk.is_loaded)() {
+                return Err(EvaluationError::new(format!(
+                    "expression split chunk '{}' is not loaded",
+                    self.chunk.name
+                )));
+            }
+            #[expect(unsafe_code, reason = "split chunk is loaded so its init export is live in the table")]
+            let built = unsafe { (self.init)() }.ok_or_else(|| {
+                EvaluationError::new(format!(
+                    "expression split chunk '{}' init returned no evaluators",
+                    self.chunk.name
+                ))
+            })?;
+            self.resolved.get_or_init(|| built)
+        };
+        let eval = evaluators
+            .get(self.overload_index)
+            .ok_or_else(|| EvaluationError::new("expression overload index out of range"))?;
+        eval.evaluate(args, cx)
+    }
+}
+
+#[cfg(all(target_family = "wasm", mln_wasm_split))]
+pub(crate) fn register_lazy_expression_plugin(
+    functions: &mut Functions,
+    name: &str,
+    descs: Vec<mln_plugin::ExprOverloadDesc>,
+    chunk: crate::web::split::SplitChunk,
+    init: unsafe fn() -> Option<Vec<Arc<dyn DynamicEvaluator>>>,
+) -> PluginResult<()> {
+    let resolved = Arc::new(std::sync::OnceLock::new());
+    let mut overloads = Vec::with_capacity(descs.len());
+    for (index, desc) in descs.into_iter().enumerate() {
+        let params = match desc.params {
+            ExprParams::Fixed(types) => Params::Fixed(types.iter().map(convert_type).collect()),
+            ExprParams::Varargs(item) => Params::Varargs(convert_type(&item)),
+        };
+        let result = convert_type(&desc.result);
+        // Mark `Dependency::HOST` so style parsing never constant-folds an
+        // unloaded split chunk and layers record this function in their
+        // `host_function_refs` for automatic main-thread and worker loading.
+        let dependencies = convert_capabilities(desc.capabilities) | Dependency::HOST;
+        let eval =
+            Arc::new(LazyExpressionEvaluator { chunk, init, overload_index: index, resolved: Arc::clone(&resolved) });
+        overloads.push(DynamicOverload { result, params, dependencies, eval });
+    }
+    functions.add_dynamic(name, overloads).map_err(map_register_error)
+}
+
 fn convert_type(ty: &ExprType) -> Type {
     match ty {
         ExprType::Null => Type::Null,

@@ -447,3 +447,72 @@ pub(crate) fn build_feature_transform_plugin<T: FeatureTransform>(
     }
     Ok(Arc::new(EngineFeatureTransform { name: Box::from(name), transform }))
 }
+
+/// Runs `transform`'s feature transformation step inside a lazy Wasm split
+/// chunk export.
+#[cfg(all(target_family = "wasm", mln_wasm_split))]
+#[doc(hidden)]
+pub fn run_feature_transform_plugin<T: FeatureTransform>(
+    transform: &T,
+    cx: &mut TransformContext<'_>,
+    out: &mut TransformEdits,
+) -> Result<(), StyleError> {
+    let mut cx_backend = EngineTransformCx { cx };
+    let mut plugin_cx = FeatureTransformCx::from_backend(&mut cx_backend);
+    let mut out_backend = EngineTransformBuilder { out };
+    let mut plugin_out = FeatureTransformBuilder::from_backend(&mut out_backend);
+    transform.transform(&mut plugin_cx, &mut plugin_out).map_err(|err| StyleError::failed(err.into_message()))
+}
+
+#[cfg(all(target_family = "wasm", mln_wasm_split))]
+struct LazyFeatureTransform<T: FeatureTransform> {
+    name: Box<str>,
+    transform: T,
+    chunk: crate::web::split::SplitChunk,
+    run: unsafe fn(&mut TransformContext<'_>, &mut TransformEdits) -> Result<(), StyleError>,
+}
+
+#[cfg(all(target_family = "wasm", mln_wasm_split))]
+impl<T: FeatureTransform> FeatureTransformer for LazyFeatureTransform<T> {
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn plan(&self, style: &Style, plan: &mut TransformPlanner) {
+        let style_backend = EngineStyleView { style };
+        let style_view = StyleView::from_backend(&style_backend);
+        let mut plan_backend = EngineTransformPlan { plan };
+        let mut plugin_plan = TransformPlan::from_backend(&mut plan_backend);
+        self.transform.plan(&style_view, &mut plugin_plan);
+    }
+
+    fn transform(&self, cx: &mut TransformContext<'_>, out: &mut TransformEdits) -> Result<(), StyleError> {
+        if !(self.chunk.is_loaded)() {
+            return Err(StyleError::failed(format!(
+                "feature transform split chunk '{}' is not loaded",
+                self.chunk.name
+            )));
+        }
+        #[expect(unsafe_code, reason = "split chunk is loaded so its transform export is live in the table")]
+        unsafe {
+            (self.run)(cx, out)
+        }
+    }
+
+    fn transform_split(&self) -> Option<crate::web::split::SplitChunk> {
+        Some(self.chunk)
+    }
+}
+
+#[cfg(all(target_family = "wasm", mln_wasm_split))]
+pub(crate) fn build_lazy_feature_transform_plugin<T: FeatureTransform>(
+    transform: T,
+    chunk: crate::web::split::SplitChunk,
+    run: unsafe fn(&mut TransformContext<'_>, &mut TransformEdits) -> Result<(), StyleError>,
+) -> PluginResult<Arc<dyn FeatureTransformer>> {
+    let name = transform.name();
+    if name.is_empty() {
+        return Err(PluginError::invalid_argument("feature transform name must not be empty"));
+    }
+    Ok(Arc::new(LazyFeatureTransform { name: Box::from(name), transform, chunk, run }))
+}

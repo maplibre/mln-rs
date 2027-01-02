@@ -251,6 +251,16 @@ pub fn build_layer_type<P: LayerPlugin>(mut plugin: P) -> PluginResult<DynamicLa
     validated.build(|name| Arc::new(PluginLayerHandler { name, plugin }))
 }
 
+/// Validates and initializes `plugin` into a type-erased layer entry, for lazy
+/// Wasm split-chunk entry points.
+#[cfg(all(target_family = "wasm", mln_wasm_split))]
+#[doc(hidden)]
+pub fn build_erased_layer_plugin<P: LayerPlugin>(
+    plugin: P,
+) -> PluginResult<Arc<dyn crate::layer::layer_type::ErasedLayerType>> {
+    Ok(Arc::new(build_layer_type(plugin)?))
+}
+
 #[cfg(test)]
 #[path = "layer_test.rs"]
 mod layer_test;

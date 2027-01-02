@@ -925,7 +925,7 @@ fn resource_decodes_cross() {
     let run = Run {
         id: JobId::Resource(1),
         job: Job::Resource {
-            layer_type,
+            layer_type: Arc::new(layer_type),
             kind: 7,
             url: "https://example.com/a.glb".to_owned(),
             bytes: Arc::new(b"GEOM".to_vec()),

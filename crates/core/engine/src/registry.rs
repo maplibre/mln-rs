@@ -54,6 +54,8 @@ pub struct RegistryBuilder {
     feature_transforms: Vec<Arc<dyn FeatureTransformer>>,
     projections: VecMap<String, MapProjection>,
     sprite_types: VecMap<String, Arc<dyn crate::plugin::host::SpriteProvider>>,
+    #[cfg(all(target_family = "wasm", mln_wasm_split))]
+    expression_splits: VecMap<String, crate::web::split::SplitChunk>,
 }
 
 impl std::fmt::Debug for RegistryBuilder {
@@ -71,7 +73,7 @@ impl std::fmt::Debug for RegistryBuilder {
             )
             .field("sprite_types", &self.sprite_types.keys().collect::<Vec<_>>())
             .field("projections", &self.projections.keys().collect::<Vec<_>>())
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 
@@ -202,6 +204,19 @@ impl RegistryBuilder {
         Ok(())
     }
 
+    /// Registers a sprite provider whose implementation lives in a lazy Wasm
+    /// split chunk.
+    #[cfg(all(target_family = "wasm", mln_wasm_split))]
+    #[doc(hidden)]
+    pub fn add_lazy_sprite_provider(
+        &mut self,
+        name: &'static str,
+        chunk: crate::web::split::SplitChunk,
+        init: unsafe fn() -> Option<Arc<dyn crate::plugin::host::SpriteProvider>>,
+    ) -> mln_plugin::Result<()> {
+        self.add_sprite_provider(crate::plugin::LazySpriteProvider::new(name, chunk, init))
+    }
+
     /// Whether a projection named `name` has already been registered.
     #[must_use]
     pub fn has_projection(&self, name: &str) -> bool {
@@ -234,10 +249,53 @@ impl RegistryBuilder {
         self.add_dynamic_layer_type(layer_type).map_err(|err| mln_plugin::Error::already_exists(err.to_string()))
     }
 
+    /// Registers a [`mln_plugin::LayerPlugin`] whose render/layout half lives
+    /// in a lazy Wasm split chunk while its [`mln_plugin::LayerDesc`] schema
+    /// stays in the primary module.
+    #[cfg(all(target_family = "wasm", mln_wasm_split))]
+    #[doc(hidden)]
+    pub fn add_lazy_layer_plugin(
+        &mut self,
+        desc: &mln_plugin::LayerDesc<'_>,
+        chunk: crate::web::split::SplitChunk,
+        init: unsafe fn() -> Option<Arc<dyn ErasedLayerType>>,
+    ) -> mln_plugin::Result<()> {
+        if self.layer_types.contains_key(desc.name) {
+            return Err(mln_plugin::Error::already_exists(format!("layer type '{}' is already registered", desc.name)));
+        }
+        let validated = crate::plugin::validate_layer_desc(desc)?;
+        let (style, participates_in_placement) = validated.into_style_type()?;
+        let name: Arc<str> = Arc::from(style.name());
+        self.layer_types.insert(
+            Arc::clone(&name),
+            Arc::new(crate::layer::layer_type::LazyLayerEntry::from_style(style, chunk, init, None)),
+        );
+        if participates_in_placement {
+            self.placing_types.insert(Arc::clone(&name), PlacementFactory::Dynamic(name));
+        }
+        Ok(())
+    }
+
     /// Registers an [`mln_plugin::ExpressionPlugin`] directly in-process (for
     /// native and Wasm builds without crossing the C Plugin ABI).
     pub fn add_expression_plugin<P: mln_plugin::ExpressionPlugin>(&mut self, plugin: P) -> mln_plugin::Result<()> {
         crate::plugin::register_expression_plugin(&mut self.functions, plugin)
+    }
+
+    /// Registers an [`mln_plugin::ExpressionPlugin`] whose evaluator lives in a
+    /// lazy Wasm split chunk while its signature metadata stays in primary.
+    #[cfg(all(target_family = "wasm", mln_wasm_split))]
+    #[doc(hidden)]
+    pub fn add_lazy_expression_plugin(
+        &mut self,
+        name: &'static str,
+        overloads: Vec<mln_plugin::ExprOverloadDesc>,
+        chunk: crate::web::split::SplitChunk,
+        init: unsafe fn() -> Option<Vec<Arc<dyn mln_style::expression::functions::DynamicEvaluator>>>,
+    ) -> mln_plugin::Result<()> {
+        crate::plugin::register_lazy_expression_plugin(&mut self.functions, name, overloads, chunk, init)?;
+        self.expression_splits.insert(name.to_owned(), chunk);
+        Ok(())
     }
 
     /// Registers an [`mln_plugin::ProjectionPlugin`] directly in-process (for
@@ -333,6 +391,24 @@ impl RegistryBuilder {
         self.add_arc_feature_transform(adapted).map_err(|err| mln_plugin::Error::already_exists(err.to_string()))
     }
 
+    /// Registers an [`mln_plugin::FeatureTransform`] whose `transform` step
+    /// runs inside a lazy Wasm split chunk while `name` and `plan` stay in
+    /// primary.
+    #[cfg(all(target_family = "wasm", mln_wasm_split))]
+    #[doc(hidden)]
+    pub fn add_lazy_feature_transform_plugin<T: mln_plugin::FeatureTransform>(
+        &mut self,
+        transform: T,
+        chunk: crate::web::split::SplitChunk,
+        run: unsafe fn(
+            &mut crate::layer::feature_transform::TransformContext<'_>,
+            &mut crate::layer::feature_transform::TransformEdits,
+        ) -> Result<(), mln_style::error::Error>,
+    ) -> mln_plugin::Result<()> {
+        let adapted = crate::plugin::build_lazy_feature_transform_plugin(transform, chunk, run)?;
+        self.add_arc_feature_transform(adapted).map_err(|err| mln_plugin::Error::already_exists(err.to_string()))
+    }
+
     /// Adds the projection `crs`, which a style's `projection.type` names.
     /// Fails for an invalid name (must contain a colon or dot and be at most
     /// 127 bytes), a name that an earlier projection took, or invalid CRS
@@ -363,6 +439,8 @@ impl RegistryBuilder {
             feature_transforms,
             projections,
             sprite_types,
+            #[cfg(all(target_family = "wasm", mln_wasm_split))]
+            expression_splits,
         } = self;
         let projections = projections.into_iter().map(|(_, projection)| projection);
         Registry::new(
@@ -375,6 +453,8 @@ impl RegistryBuilder {
             feature_transforms,
             projections,
             sprite_types,
+            #[cfg(all(target_family = "wasm", mln_wasm_split))]
+            expression_splits,
         )
     }
 }
@@ -456,6 +536,8 @@ pub struct Registry {
     placing_types: VecMap<Arc<str>, PlacementFactory>,
     source_types: VecMap<Arc<str>, Arc<dyn ErasedSourceType>>,
     feature_transforms: Vec<Arc<dyn FeatureTransformer>>,
+    #[cfg(all(target_family = "wasm", mln_wasm_split))]
+    expression_splits: VecMap<String, crate::web::split::SplitChunk>,
 }
 
 impl std::fmt::Debug for Registry {
@@ -476,6 +558,10 @@ impl Registry {
         feature_transforms: Vec<Arc<dyn FeatureTransformer>>,
         projections: impl IntoIterator<Item = MapProjection>,
         sprite_types: VecMap<String, Arc<dyn crate::plugin::host::SpriteProvider>>,
+        #[cfg(all(target_family = "wasm", mln_wasm_split))] expression_splits: VecMap<
+            String,
+            crate::web::split::SplitChunk,
+        >,
     ) -> Arc<Registry> {
         let style_halves = layer_types.values().map(style_half);
         let style_source_halves = source_types.values().map(|source_type| source_type.style());
@@ -493,7 +579,55 @@ impl Registry {
             placing_types,
             source_types,
             feature_transforms,
+            #[cfg(all(target_family = "wasm", mln_wasm_split))]
+            expression_splits,
         })
+    }
+
+    #[cfg(all(target_family = "wasm", mln_wasm_split))]
+    pub(crate) fn expression_splits_for_style(
+        &self,
+        style: &mln_style::layer::LayerStyle,
+    ) -> smallvec::SmallVec<[crate::web::split::SplitChunk; 2]> {
+        let mut out = smallvec::SmallVec::new();
+        if self.expression_splits.is_empty() {
+            return out;
+        }
+        let mut refs = mln_style::collections::VecSet::new();
+        style.collect_layout_host_function_refs(&mut refs);
+        style.paint().collect_host_function_refs(&mut refs);
+        for name in &refs {
+            if let Some(&chunk) = self.expression_splits.get(name.as_str())
+                && !out.iter().any(|existing: &crate::web::split::SplitChunk| existing.name == chunk.name)
+            {
+                out.push(chunk);
+            }
+        }
+        out
+    }
+
+    #[cfg(all(target_family = "wasm", mln_wasm_split))]
+    pub(crate) fn expression_splits_for_layers(
+        &self,
+        layers: &[Arc<crate::layer::layer_type::EvaluatedLayer>],
+    ) -> smallvec::SmallVec<[crate::web::split::SplitChunk; 2]> {
+        let mut out = smallvec::SmallVec::new();
+        if self.expression_splits.is_empty() {
+            return out;
+        }
+        let mut refs = mln_style::collections::VecSet::new();
+        for layer in layers {
+            layer.style.collect_layout_host_function_refs(&mut refs);
+            layer.collect_evaluated_host_function_refs(&mut refs);
+        }
+        for name in &refs {
+            if let Some(&chunk) = self.expression_splits.get(name.as_str())
+                && !out.iter().any(|existing: &crate::web::split::SplitChunk| existing.name == chunk.name)
+            {
+                out.push(chunk);
+            }
+        }
+        out
     }
 
     #[must_use]

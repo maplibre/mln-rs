@@ -226,6 +226,39 @@ impl ValidatedLayerDesc {
         let handler = make_handler(name);
         Ok(DynamicLayerType::new(config, handler))
     }
+
+    /// Converts the validated descriptor into its style half and placement
+    /// flag without constructing a render handler, for lazy split plugins.
+    #[cfg(all(target_family = "wasm", mln_wasm_split))]
+    pub(crate) fn into_style_type(self) -> PluginResult<(Arc<dyn mln_style::layer::StyleLayerType>, bool)> {
+        let participates_in_placement = self.participates_in_placement;
+        let dyn_properties: Vec<DynamicPropertyDesc> = self
+            .properties
+            .into_iter()
+            .map(|p| {
+                let default = p.default.into_dynamic_default();
+                DynamicPropertyDesc {
+                    name: Cow::Owned(p.name),
+                    scope: p.scope,
+                    data_driven: p.data_driven,
+                    default,
+                    attribute: p.attribute.map(intern_str),
+                    paint_lays_out: p.paint_lays_out,
+                    resource: p.resource,
+                    transitions: p.transitions,
+                }
+            })
+            .collect();
+
+        let style_type = DynamicStyleLayerType::new(DynamicLayerDesc {
+            info: LayerTypeInfo { name: Cow::Owned(self.name), source: self.source_kind, from_json: true },
+            properties: dyn_properties,
+            reports_content_elevation: self.reports_content_elevation,
+        })
+        .map_err(|e| PluginError::invalid_argument(e.to_string()))?;
+
+        Ok((Arc::new(style_type), participates_in_placement))
+    }
 }
 
 /// Validates a [`mln_plugin::LayerDesc`] without leaking any memory.

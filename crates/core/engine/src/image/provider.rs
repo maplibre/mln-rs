@@ -47,6 +47,11 @@ impl Prepare {
         Self { data: self.file.then(|| Arc::clone(data)), ..self.clone() }
     }
 
+    #[cfg(all(target_family = "wasm", mln_wasm_split))]
+    pub(crate) fn prepare_split(&self) -> Option<crate::web::split::SplitChunk> {
+        self.plugin.prepare_split()
+    }
+
     pub(crate) fn run(&self) -> Result<Output, Error> {
         let request = SpriteRequest {
             name: split(&self.id).1,
@@ -197,6 +202,12 @@ impl Sprites {
                     let Some(provider) = registry.sprite_type(kind) else {
                         continue;
                     };
+                    #[cfg(all(target_family = "wasm", mln_wasm_split))]
+                    if let Some(chunk) = provider.prepare_split()
+                        && !(chunk.is_loaded)()
+                    {
+                        (chunk.preload)();
+                    }
                     store.plugins.insert(kind.clone(), provider);
                 }
                 SpriteSource::Sheet(_) => continue,

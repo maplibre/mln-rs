@@ -73,11 +73,16 @@ fn create_render_layer(registry: &Registry, style: &Arc<LayerStyle>) -> Option<B
     let name = style.type_name();
     let layer_type = registry.layer_type(name);
     #[cfg(all(target_family = "wasm", mln_wasm_split))]
-    if let Some(layer_type) = &layer_type
-        && let Some(chunk) = layer_type.layer_split()
-        && !(chunk.is_loaded)()
     {
-        return None;
+        if let Some(layer_type) = &layer_type
+            && let Some(chunk) = layer_type.layer_split()
+            && !(chunk.is_loaded)()
+        {
+            return None;
+        }
+        if registry.expression_splits_for_style(style).iter().any(|chunk| !(chunk.is_loaded)()) {
+            return None;
+        }
     }
     let render_layer = layer_type.and_then(|layer_type| layer_type.create_render_layer(style));
     debug_assert!(render_layer.is_some(), "the renderer's registry has no layer type '{name}'");
@@ -90,6 +95,7 @@ fn create_render_layer(registry: &Registry, style: &Arc<LayerStyle>) -> Option<B
 pub(super) struct SplitLayerState {
     in_flight: Vec<&'static str>,
     failed: Vec<&'static str>,
+    just_loaded: Vec<&'static str>,
     completed: Arc<parking_lot::Mutex<Vec<(&'static str, bool)>>>,
 }
 
@@ -104,11 +110,19 @@ impl SplitLayerState {
         let any = !completed.is_empty();
         for (name, ok) in completed {
             self.in_flight.retain(|&entry| entry != name);
-            if !ok && !self.failed.contains(&name) {
+            if ok {
+                if !self.just_loaded.contains(&name) {
+                    self.just_loaded.push(name);
+                }
+            } else if !self.failed.contains(&name) {
                 self.failed.push(name);
             }
         }
         any
+    }
+
+    fn take_just_loaded(&mut self) -> Vec<&'static str> {
+        std::mem::take(&mut self.just_loaded)
     }
 
     fn request(&mut self, chunk: crate::web::split::SplitChunk, waker: &crate::tile_store::inbox::Waker) {
@@ -593,6 +607,9 @@ impl RenderOrchestrator {
 
     #[cfg(all(target_family = "wasm", mln_wasm_split))]
     fn request_layer_splits(&mut self, style: &LayerStyle) {
+        for chunk in self.registry.expression_splits_for_style(style) {
+            self.split_layers.request(chunk, &self.waker);
+        }
         let Some(layer_type) = self.registry.layer_type(style.type_name()) else {
             return;
         };
@@ -620,20 +637,39 @@ impl RenderOrchestrator {
     #[cfg(all(target_family = "wasm", mln_wasm_split))]
     pub(super) fn materialize_split_layers(&mut self, layers: &LayerList, clock: &FrameClock) -> Vec<usize> {
         self.split_layers.drain_completed();
-        if self.style_to_render.is_empty() {
-            return Vec::new();
-        }
+        let just_loaded = self.split_layers.take_just_loaded();
         let slice = layers.as_slice();
+        let mut refreshed = Vec::new();
+        if !just_loaded.is_empty() {
+            for (style_idx, layer) in slice.iter().enumerate() {
+                if self.render_index_of(style_idx).is_some()
+                    && self
+                        .registry
+                        .expression_splits_for_style(layer.style())
+                        .iter()
+                        .any(|chunk| just_loaded.contains(&chunk.name))
+                {
+                    refreshed.push(style_idx);
+                }
+            }
+        }
+        if self.style_to_render.is_empty() {
+            return refreshed;
+        }
         let any_ready = slice.iter().enumerate().any(|(style_idx, layer)| {
-            self.style_to_render.get(style_idx).copied().flatten().is_none()
-                && self
-                    .registry
-                    .layer_type(layer.style().type_name())
-                    .and_then(|layer_type| layer_type.layer_split())
-                    .is_some_and(|chunk| (chunk.is_loaded)())
+            if self.style_to_render.get(style_idx).copied().flatten().is_some() {
+                return false;
+            }
+            let style = layer.style();
+            let layer_chunk =
+                self.registry.layer_type(style.type_name()).and_then(|layer_type| layer_type.layer_split());
+            let expr_chunks = self.registry.expression_splits_for_style(style);
+            (layer_chunk.is_some() || !expr_chunks.is_empty())
+                && layer_chunk.is_none_or(|chunk| (chunk.is_loaded)())
+                && expr_chunks.iter().all(|chunk| (chunk.is_loaded)())
         });
         if !any_ready {
-            return Vec::new();
+            return refreshed;
         }
 
         let mut old_layers: Vec<Option<Box<dyn RenderLayer>>> = self.layers.drain(..).map(Some).collect();
@@ -643,7 +679,7 @@ impl RenderOrchestrator {
         let mut next_layers = Vec::with_capacity(slice.len());
         let mut render_to_style = Vec::new();
         let mut style_to_render = Vec::new();
-        let mut materialized = Vec::new();
+        let mut materialized = refreshed;
 
         for (style_idx, layer) in slice.iter().enumerate() {
             let existing = old_style_to_render
@@ -693,12 +729,21 @@ impl RenderOrchestrator {
                 return false;
             }
             layers.as_slice().iter().enumerate().any(|(style_idx, layer)| {
-                self.style_to_render.get(style_idx).copied().flatten().is_none()
-                    && self
-                        .registry
-                        .layer_type(layer.style().type_name())
-                        .and_then(|layer_type| layer_type.layer_split())
-                        .is_some_and(|chunk| !(chunk.is_loaded)() && !self.split_layers.failed.contains(&chunk.name))
+                if self.style_to_render.get(style_idx).copied().flatten().is_some() {
+                    return false;
+                }
+                let style = layer.style();
+                let layer_loading = self
+                    .registry
+                    .layer_type(style.type_name())
+                    .and_then(|layer_type| layer_type.layer_split())
+                    .is_some_and(|chunk| !(chunk.is_loaded)() && !self.split_layers.failed.contains(&chunk.name));
+                let expr_loading = self
+                    .registry
+                    .expression_splits_for_style(style)
+                    .iter()
+                    .any(|chunk| !(chunk.is_loaded)() && !self.split_layers.failed.contains(&chunk.name));
+                layer_loading || expr_loading
             })
         }
         #[cfg(not(all(target_family = "wasm", mln_wasm_split)))]

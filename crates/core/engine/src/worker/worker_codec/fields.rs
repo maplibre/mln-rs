@@ -76,6 +76,9 @@ impl shared::Kind for SharedSourceStyle {
             layers.push(shared::read::<SharedEvaluatedLayer>(r)?);
         }
         let transforms = Arc::new(SourceTransforms::read(r)?);
+        #[cfg(all(target_family = "wasm", mln_wasm_split))]
+        let expression_splits =
+            r.context::<Registry>().map_or_default(|registry| registry.expression_splits_for_layers(&layers));
         Some(Arc::new(SourceStyle {
             version,
             layers,
@@ -85,6 +88,8 @@ impl shared::Kind for SharedSourceStyle {
             glyph_url: Wire::read(r)?,
             world: Wire::read(r)?,
             layer_groups: std::sync::OnceLock::new(),
+            #[cfg(all(target_family = "wasm", mln_wasm_split))]
+            expression_splits,
         }))
     }
 }

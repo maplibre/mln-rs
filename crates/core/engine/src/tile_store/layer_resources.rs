@@ -141,7 +141,7 @@ impl Consumer {
             Self::Layer(r) => {
                 let r = r.upgrade()?;
                 Job::Resource {
-                    layer_type: r.layer_type().clone(),
+                    layer_type: Arc::new(r.layer_type().clone()),
                     kind: r.kind(),
                     url: r.url().to_owned(),
                     bytes: Arc::clone(bytes),

@@ -428,6 +428,12 @@ pub trait FeatureTransformer: Send + Sync {
 
     /// Tile worker: transform a target layer's features for one tile.
     fn transform(&self, cx: &mut TransformContext<'_>, out: &mut TransformEdits) -> Result<(), Error>;
+
+    /// The lazy Wasm split chunk backing [`Self::transform`], if any.
+    #[cfg(all(target_family = "wasm", mln_wasm_split))]
+    fn transform_split(&self) -> Option<crate::web::split::SplitChunk> {
+        None
+    }
 }
 
 /// Collector passed to [`FeatureTransformer::plan`].
@@ -508,6 +514,21 @@ fn supports_zoom(min_zoom: f64, max_zoom: f64, zoom: f64) -> bool {
 }
 
 impl TransformPlanning {
+    /// Starts loading any lazy Wasm split chunks backing transforms attached
+    /// to this style so tile workers find them warm in cache.
+    #[cfg(all(target_family = "wasm", mln_wasm_split))]
+    pub(crate) fn preload_splits(&self) {
+        for chain in self.by_layer.values() {
+            for item in chain {
+                if let Some(chunk) = item.transformer.transform_split()
+                    && !(chunk.is_loaded)()
+                {
+                    (chunk.preload)();
+                }
+            }
+        }
+    }
+
     /// Runs every registered `transformer`'s [`FeatureTransformer::plan`] on
     /// `style` and validates each attachment.
     pub(crate) fn of(transformers: &[Arc<dyn FeatureTransformer>], style: &Style) -> Self {
@@ -860,6 +881,11 @@ impl SourceTransforms {
     #[must_use]
     pub(crate) fn runs_on_empty_aux(&self, source: SourceKey) -> bool {
         self.runs_on_empty_aux.contains(&source)
+    }
+
+    #[cfg(all(target_family = "wasm", mln_wasm_split))]
+    pub(crate) fn split_chunks(&self) -> impl Iterator<Item = crate::web::split::SplitChunk> + '_ {
+        self.by_layer.values().flat_map(|chain| chain.iter()).filter_map(|item| item.transformer.transform_split())
     }
 }
 

@@ -437,7 +437,16 @@ impl LazyLayerEntry {
         init: unsafe fn() -> Option<Arc<dyn ErasedLayerType>>,
         extra_layout_split: Option<fn(&LayerStyle) -> Option<crate::web::split::SplitChunk>>,
     ) -> Self {
-        Self { style: style_entry::<S>(), chunk, init, extra_layout_split, resolved: std::sync::OnceLock::new() }
+        Self::from_style(style_entry::<S>(), chunk, init, extra_layout_split)
+    }
+
+    pub(crate) fn from_style(
+        style: Arc<dyn StyleLayerType>,
+        chunk: crate::web::split::SplitChunk,
+        init: unsafe fn() -> Option<Arc<dyn ErasedLayerType>>,
+        extra_layout_split: Option<fn(&LayerStyle) -> Option<crate::web::split::SplitChunk>>,
+    ) -> Self {
+        Self { style, chunk, init, extra_layout_split, resolved: std::sync::OnceLock::new() }
     }
 
     fn inner(&self) -> Option<&Arc<dyn ErasedLayerType>> {
@@ -502,6 +511,11 @@ impl ErasedLayerType for LazyLayerEntry {
     fn read_bucket(&self, r: &mut Reader<'_>) -> Option<Box<dyn ErasedBucket>> {
         let inner = self.inner()?;
         inner.read_bucket(r)
+    }
+
+    fn dynamic(&self) -> Option<&DynamicLayerType> {
+        let inner = self.inner()?;
+        inner.dynamic()
     }
 
     fn layer_split(&self) -> Option<crate::web::split::SplitChunk> {

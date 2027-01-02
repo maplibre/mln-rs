@@ -84,21 +84,24 @@ pub(crate) struct Reply {
 }
 
 mod resource_layer_type {
+    use std::sync::Arc;
+
     use mln_wire::{Reader, Writer};
 
-    use super::{DynamicLayerType, Registry};
+    use super::Registry;
+    use crate::layer::layer_type::ErasedLayerType;
 
-    pub(crate) fn write(layer_type: &DynamicLayerType, w: &mut Writer<'_>) {
-        mln_wire::write_str(w, layer_type.style_type().name());
+    pub(crate) fn write(layer_type: &Arc<dyn ErasedLayerType>, w: &mut Writer<'_>) {
+        mln_wire::write_str(w, layer_type.style().name());
     }
 
-    pub(crate) fn read(r: &mut Reader<'_>) -> Option<DynamicLayerType> {
+    pub(crate) fn read(r: &mut Reader<'_>) -> Option<Arc<dyn ErasedLayerType>> {
         let name = mln_wire::read_str(r)?;
         let Some(registry) = r.context::<Registry>() else {
             return r.fail("a resource job without a registry to resolve its layer type against");
         };
-        let Some(layer_type) = registry.layer_type(name).and_then(|ty| ty.dynamic().cloned()) else {
-            return r.fail("unknown dynamic layer type");
+        let Some(layer_type) = registry.layer_type(name) else {
+            return r.fail("unknown layer type");
         };
         Some(layer_type)
     }
@@ -127,7 +130,7 @@ pub(crate) enum Job {
     Sprite(crate::image::provider::Prepare),
     Resource {
         #[wire(with = "resource_layer_type")]
-        layer_type: DynamicLayerType,
+        layer_type: Arc<dyn crate::layer::layer_type::ErasedLayerType>,
         kind: u32,
         url: String,
         #[wire(with = "shared_bytes")]
@@ -203,6 +206,10 @@ pub(crate) struct SourceStyle {
     pub(crate) world: WorldMapping,
     /// The groups of `layers`, made on first use.
     pub(crate) layer_groups: OnceLock<Vec<LayerGroup>>,
+    /// Lazy Wasm split chunks required by expression functions referenced in
+    /// `layers` (populated when deserialized on remote tile workers).
+    #[cfg(all(target_family = "wasm", mln_wasm_split))]
+    pub(crate) expression_splits: smallvec::SmallVec<[crate::web::split::SplitChunk; 2]>,
 }
 
 impl SourceStyle {
@@ -294,6 +301,8 @@ impl SourceStyle {
             glyph_url: glyph_url.to_owned(),
             world: world.clone(),
             layer_groups: OnceLock::new(),
+            #[cfg(all(target_family = "wasm", mln_wasm_split))]
+            expression_splits: smallvec::SmallVec::new(),
         })
     }
 }
@@ -356,11 +365,50 @@ pub(crate) fn run_job(
             guard.finish(dem.map_or_else(JobResult::Failed, JobResult::Dem));
         }),
         Job::Sprite(input) => {
+            #[cfg(all(target_family = "wasm", mln_wasm_split))]
+            if let Some(chunk) = input.prepare_split()
+                && !(chunk.is_loaded)()
+            {
+                let name = chunk.name;
+                (chunk.ensure_loaded)(Box::new(move |ok| {
+                    let result = if ok {
+                        input.run().map_or_else(JobResult::Failed, JobResult::Sprite)
+                    } else {
+                        JobResult::Failed(Error::failed(format!("Wasm split chunk '{name}' failed to load")))
+                    };
+                    guard.finish(result);
+                }));
+                return;
+            }
             let result = input.run().map_or_else(JobResult::Failed, JobResult::Sprite);
             guard.finish(result);
         }
         Job::Resource { layer_type, kind, url, bytes } => {
-            decode_resource_job(&layer_type, kind, &url, &bytes, guard);
+            #[cfg(all(target_family = "wasm", mln_wasm_split))]
+            if let Some(chunk) = layer_type.layer_split()
+                && !(chunk.is_loaded)()
+            {
+                let name = chunk.name;
+                (chunk.ensure_loaded)(Box::new(move |ok| {
+                    if !ok {
+                        guard.finish(JobResult::Failed(Error::failed(format!(
+                            "Wasm split chunk '{name}' failed to load"
+                        ))));
+                        return;
+                    }
+                    let Some(dynamic) = layer_type.dynamic() else {
+                        guard.finish(JobResult::Failed(Error::failed("unknown dynamic layer type")));
+                        return;
+                    };
+                    decode_resource_job(dynamic, kind, &url, &bytes, guard);
+                }));
+                return;
+            }
+            let Some(dynamic) = layer_type.dynamic() else {
+                guard.finish(JobResult::Failed(Error::failed("unknown dynamic layer type")));
+                return;
+            };
+            decode_resource_job(dynamic, kind, &url, &bytes, guard);
         }
     }
 }
@@ -530,6 +578,12 @@ fn run_resolved_layout<F: FnOnce(Reply) + 'static>(
             if let Some(chunk) = layer.entry().layout_split(&layer.style) {
                 push_missing(chunk);
             }
+        }
+        for chunk in resolved.style.transforms.split_chunks() {
+            push_missing(chunk);
+        }
+        for &chunk in &resolved.style.expression_splits {
+            push_missing(chunk);
         }
         if !missing.is_empty() {
             use std::cell::Cell;

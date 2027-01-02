@@ -13,6 +13,10 @@ mod projection;
 mod sprite;
 
 pub(crate) use expression::register_expression_plugin;
+#[cfg(all(target_family = "wasm", mln_wasm_split))]
+pub(crate) use expression::register_lazy_expression_plugin;
+#[cfg(all(target_family = "wasm", mln_wasm_split))]
+pub(crate) use extension::build_lazy_feature_transform_plugin;
 pub(crate) use extension::{build_feature_transform_plugin, build_member_plugin};
 pub use layer::{ValidatedLayerDesc, build_layer_type, validate_layer_desc};
 pub use program::{
@@ -20,6 +24,18 @@ pub use program::{
     to_attribute_format,
 };
 pub(crate) use projection::register_projection_plugin;
+#[cfg(all(target_family = "wasm", mln_wasm_split))]
+pub(crate) use sprite::LazySpriteProvider;
+
+/// Split-chunk entry-point helpers for lazy Wasm plugin registration.
+#[cfg(all(target_family = "wasm", mln_wasm_split))]
+#[doc(hidden)]
+pub mod split_helpers {
+    pub use super::expression::build_expression_evaluators;
+    pub use super::extension::run_feature_transform_plugin;
+    pub use super::layer::build_erased_layer_plugin;
+    pub use super::sprite::boxed_sprite_provider;
+}
 
 /// Shared host adapters reused by the C Plugin ABI host (`ffi/c`).
 #[doc(hidden)]
