@@ -1,7 +1,8 @@
 # Tests on AWS Device Farm
 
-The tests that CI's target jobs run, built for phones and run on real ones in
-[AWS Device Farm](https://aws.amazon.com/device-farm/):
+CI runs the target tests on real phones in
+[AWS Device Farm](https://aws.amazon.com/device-farm/) for each commit on
+`main`.
 
 - Android: built for `aarch64-linux-android`, on a Google Pixel 9 (Mali GPU) and
   a Samsung Galaxy S25 (Adreno GPU), both on Android 16, with the render suite
@@ -62,8 +63,8 @@ tests that it kept from starting run in one more launch.
 
 ## In CI
 
-The phones run `main`'s commits. Pull requests run the tests on the Android
-emulator and the iOS simulator, in CI's `target` jobs, which `main` runs too.
+Pull requests run the tests on the Android emulator and the iOS simulator, in
+CI's `target` jobs, which `main` runs too.
 
 CI's `prepare-<platform>-device-tests` jobs build the packages, without AWS
 credentials, and upload them as the `<platform>-device-tests` artifacts. A pull
@@ -76,14 +77,44 @@ GitHub runner while the phones run. Its orchestrator, which
 Device Farm project, reads `.config/device-farm.toml` and the test specs from
 `main`, and never unpacks or runs a package:
 
-- Once a prepare job has built `main`'s package, it schedules the package on the
-  platform's phones and reports the run on the commit as the
-  `device-test / <platform>` check run, which links to the run in the AWS
-  console.
+- Once a prepare job has built a package on a push, schedule or manual run, it
+  schedules the package on the platform's phones and reports the run on the
+  commit as the `device-test / <platform>` check run, which links to the run in
+  the AWS console.
 - When the run finishes, it publishes each phone's output and artifacts and
   completes the check run with a summary of each phone's JUnit report. GitHub's
   Re-run button on the check run runs the package again.
 - It passes a pull request's check runs as not needed.
+
+### Extended Android fleet
+
+On Sundays at 08:23 UTC, CI selects the latest commit on `main` for three more
+phones. It skips the package if the commit already has a
+`device-test / android-extended` check linking to an AWS run, even a failed one.
+A check marked “Not needed” has no such link.
+
+- Galaxy A51 on Android 13 covers the Mali-G72, where the default backend
+  prefers GLES because Vulkan can lose the device during presentation.
+- Pixel 4a on Android 11 covers the older Adreno 6xx drivers with an Adreno 618.
+- Pixel 10 on Android 16 covers PowerVR and its Android buffer queue.
+
+Each phone runs the render suite on Vulkan and GLES. A cold start and pan over
+the offline Liberty street map exercise window presentation both on explicit
+Vulkan and on the default backend, recorded in `default-backend.txt` in the test
+output. Another Vulkan test lets a `SurfaceTexture` fall behind and checks that
+the same surface keeps presenting when consumption resumes.
+
+To check a release candidate or a driver fix on demand, select **Run only the
+extended Android fleet and common checks** in the `ci` workflow or run
+
+```sh
+gh workflow run ci.yml --ref <branch> -f extended_android=true
+```
+
+This overrides `units` and runs even on a previously tested commit. Check that
+the AWS report lists all three phones and their OS versions. Device availability
+changes, and a run can cover fewer phones than requested. Where Android exposes
+it, `vkjson.json` in the artifacts identifies the GPU and driver.
 
 ### On a pull request
 
@@ -113,7 +144,10 @@ mise -E target-android run device-farm:package android
 mise run device-farm:run android
 ```
 
-and iOS's on a Mac with Xcode:
+Use `android-extended` in both commands for the extended fleet. Packaging it
+installs the benchmark fixtures if missing.
+
+For iOS on a Mac with Xcode:
 
 ```sh
 mise run device-farm:package ios

@@ -12,3 +12,6 @@ mod render_tests;
 // Every test of the suites with its expected image or result as its
 // render (`--self-check`).
 mod self_check;
+
+#[cfg(all(target_os = "android", feature = "android-extended"))]
+mod android;

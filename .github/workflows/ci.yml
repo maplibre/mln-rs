@@ -8,9 +8,15 @@ on:
       - opened
       - synchronize
       - reopened
+  schedule:
+    - cron: "23 8 * * 0"
   workflow_dispatch:
     # tools/ci/plan.py reads the inputs from the event payload.
     inputs:
+      extended_android:
+        description: Run only the extended Android fleet and common checks
+        type: boolean
+        default: false
       # arbitre ignore=unused-workflow-input
       units:
         description: JSON array of coverage units to run (empty runs all)
@@ -24,7 +30,9 @@ on:
 
 concurrency:
   group:
-    ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+    ${{ github.workflow }}-${{ github.event.pull_request.number ||
+    (github.event_name == 'schedule' || inputs.extended_android) &&
+    'android-extended' || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -43,10 +51,13 @@ env:
 jobs:
   # Rubberstamp plans which coverage units a pull request needs, per
   # .config/rubberstamp.yml, and tools/ci/plan.py selects their jobs from
-  # tools/ci/jobs.json. Pushes to main and manual runs without `inputs.units`
-  # run every unit.
+  # tools/ci/jobs.json. Pushes to main run every unit. The extended Android
+  # fleet runs separately, weekly or by explicit request.
   plan:
     name: plan
+    permissions:
+      contents: read
+      checks: read # See whether this commit already ran on the extended fleet.
     runs-on: blacksmith-2vcpu-ubuntu-2604
     # The Rubberstamp action waits up to ten minutes before running every unit.
     timeout-minutes: 15
@@ -71,9 +82,24 @@ jobs:
             .config/mise/tasks/ci
             tools/ci
 
+      # The orchestrator also posts "Not needed" checks. Only a link to
+      # an actual Device Farm run means this revision has been scheduled.
+      - name: Check for a previous extended run of this commit
+        id: weekly
+        if: ${{ github.event_name == 'schedule' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs?filter=all&per_page=100" \
+            --jq '.check_runs[] | select(.name == "device-test / android-extended") | .details_url' > "$RUNNER_TEMP/extended-runs"
+          if grep -Fq 'console.aws.amazon.com/devicefarm/' "$RUNNER_TEMP/extended-runs"; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Select jobs
         id: plan
         env:
+          SKIP_WEEKLY: ${{ steps.weekly.outputs.skip }}
           RUBBERSTAMP_ALL: ${{ steps.rubberstamp.outputs.all }}
           RUBBERSTAMP_UNITS: ${{ steps.rubberstamp.outputs.units }}
         run: bash .config/mise/tasks/ci/plan
@@ -516,7 +542,7 @@ jobs:
 
   # The tests built for AWS Device Farm's phones, one package per platform
   # (`mise run device-farm:package <platform>`). The maplibre-device-farm GitHub
-  # App runs main's packages on the phones once this job has built them
+  # App runs the packages on the phones for pushes, schedules and dispatches
   # (.config/device-farm.toml, tools/device-farm/README.md). A pull request
   # builds a platform's package only when it changes its packaging, and tests
   # on the emulator and the simulator in the target jobs.
@@ -539,6 +565,12 @@ jobs:
           mise-env: ${{ matrix.mise_env }}
           save-rust-cache: ${{ github.ref == 'refs/heads/main' }}
           spirv-artifact: "true"
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: ${{ matrix.platform == 'android-extended' }}
+        with:
+          path: ~/.cache/mln-rs/bench-fixtures
+          key: bench-fixtures-${{ hashFiles('tools/bench/fixtures.json') }}
 
       - name: Package
         env:

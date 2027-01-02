@@ -104,10 +104,10 @@ platform(target)
 
 [[profile.target.overrides]]
 platform = 'cfg(any(target_os = "android", target_env = "ohos"))'
-filter = "test(=render_tests::render_tests)"
+filter = "test(=render_tests::render_tests) | test(=android::render_tests_on_gles)"
 slow-timeout = { period = "60s", terminate-after = 45 }
 threads-required = 1
-priority = 100
+priority = 90
 
 # On the OpenHarmony emulator, a process that allocated surface buffers can
 # crash with SIGSEGV in exit(), after its test passed. The emulator's buffer
@@ -128,3 +128,9 @@ fail-fast = false
 
 [profile.device-farm.junit]
 path = "junit.xml"
+
+# Exercise presentation before the extended fleet's two long render suites
+# spend the phone's time budget.
+[[profile.device-farm.overrides]]
+filter = "package(mln-rs-render-test) & test(/^android::/) & not test(=android::render_tests_on_gles)"
+priority = 100

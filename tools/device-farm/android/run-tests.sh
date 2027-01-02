@@ -4,7 +4,7 @@
 # `mise run device-farm:package android` builds (../README.md). cargo-nextest
 # runs the package's archive of the tests with its device-farm profile, each
 # test on the phone in a Java VM's process through
-# tools/android-test-host/runner.sh and devices-cli, on Vulkan. The job's
+# tools/android-test-host/runner.sh and devices-cli. The job's
 # artifacts get nextest's JUnit report and the tests' output
 # (test-output.tar.gz): the render suite's report, which shows its failed
 # tests' images, and the images that other tests write. Exits as nextest does.
@@ -42,12 +42,24 @@ export MLN_RENDER_TEST_JOBS=1
 export MLN_TEST_OUTPUT=$device_root/test-output
 export RUST_BACKTRACE=1
 
+args=(--test-threads "$(adb shell nproc | tr -d '\r')")
+if [[ -f $package/liberty.tar.gz ]]; then
+    # Keep the two render suites and the window tests off each other's GPU.
+    args=(--test-threads 1 -E 'test(=render_tests::render_tests) | test(/^android::/)')
+    # Record the actual GPU and driver when Android exposes them.
+    adb shell cmd gpu vkjson > "$artifacts/vkjson.json" || rm -f "$artifacts/vkjson.json"
+    export MLN_BENCH_FIXTURES=$device_root/fixtures
+    adb shell "mkdir -p $MLN_BENCH_FIXTURES"
+    adb push "$package/liberty.tar.gz" "$device_root/"
+    adb shell "tar -xzf $device_root/liberty.tar.gz -C $MLN_BENCH_FIXTURES"
+fi
+
 status=0
 cargo-nextest nextest run \
     --archive-file "$package/tests.tar.zst" \
     --workspace-remap "$workspace" \
     --profile device-farm \
-    --test-threads "$(adb shell nproc | tr -d '\r')" ||
+    "${args[@]}" ||
     status=$?
 
 cp "$workspace/target/nextest/device-farm/junit.xml" "$artifacts/" || true

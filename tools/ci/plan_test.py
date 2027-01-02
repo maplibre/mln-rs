@@ -351,6 +351,7 @@ class PlanCommandTest(unittest.TestCase):
         *,
         event_name: str,
         event_payload: dict,
+        skip_weekly: bool = False,
         all_units: str = "true",
         units: str = "[]",
     ) -> tuple[dict[str, str], str]:
@@ -370,6 +371,7 @@ class PlanCommandTest(unittest.TestCase):
                     "GITHUB_REPOSITORY": REPO,
                     "GITHUB_OUTPUT": str(output),
                     "GITHUB_STEP_SUMMARY": str(summary),
+                    "SKIP_WEEKLY": str(skip_weekly).lower(),
                     "RUBBERSTAMP_ALL": all_units,
                     "RUBBERSTAMP_UNITS": units,
                 },
@@ -379,6 +381,29 @@ class PlanCommandTest(unittest.TestCase):
                 line.split("=", 1) for line in output.read_text().splitlines()
             )
             return parsed, summary.read_text()
+
+    def test_extended_phones_only_run_weekly_or_by_request(self) -> None:
+        manual = {"inputs": {"extended_android": "true", "units": '["ios-device-farm"]'}}
+        for event, payload, skip, expected in [
+            ("push", {}, False, ["android", "ios"]),
+            ("pull_request", pr_event(), False, ["android", "ios"]),
+            ("workflow_dispatch", {"inputs": {}}, False, ["android", "ios"]),
+            ("workflow_dispatch", manual, True, ["android-extended"]),
+            ("schedule", {}, False, ["android-extended"]),
+            ("schedule", {}, True, []),
+        ]:
+            with self.subTest(event=event, payload=payload, skip=skip):
+                plan, _ = self.run_plan(
+                    event_name=event, event_payload=payload, skip_weekly=skip
+                )
+                matrix = json.loads(plan["prepare-device-tests"])["include"]
+                self.assertEqual([entry["platform"] for entry in matrix], expected)
+                if "android" not in expected:
+                    self.assertEqual(plan["secrets"], "false")
+                    jobs = ["commits", "lint"]
+                    if expected:
+                        jobs.append("prepare-device-tests")
+                    self.assertEqual(json.loads(plan["jobs"]), jobs)
 
     def test_pull_request_subset(self) -> None:
         parsed, summary = self.run_plan(

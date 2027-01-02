@@ -116,14 +116,28 @@ def outputs(rows: list[dict], secrets: bool) -> dict:
 def main() -> None:
     event_name = os.environ["GITHUB_EVENT_NAME"]
     event = json.loads(pathlib.Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
-    units = planned_units(
-        event_name,
-        event,
-        os.environ.get("RUBBERSTAMP_ALL", ""),
-        os.environ.get("RUBBERSTAMP_UNITS", "[]"),
+    extended = event_name == "schedule" or (
+        event_name == "workflow_dispatch"
+        and event.get("inputs", {}).get("extended_android") == "true"
     )
-    rows = selected(units)
-    secrets = secrets_available(event_name, event, os.environ["GITHUB_REPOSITORY"])
+    skip = event_name == "schedule" and os.environ.get("SKIP_WEEKLY") == "true"
+    if extended:
+        # Reuse Android's builder without adding these phones to "all".
+        units = [] if skip else ["android-device-farm"]
+        rows = selected(units)
+        for row in rows:
+            if row.get("platform") == "android":
+                row.update(platform="android-extended", variant="android-extended")
+        secrets = False
+    else:
+        units = planned_units(
+            event_name,
+            event,
+            os.environ.get("RUBBERSTAMP_ALL", ""),
+            os.environ.get("RUBBERSTAMP_UNITS", "[]"),
+        )
+        rows = selected(units)
+        secrets = secrets_available(event_name, event, os.environ["GITHUB_REPOSITORY"])
     with pathlib.Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
         for key, value in outputs(rows, secrets).items():
             if isinstance(value, bool):
@@ -135,7 +149,12 @@ def main() -> None:
     summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary_path:
         with pathlib.Path(summary_path).open("a") as summary:
-            if event_name == "workflow_dispatch" and units is not None:
+            if skip:
+                print(
+                    "This commit already ran on the extended Android fleet.",
+                    file=summary,
+                )
+            if event_name == "workflow_dispatch" and not extended and units is not None:
                 print(
                     f"\nManual dispatch units: `{json.dumps(units)}`",
                     file=summary,

@@ -310,6 +310,8 @@ rustls = { version = "0.23.49", default-features = false, features = ["ring"] }
 # and android.icu for the locale-sensitive expressions, in the Java VM that
 # mln_android_init() gives, through JNI.
 jni = { version = "0.22.5", default-features = false }
+# The Android window that the extended render tests get from a Java Surface.
+ndk = "0.9.0"
 # Android's font configuration, an XML file, which lists the system's fonts
 # before API level 29.
 roxmltree = { version = "0.21.3" }

@@ -3066,6 +3066,9 @@ name = "mln-rs-render-test"
 version = "0.0.28"
 dependencies = [
  "approx",
+ "jni",
+ "khronos-egl",
+ "mln-rs-bench-workload",
  "mln-rs-builtins",
  "mln-rs-debug-overlays",
  "mln-rs-engine",
@@ -3073,8 +3076,10 @@ dependencies = [
  "mln-rs-image-diff",
  "mln-rs-style",
  "mln-rs-wire",
+ "ndk",
  "parking_lot",
  "percent-encoding",
+ "raw-window-handle",
  "regex",
  "serde",
  "serde_json",

@@ -2,10 +2,8 @@
 # maplibre-device-farm GitHub App's orchestrator (maplibre/infra: device-farm/),
 # which reads this file from main, and for `mise run device-farm:run`.
 workflow_name = "ci"
-# Only main's commits run on the phones. Pull requests' checks pass as not
-# needed: CI's target jobs test them on the emulator and the simulator.
-# A `ci` run started by hand on a branch runs there too ("On a pull request" in
-# the README).
+# Pushes to main, scheduled runs and manual dispatches can use the phones.
+# Pull requests use the emulator and the simulator.
 pull_requests = false
 # The account's flat-rate devices, which maplibre-native's CI shares.
 billing_method = "UNMETERED"
@@ -24,6 +22,22 @@ job_timeout_minutes = 60
 devices = [
   "arn:aws:devicefarm:us-west-2::device:6D89F408709B4D3BBBBB17696A24B141", # Google Pixel 9
   "arn:aws:devicefarm:us-west-2::device:092D78E7B4694568812D5FF0711CD346", # Samsung Galaxy S25
+]
+
+# Explicit dispatches and the weekly run only. Keep the OS revisions that
+# exercise the older Android drivers and the Pixel 10's PowerVR swapchain.
+[targets.android-extended]
+trigger_job = "prepare-android-extended-device-tests"
+artifact_name = "android-extended-device-tests"
+check_name = "device-test / android-extended"
+test_type = "APPIUM_WEB_NODE"
+package_filename = "tests.zip"
+test_spec_path = "tools/device-farm/android/test-spec.yml"
+job_timeout_minutes = 60
+devices = [
+  "arn:aws:devicefarm:us-west-2::device:FE809921D72C48798B9F7DEFF547F79C", # Samsung A51, Android 13
+  "arn:aws:devicefarm:us-west-2::device:BC43DC9386D040D79D3802CF8AA00A96", # Google Pixel 4a, Android 11
+  "arn:aws:devicefarm:us-west-2::device:876125E44C784FCD9A31D40F1E37E11F", # Google Pixel 10, Android 16
 ]
 
 # An app test: Device Farm signs the app and installs it, and the test spec

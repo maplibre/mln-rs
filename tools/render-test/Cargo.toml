@@ -54,6 +54,17 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 
+[features]
+# Physical Android phones with the offline street snapshot installed.
+android-extended = []
+
+[target.'cfg(target_os = "android")'.dev-dependencies]
+jni.workspace = true
+khronos-egl.workspace = true
+mln_bench_workload.workspace = true
+ndk.workspace = true
+raw-window-handle.workspace = true
+
 [dev-dependencies]
 approx.workspace = true
 tempfile.workspace = true
