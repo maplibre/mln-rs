@@ -37,14 +37,18 @@
 # messages and debug formatting.
 #
 # `web_bind <target dir> <profile> <crate> <out dir> [flag]...` makes
-# wasm-bindgen's output for a crate's module into the out directory. In a
-# release build it then shrinks the module with wasm-opt -Oz, which inlines a
-# function with one caller only when it is small. Its default, at any size,
-# made the module bigger after brotli and slower to start. wasm-opt also sorts
-# the functions by name, which puts the instances of a generic function and
-# the functions of a type or module side by side, where a compressor finds
-# what they share. The flags go to wasm-opt: `--strip-debug` to ship, or `-g`
-# to keep the function names.
+# wasm-bindgen's output for a crate's module into the out directory. When the
+# compiled module carries `__wasm_split_unstable` (map builds compiled with
+# `--cfg mln_wasm_split -C link-arg=--emit-relocs`), `tools/wasm-split` splits
+# lazy seams (such as `split_mlt.wasm`) and writes `__wasm_split.js` before
+# `wasm-bindgen --keep-lld-exports` runs on the primary module. In a release
+# build it then shrinks the primary module and any split chunks with
+# wasm-opt -Oz, which inlines a function with one caller only when it is small.
+# Its default, at any size, made the module bigger after brotli and slower to
+# start. wasm-opt also sorts the functions by name, which puts the instances of
+# a generic function and the functions of a type or module side by side, where a
+# compressor finds what they share. The flags go to wasm-opt: `--strip-debug` to
+# ship, or `-g` to keep the function names.
 
 # Pure-compute leaf crates whose inner loops decode tiles, validate UTF-8, or
 # decompress streams. Scoped per build inside `web_build`. (`earcut` is
@@ -54,7 +58,7 @@ SHAPER_HOT_CRATES=(ab_glyph_rasterizer zlib-rs)
 
 web_build() {
     local checkout="$1" target="$2" profile="$3" build="$4"
-    local packages cargo=(cargo) config=() crate immediate_abort=false mir_move_elimination=false
+    local packages cargo=(cargo) config=() crate immediate_abort=false mir_move_elimination=false split_wasm=false
     # Crates of which browser builds call only a small fraction; scoped per
     # build to the packages present in its dependency graph.
     local hint_unused=(web-sys js-sys)
@@ -68,6 +72,7 @@ web_build() {
             hot_crates=("${MAP_HOT_CRATES[@]}")
             immediate_abort=true
             mir_move_elimination=true
+            split_wasm=true
             ;;
         c-gl)
             packages=(-p mln-rs-c --no-default-features --features "mln-rs-c/gl,mln-rs-c/mvt,mln-rs-c/pmtiles,mln-rs-c/spatial-expressions,mln-rs-c/locale,mln-rs-c/mlt,mln-rs-c/layers,mln-rs-c/video,mln-rs-c/plugins")
@@ -75,6 +80,7 @@ web_build() {
             hot_crates=("${MAP_HOT_CRATES[@]}")
             immediate_abort=true
             mir_move_elimination=true
+            split_wasm=true
             ;;
         c-shaper-webgpu | c-shaper-gl)
             packages=(-p mln-rs-web-shaper)
@@ -86,12 +92,14 @@ web_build() {
             hint_unused+=(hotpath naga object)
             hot_crates=("${MAP_HOT_CRATES[@]}")
             mir_move_elimination=true
+            split_wasm=true
             ;;
         demo-webgl)
             packages=(-p mln-rs-web --no-default-features --features webgl)
             hint_unused+=(hotpath naga object)
             hot_crates=("${MAP_HOT_CRATES[@]}")
             mir_move_elimination=true
+            split_wasm=true
             ;;
         demo-shaper)
             packages=(-p mln-rs-web-shaper)
@@ -106,6 +114,9 @@ web_build() {
     # With --target, RUSTFLAGS reach only the wasm32 code, not build scripts
     # and proc macros.
     local -x RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }-C target-feature=+simd128"
+    if [[ "$split_wasm" == true && -f "$checkout/crates/core/engine/src/web/split.rs" ]]; then
+        RUSTFLAGS="${RUSTFLAGS} --cfg mln_wasm_split -C link-arg=--emit-relocs"
+    fi
     if [[ "$profile" == release ]]; then
         # Fail before the build, not after it.
         command -v wasm-opt > /dev/null ||
@@ -151,10 +162,27 @@ WEB_OPT_FLAGS=(
     --strip-producers
 )
 
+# Secondary split chunks import the primary module's linear memory, so omit
+# `--zero-filled-memory` and `--low-memory-unused`.
+WEB_OPT_SPLIT_FLAGS=(
+    -Oz
+    --converge
+    --one-caller-inline-max-function-size=20
+    --skip-pass=merge-similar-functions
+    --reorder-functions-by-name
+    --strip-producers
+)
+
 web_opt() {
     local input="$1" output="$2"
     shift 2
     wasm-opt "${WEB_OPT_FLAGS[@]}" "$@" "$input" -o "$output"
+}
+
+web_opt_split() {
+    local input="$1" output="$2"
+    shift 2
+    wasm-opt "${WEB_OPT_SPLIT_FLAGS[@]}" "$@" "$input" -o "$output"
 }
 
 web_bind() {
@@ -162,7 +190,24 @@ web_bind() {
     shift 4
     local dir
     dir=$([[ "$profile" == dev ]] && echo debug || echo "$profile")
-    wasm-bindgen --target web --out-dir "$out" "$target/wasm32-unknown-unknown/$dir/$crate.wasm"
+    local raw="$target/wasm32-unknown-unknown/$dir/$crate.wasm"
+    local bind_input="$raw"
+    local bind_flags=(--target web --out-dir "$out" --out-name "$crate")
+    local split_chunks=()
+    local chunk
+    if cargo run --profile dev-opt -q -p mln-rs-wasm-split -- --check "$raw" > /dev/null 2>&1; then
+        local split_input="$target/wasm32-unknown-unknown/$dir/${crate}_split.wasm"
+        while IFS= read -r chunk; do
+            [[ -n "$chunk" ]] && split_chunks+=("$chunk")
+        done < <(cargo run --profile dev-opt -q -p mln-rs-wasm-split -- \
+            --input "$raw" \
+            --main-out "$split_input" \
+            --out-dir "$out" \
+            --main-module "./${crate}.js")
+        bind_input="$split_input"
+        bind_flags+=(--keep-lld-exports)
+    fi
+    wasm-bindgen "${bind_flags[@]}" "$bind_input"
     if [[ "$profile" == release ]]; then
         if [[ -n "${MLN_WASM_KEEP_NAMES_DIR:-}" ]]; then
             local opt_flags=() stripped=false flag
@@ -190,8 +235,14 @@ web_bind() {
             else
                 wasm-opt --strip-target-features -g "$out/${crate}_bg.wasm" -o "$out/${crate}_bg.wasm"
             fi
+            for chunk in ${split_chunks[@]+"${split_chunks[@]}"}; do
+                web_opt_split "$chunk" "$chunk" --strip-target-features "$@"
+            done
         else
             web_opt "$out/${crate}_bg.wasm" "$out/${crate}_bg.wasm" --strip-target-features "$@"
+            for chunk in ${split_chunks[@]+"${split_chunks[@]}"}; do
+                web_opt_split "$chunk" "$chunk" --strip-target-features "$@"
+            done
         fi
     fi
 }

@@ -74,7 +74,7 @@ fn point() -> TileData {
 /// The reply to job `id`, which lays out a tile of one point with `style`,
 /// `images` and `resolved`, with `memo`.
 fn run(
-    memo: &DiscoveryMemo,
+    memo: &Arc<DiscoveryMemo>,
     id: JobId,
     style: &Arc<SourceStyle>,
     images: &Arc<VecSet<String>>,
@@ -102,7 +102,7 @@ fn run(
 /// which takes it.
 #[test]
 fn a_job_that_needs_dependencies_leaves_its_discovery_for_its_resume() {
-    let memo = DiscoveryMemo::new(4);
+    let memo = Arc::new(DiscoveryMemo::new(4));
     let style = crate::tests::style(&[crate::tests::layer(
         json!({"id": "icons", "type": "symbol", "layout": {"icon-image": "a"}}),
     )]);
@@ -138,7 +138,7 @@ fn an_entry_serves_only_the_job_of_its_inputs() {
         ("another tile", id(1, 1), &style, &images, false, true),
     ];
     for (case, taker, style_taken, images_taken, served, stays) in cases {
-        let memo = DiscoveryMemo::new(4);
+        let memo = Arc::new(DiscoveryMemo::new(4));
         memo.keep(id(0, 1), memoized(&style, &images));
         assert_eq!(memo.take(&taker, style_taken, images_taken).is_some(), served, "{case}");
         assert_eq!(memo.take(&id(0, 1), &style, &images).is_some(), stays, "{case}: the entry stays");

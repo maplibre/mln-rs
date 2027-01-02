@@ -29,6 +29,15 @@ pub(crate) use error::TileError;
 pub(crate) use geometry_tile_data::convert_feature;
 #[cfg(feature = "mlt")]
 pub use mlt::{MltFeature, MltLayer, MltTile};
+#[cfg(feature = "mlt")]
+pub(crate) use mlt::{ensure_decoder_loaded as ensure_mlt_decoder_loaded, is_decoder_loaded as is_mlt_decoder_loaded};
+
+/// Starts loading the lazy MLT decoder chunk on split browser Wasm builds;
+/// no-op elsewhere.
+pub fn preload_mlt_decoder() {
+    #[cfg(feature = "mlt")]
+    mlt::preload_decoder();
+}
 #[cfg(feature = "mvt")]
 pub use mvt::{MvtFeature, MvtLayer, MvtTile};
 #[cfg(feature = "mvt")]

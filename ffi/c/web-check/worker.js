@@ -1816,6 +1816,107 @@ async function showFontFaces() {
   }
 }
 
+/**
+ * Verifies lazy Wasm code-splitting for the MLT decoder (`split_mlt.wasm`):
+ * 1. Before any MLT source is loaded, `split_mlt.wasm` has never been fetched.
+ * 2. Loading an MLT vector source (`0-0-0-fastpfor.mlt`) lazily fetches
+ *    `split_mlt.wasm` without blocking rendering and paints the decoded `water`
+ *    polygons green over a red background.
+ */
+async function showMltLazySplit() {
+  const origin = new URL(self.location.href).origin;
+  const fetches = async () => (await fetch(`${origin}/__wasm_fetches`)).json();
+
+  const before = await fetches();
+  if (before.wasm.includes("split_mlt.wasm")) {
+    throw new Error(
+      `mlt-lazy-split: split_mlt.wasm fetched before any MLT style loaded (${before.wasm.join(", ")})`,
+    );
+  }
+
+  let seen = "no frame";
+  const session = startCanvasSession(map, {
+    label: "mlt-lazy-split",
+    onFrame() {
+      const data = scratch.getImageData(0, 0, SIZE, SIZE).data;
+      let green = 0;
+      let red = 0;
+      for (let i = 0; i < data.length; i += 4) {
+        if (data[i] < 30 && data[i + 1] > 180 && data[i + 2] < 30) green++;
+        else if (data[i] > 180 && data[i + 1] < 30 && data[i + 2] < 30) red++;
+      }
+      seen = `green=${green} red=${red}`;
+      if (green > 200 && red > 200) settled?.resolve();
+    },
+  });
+  check(await session.attached, "mlt-lazy-split: the attach");
+
+  const setMapStyle = async (s, label) => {
+    const done = completion();
+    check(
+      wasm.mln_map_set_style(
+        map,
+        jsonText(JSON.stringify(s)),
+        done.pointer,
+        prepare(),
+      ),
+      `${label}: set_style`,
+    );
+    check(await done.done, `${label}: style`);
+  };
+
+  try {
+    const outcome = new Promise(
+      (resolve, reject) => (settled = { resolve, reject }),
+    );
+    const timer = setTimeout(
+      () => settled.reject(new Error(`mlt-lazy-split: timed out (${seen})`)),
+      15000,
+    );
+    await setMapStyle(
+      {
+        version: 8,
+        sources: {
+          mlt: {
+            type: "vector",
+            encoding: "mlt",
+            tiles: [`${origin}/tiles/0-0-0-fastpfor.mlt`],
+            minzoom: 0,
+            maxzoom: 0,
+          },
+        },
+        layers: [
+          {
+            id: "bg",
+            type: "background",
+            paint: { "background-color": "#ff0000" },
+          },
+          {
+            id: "water",
+            type: "fill",
+            source: "mlt",
+            "source-layer": "water",
+            paint: { "fill-color": "#00ff00" },
+          },
+        ],
+      },
+      "mlt-lazy-split",
+    );
+    session.demandFrame();
+    await outcome.finally(() => clearTimeout(timer));
+    const after = await fetches();
+    if (!after.wasm.includes("split_mlt.wasm")) {
+      throw new Error(
+        `mlt-lazy-split: expected split_mlt.wasm to be fetched (${after.wasm.join(", ") || "none"})`,
+      );
+    }
+    log("mlt-lazy-split passed; wasm fetches:", after.wasm.join(", "));
+  } finally {
+    await session.detach();
+    await setMapStyle(style, "mlt-lazy-split: restore");
+  }
+}
+
 try {
   await show("the first session", "detach");
   if (liveWorkers.size !== 0)
@@ -1837,6 +1938,7 @@ try {
   await show("after closed MessagePorts", "closed-ports");
   await showFontFaces();
   await showPluginSourceAndLayer();
+  await showMltLazySplit();
   if (liveWorkers.size !== 0)
     throw new Error(
       `tile workers leaked on exit (${liveWorkers.size} still live)`,
@@ -1844,7 +1946,7 @@ try {
   postMessage({
     ok: true,
     backend: params.get("backend"),
-    sessions: params.get("backend") === "gl" ? 11 : 7,
+    sessions: params.get("backend") === "gl" ? 12 : 8,
     frames,
     spawned,
   });

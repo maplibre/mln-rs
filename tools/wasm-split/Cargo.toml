@@ -1,0 +1,22 @@
+[package]
+name = "mln-rs-wasm-split"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description.workspace = true
+license.workspace = true
+repository.workspace = true
+# Browser Wasm code-splitting CLI wrapping `wasm_split_cli_support` for
+# `tools/web-build.sh`; never released.
+publish = false
+
+[[bin]]
+name = "wasm-split"
+path = "src/main.rs"
+
+[dependencies]
+wasm_split_cli_support.workspace = true
+wasmparser.workspace = true
+
+[lints]
+workspace = true
