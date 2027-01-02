@@ -67,6 +67,32 @@ pub fn set_opening_hours_clock(unix_seconds: f64) {
     TILE_WORKER_CLOCK.set_unix_seconds(unix_seconds as i64);
 }
 
+/// Whether the lazy showcase demos Wasm chunk is loaded in this instance.
+#[wasm_bindgen(js_name = mlnWebIsDemosLoaded)]
+#[must_use]
+pub fn is_demos_loaded() -> bool {
+    mln_example_common::is_demos_loaded()
+}
+
+/// Ensures the lazy showcase demos Wasm chunk is loaded before activating a
+/// demo via `WebMap::app_select_demo`.
+#[wasm_bindgen(js_name = mlnWebEnsureDemosLoaded)]
+pub fn ensure_demos_loaded() -> js_sys::Promise {
+    if mln_example_common::is_demos_loaded() {
+        return js_sys::Promise::resolve(&JsValue::UNDEFINED);
+    }
+    js_sys::Promise::new(&mut |resolve, reject| {
+        mln_example_common::ensure_demos_loaded(Box::new(move |ok| {
+            if ok {
+                let _ = resolve.call0(&JsValue::UNDEFINED);
+            } else {
+                let err = js_sys::Error::new("failed to load showcase demos Wasm chunk");
+                let _ = reject.call1(&JsValue::UNDEFINED, &err.into());
+            }
+        }));
+    })
+}
+
 /// Panics with `message`. Only check/check.mjs calls it (the page's `panic`
 /// parameter), to test that a panic stops the page.
 #[cfg(feature = "gpu-check")]

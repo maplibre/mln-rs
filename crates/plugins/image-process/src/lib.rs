@@ -33,11 +33,19 @@ use mln_plugin::{PluginRegistrar, Result};
 pub use crate::layer::{ImageProcessInstance, ImageProcessPlugin, LAYER_TYPE};
 use crate::members::{OperationsMember, SourceMember};
 
+/// Adds only the `org.maplibre.mlnrs.plugin.image-process` style members
+/// (`source` and `operations`) to `registrar`, for hosts registering
+/// [`ImageProcessPlugin`] lazily.
+pub fn register_members<R: PluginRegistrar>(registrar: &mut R) -> Result<()> {
+    registrar.add_member_plugin(SourceMember)?;
+    registrar.add_member_plugin(OperationsMember)?;
+    Ok(())
+}
+
 /// Adds to `registrar` the `org.maplibre.mlnrs.plugin.image-process` layer type and its
 /// source and operations. Shared targets require the host to enable experimental style features.
 pub fn register<R: PluginRegistrar>(registrar: &mut R) -> Result<()> {
-    registrar.add_member_plugin(SourceMember)?;
-    registrar.add_member_plugin(OperationsMember)?;
+    register_members(registrar)?;
     registrar.add_layer_plugin(ImageProcessPlugin::new())?;
     Ok(())
 }

@@ -3,20 +3,28 @@
 
 pub mod app;
 pub mod catalog;
+#[cfg(all(target_family = "wasm", mln_wasm_split))]
+pub(crate) mod split;
 pub mod style;
 pub mod theme;
 
 use std::sync::Arc;
 
 use mln_builtins::register_builtins;
+#[cfg(not(all(target_family = "wasm", mln_wasm_split)))]
 use mln_camera_scale::CameraScalePlugin;
+#[cfg(not(all(target_family = "wasm", mln_wasm_split)))]
 use mln_debug_overlays::{CollisionBoxesPlugin, TileBoundariesPlugin, TileDebugColorPlugin};
 use mln_engine::{Registry, RegistryBuilder};
+#[cfg(not(all(target_family = "wasm", mln_wasm_split)))]
 use mln_gltf::GltfPlugin;
+#[cfg(not(all(target_family = "wasm", mln_wasm_split)))]
 use mln_location_puck::LocationPuckPlugin;
+#[cfg(not(all(target_family = "wasm", mln_wasm_split)))]
 use mln_opening_hours::IsOpenNowPlugin;
 pub use mln_opening_hours::{IS_OPEN_NOW_EXPRESSION, OpeningHoursClock};
 use mln_projections::{Epsg3413Plugin, Epsg4326Plugin, PlanarPlugin};
+#[cfg(not(all(target_family = "wasm", mln_wasm_split)))]
 use mln_regex::{RegexCache, RegexMatchPlugin, RegexReplacePlugin};
 
 /// Default simulated local timestamp for `org.maplibre.mlnrs.plugin.is-open-now`:
@@ -58,29 +66,37 @@ pub fn registry_with_clock(clock: OpeningHoursClock) -> Arc<Registry> {
     builder.enable_experimental_style();
     register_builtins(&mut builder).expect("built-ins register into an empty builder");
 
-    // Layer plugins
-    builder.add_layer_plugin(CollisionBoxesPlugin::new()).expect("collision-boxes registers once");
-    builder.add_layer_plugin(TileBoundariesPlugin::new()).expect("tile-boundaries registers once");
-    builder.add_layer_plugin(LocationPuckPlugin::new()).expect("location-puck registers once");
-    builder.add_layer_plugin(GltfPlugin::new()).expect("gltf registers once");
-    mln_image_process::register(&mut builder).expect("image-process registers once");
-    mln_particles::register(&mut builder).expect("particles registers once");
-    mln_space::register(&mut builder).expect("space registers once");
-    mln_clip::register(&mut builder).expect("clip registers once");
+    #[cfg(all(target_family = "wasm", mln_wasm_split))]
+    split::register_plugins(&mut builder, clock);
 
-    // Sprite plugins
-    builder.add_sprite_plugin(app::forecast_sprite::ForecastSprites).expect("forecast sprites register once");
-    mln_vector_sprites::register(&mut builder).expect("vector-sprites registers once");
+    #[cfg(not(all(target_family = "wasm", mln_wasm_split)))]
+    {
+        // Layer plugins
+        builder.add_layer_plugin(CollisionBoxesPlugin::new()).expect("collision-boxes registers once");
+        builder.add_layer_plugin(TileBoundariesPlugin::new()).expect("tile-boundaries registers once");
+        builder.add_layer_plugin(LocationPuckPlugin::new()).expect("location-puck registers once");
+        builder.add_layer_plugin(GltfPlugin::new()).expect("gltf registers once");
+        mln_image_process::register(&mut builder).expect("image-process registers once");
+        mln_particles::register(&mut builder).expect("particles registers once");
+        mln_space::register(&mut builder).expect("space registers once");
+        mln_clip::register(&mut builder).expect("clip registers once");
 
-    // Expression plugins
-    builder.add_expression_plugin(CameraScalePlugin::new()).expect("camera-scale registers once");
-    builder.add_expression_plugin(TileDebugColorPlugin::new()).expect("tile-debug-color registers once");
-    let regex_cache = RegexCache::new();
-    builder
-        .add_expression_plugin(RegexMatchPlugin::with_cache(regex_cache.clone()))
-        .expect("regex-match registers once");
-    builder.add_expression_plugin(RegexReplacePlugin::with_cache(regex_cache)).expect("regex-replace registers once");
-    builder.add_expression_plugin(IsOpenNowPlugin::new(clock)).expect("is-open-now registers once");
+        // Sprite plugins
+        builder.add_sprite_plugin(app::forecast_sprite::ForecastSprites).expect("forecast sprites register once");
+        mln_vector_sprites::register(&mut builder).expect("vector-sprites registers once");
+
+        // Expression plugins
+        builder.add_expression_plugin(CameraScalePlugin::new()).expect("camera-scale registers once");
+        builder.add_expression_plugin(TileDebugColorPlugin::new()).expect("tile-debug-color registers once");
+        let regex_cache = RegexCache::new();
+        builder
+            .add_expression_plugin(RegexMatchPlugin::with_cache(regex_cache.clone()))
+            .expect("regex-match registers once");
+        builder
+            .add_expression_plugin(RegexReplacePlugin::with_cache(regex_cache))
+            .expect("regex-replace registers once");
+        builder.add_expression_plugin(IsOpenNowPlugin::new(clock)).expect("is-open-now registers once");
+    }
 
     // Projection plugins
     builder.add_projection_plugin(Epsg3413Plugin::new()).expect("EPSG:3413 registers once");
@@ -96,6 +112,34 @@ pub fn registry_with_clock(clock: OpeningHoursClock) -> Arc<Registry> {
 #[must_use]
 pub fn registry() -> Arc<Registry> {
     registry_with_handles().0
+}
+
+/// Whether the lazy showcase demos Wasm chunk is loaded in this instance.
+/// Always `true` on native and non-split builds.
+#[must_use]
+pub fn is_demos_loaded() -> bool {
+    #[cfg(all(target_family = "wasm", mln_wasm_split))]
+    {
+        split::demos::is_loaded()
+    }
+    #[cfg(not(all(target_family = "wasm", mln_wasm_split)))]
+    {
+        true
+    }
+}
+
+/// Invokes `done(true)` once the lazy showcase demos Wasm chunk is loaded, or
+/// `done(false)` if loading failed. Calls `done(true)` immediately on native
+/// and non-split builds.
+pub fn ensure_demos_loaded(done: Box<dyn FnOnce(bool)>) {
+    #[cfg(all(target_family = "wasm", mln_wasm_split))]
+    {
+        split::demos::ensure_loaded(done);
+    }
+    #[cfg(not(all(target_family = "wasm", mln_wasm_split)))]
+    {
+        done(true);
+    }
 }
 
 /// Registers the Forecast sprite shader program against `host` for offline

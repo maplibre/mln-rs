@@ -20,6 +20,16 @@ use mln_plugin::{PluginRegistrar, Result};
 pub use crate::members::{CLIP_LAYERS_MEMBER, CLIP_MODE_MEMBER, ClipLayerPlugin, ClipLayers, ClipMode, LAYER_TYPE};
 pub use crate::transform::ClipTransform;
 
+/// Registers the `org.maplibre.mlnrs.plugin.clip` style members and data-only
+/// layer type without attaching [`ClipTransform`], for hosts registering the
+/// transform lazily.
+pub fn register_schema<R: PluginRegistrar>(registrar: &mut R) -> Result<()> {
+    registrar.add_member_plugin(members::ClipLayersMember)?;
+    registrar.add_member_plugin(members::ClipModeMember)?;
+    registrar.add_layer_plugin(ClipLayerPlugin)?;
+    Ok(())
+}
+
 /// Registers the `org.maplibre.mlnrs.plugin.clip` layer type, its style members
 /// (`org.maplibre.mlnrs.plugin:clip-layers` and `org.maplibre.mlnrs.plugin:clip-mode`), and its
 /// geometry-clipping feature transform.
@@ -27,9 +37,7 @@ pub use crate::transform::ClipTransform;
 /// Fails if `registrar` already has a layer type, member, or feature transform
 /// with one of those names.
 pub fn register<R: PluginRegistrar>(registrar: &mut R) -> Result<()> {
-    registrar.add_member_plugin(members::ClipLayersMember)?;
-    registrar.add_member_plugin(members::ClipModeMember)?;
-    registrar.add_layer_plugin(ClipLayerPlugin)?;
+    register_schema(registrar)?;
     registrar.add_feature_transform_plugin(ClipTransform)?;
     Ok(())
 }

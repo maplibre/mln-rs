@@ -3,7 +3,7 @@
 
 use super::{CameraField, Control, ControlKind, ControlValue, LiveCamera, PlaceItem, Scene, SegmentOption};
 
-pub(super) struct Ui<'a> {
+pub(crate) struct Ui<'a> {
     pub(super) camera: LiveCamera,
     rows: Vec<Control>,
     edit: Option<(&'a str, ControlValue, Scene<'a>)>,

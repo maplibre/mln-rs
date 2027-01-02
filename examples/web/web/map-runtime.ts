@@ -106,6 +106,8 @@ export function createMapRuntime({ webgl2, post }: MapRuntimeHost): MapRuntime {
       | "mlnWebStopPump"
       | "mlnWebConfigureTileWorkers"
       | "mlnWebEnsureTileWorkers"
+      | "mlnWebIsDemosLoaded"
+      | "mlnWebEnsureDemosLoaded"
     > &
       CheckBindings
   > = webgl2 ? import("./pkg/webgl/mln_web.js") : import("./pkg/mln_web.js");
@@ -304,6 +306,8 @@ export function createMapRuntime({ webgl2, post }: MapRuntimeHost): MapRuntime {
       mlnWebStopPump,
       mlnWebConfigureTileWorkers,
       mlnWebEnsureTileWorkers,
+      mlnWebIsDemosLoaded,
+      mlnWebEnsureDemosLoaded,
     } = await bindings;
     const exports = (await init({ module_or_path: module })) as {
       memory?: WebAssembly.Memory;
@@ -845,6 +849,7 @@ export function createMapRuntime({ webgl2, post }: MapRuntimeHost): MapRuntime {
     requestFrame();
 
     let box: Box | null = null;
+    let demoSelectSeq = 0;
     const handle = (data: ToMap) => {
       handleMessage(data);
       requestFrame();
@@ -877,6 +882,7 @@ export function createMapRuntime({ webgl2, post }: MapRuntimeHost): MapRuntime {
             reportCanvasSize();
             break;
           case "style":
+            demoSelectSeq++;
             map.pick_style(data.style);
             syncApp();
             report(true);
@@ -931,10 +937,27 @@ export function createMapRuntime({ webgl2, post }: MapRuntimeHost): MapRuntime {
             }
             report(true);
             break;
-          case "appSelectDemo":
-            map.app_select_demo(data.id ?? undefined);
+          case "appSelectDemo": {
+            const seq = ++demoSelectSeq;
+            const id = data.id ?? undefined;
+            if (id !== undefined && !mlnWebIsDemosLoaded()) {
+              void mlnWebEnsureDemosLoaded().then(
+                () => {
+                  if (seq !== demoSelectSeq || stopped) return;
+                  guard(() => {
+                    map.app_select_demo(id);
+                    syncApp();
+                  });
+                  requestFrame();
+                },
+                (err: unknown) => fatal("demos chunk", err),
+              );
+              break;
+            }
+            map.app_select_demo(id);
             syncApp();
             break;
+          }
           case "appControl":
             map.app_edit(JSON.stringify(data.edit));
             syncApp();

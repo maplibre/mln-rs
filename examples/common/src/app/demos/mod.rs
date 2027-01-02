@@ -23,33 +23,72 @@ mod true_width;
 mod weather;
 mod world_flags;
 
-use crate::app::Entry;
+use crate::app::{Demo, DemoInfo};
 
-/// Returns every registered showcase in gallery display order.
+/// Returns every registered showcase's metadata in gallery display order
+/// without referencing any showcase's implementation vtable.
 #[must_use]
-pub(super) fn gallery() -> Vec<Entry> {
+pub(super) fn infos() -> Vec<DemoInfo> {
     vec![
-        Entry::of::<landmarks::Landmarks>(),
-        Entry::of::<sunlight::Sunlight>(),
-        Entry::of::<live_location::LiveLocation>(),
-        Entry::of::<global_atmosphere::GlobalAtmosphere>(),
-        Entry::of::<elevated_streets::ElevatedStreets>(),
-        Entry::of::<drone_flight::DroneFlight>(),
-        Entry::of::<aerial_video::AerialVideo>(),
-        Entry::of::<forecast::Forecast>(),
-        Entry::of::<weather::Weather>(),
-        Entry::of::<starfield::Starfield>(),
-        Entry::of::<image_effects::ImageEffects>(),
-        Entry::of::<data_driven::DataDriven>(),
-        Entry::of::<true_width::TrueWidth>(),
-        Entry::of::<street_names::StreetNames>(),
-        Entry::of::<highway_shields::HighwayShields>(),
-        Entry::of::<world_flags::WorldFlags>(),
-        Entry::of::<open_now::OpenNow>(),
-        Entry::of::<city_flights::CityFlights>(),
-        Entry::of::<roof_gallery::RoofGallery>(),
-        Entry::of::<heat_spread::HeatSpread>(),
+        landmarks::Landmarks::info(),
+        sunlight::Sunlight::info(),
+        live_location::LiveLocation::info(),
+        global_atmosphere::GlobalAtmosphere::info(),
+        elevated_streets::ElevatedStreets::info(),
+        drone_flight::DroneFlight::info(),
+        aerial_video::AerialVideo::info(),
+        forecast::Forecast::info(),
+        weather::Weather::info(),
+        starfield::Starfield::info(),
+        image_effects::ImageEffects::info(),
+        data_driven::DataDriven::info(),
+        true_width::TrueWidth::info(),
+        street_names::StreetNames::info(),
+        highway_shields::HighwayShields::info(),
+        world_flags::WorldFlags::info(),
+        open_now::OpenNow::info(),
+        city_flights::CityFlights::info(),
+        roof_gallery::RoofGallery::info(),
+        heat_spread::HeatSpread::info(),
     ]
+}
+
+/// Instantiates the showcase named `id`.
+pub(super) fn create(id: &str) -> Option<Box<dyn Demo>> {
+    #[cfg(all(target_family = "wasm", mln_wasm_split))]
+    {
+        crate::split::demos::create_demo(id)
+    }
+    #[cfg(not(all(target_family = "wasm", mln_wasm_split)))]
+    {
+        create_impl(id)
+    }
+}
+
+pub(crate) fn create_impl(id: &str) -> Option<Box<dyn Demo>> {
+    Some(match id {
+        "landmarks" => Box::new(landmarks::Landmarks::default()),
+        "sunlight" => Box::new(sunlight::Sunlight::default()),
+        "live-location" => Box::new(live_location::LiveLocation::default()),
+        "global-atmosphere" => Box::new(global_atmosphere::GlobalAtmosphere::default()),
+        "elevated-streets" => Box::new(elevated_streets::ElevatedStreets::default()),
+        "drone-flight" => Box::new(drone_flight::DroneFlight::default()),
+        "aerial-video" => Box::new(aerial_video::AerialVideo::default()),
+        "forecast" => Box::new(forecast::Forecast::default()),
+        "weather" => Box::new(weather::Weather::default()),
+        "starfield" => Box::new(starfield::Starfield::default()),
+        "image-effects" => Box::new(image_effects::ImageEffects::default()),
+        "data-driven" => Box::new(data_driven::DataDriven::default()),
+        "true-width" => Box::new(true_width::TrueWidth::default()),
+        "street-names" => Box::new(street_names::StreetNames::default()),
+        "highway-shields" => Box::new(highway_shields::HighwayShields::default()),
+        "world-flags" => Box::new(world_flags::WorldFlags::default()),
+        "open-now" => Box::new(open_now::OpenNow::default()),
+        "city-flights" => Box::new(city_flights::CityFlights::default()),
+        "roof-gallery" => Box::new(roof_gallery::RoofGallery::default()),
+        "heat-spread" => Box::new(heat_spread::HeatSpread::default()),
+        _ => return None,
+    })
 }
 
 #[cfg(test)]
@@ -79,15 +118,16 @@ mod tests {
             }
         }
 
-        for entry in gallery() {
+        for info in infos() {
             let mut ui = crate::app::Ui::describe(crate::app::LiveCamera::default());
-            (entry.create)().ui(&mut ui);
+            let mut demo = create(info.id).unwrap_or_else(|| panic!("create({}) returned None", info.id));
+            demo.ui(&mut ui);
             let mut ids = HashSet::default();
             let rows = ui.rows();
             let json = serde_json::to_string(&rows).unwrap();
             assert_eq!(serde_json::from_str::<Vec<crate::app::Control>>(&json).unwrap(), rows);
             for control in rows {
-                assert!(ids.insert(control.id.clone()), "{} duplicates {}", entry.info.id, control.id);
+                assert!(ids.insert(control.id.clone()), "{} duplicates {}", info.id, control.id);
                 for term in forbidden {
                     assert!(!control.label.contains(term), "jargon '{term}' in label: {}", control.label);
                 }

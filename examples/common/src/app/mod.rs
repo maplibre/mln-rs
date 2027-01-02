@@ -2,7 +2,7 @@
 //! edits to [`App`]. Each demo owns its controls, state and map behavior.
 
 mod camera;
-mod demos;
+pub(crate) mod demos;
 mod lod;
 mod overlays;
 mod schema;
@@ -83,7 +83,7 @@ struct SceneState {
 }
 
 /// Access to the map and host requests during one interaction.
-struct Scene<'a> {
+pub(crate) struct Scene<'a> {
     map: &'a mut Map,
     effects: &'a mut Vec<HostRequest>,
     state: &'a mut SceneState,
@@ -263,7 +263,7 @@ pub enum Base {
     Standalone,
 }
 
-trait Demo: Send {
+pub(crate) trait Demo: Send {
     fn info() -> DemoInfo
     where
         Self: Sized;
@@ -297,18 +297,7 @@ trait Demo: Send {
     }
 }
 
-struct Entry {
-    info: DemoInfo,
-    create: fn() -> Box<dyn Demo>,
-}
-
-impl Entry {
-    fn of<T: Demo + Default + 'static>() -> Self {
-        Self { info: T::info(), create: || Box::new(T::default()) }
-    }
-}
-
-static ENTRIES: std::sync::LazyLock<Vec<Entry>> = std::sync::LazyLock::new(demos::gallery);
+static INFOS: std::sync::LazyLock<Vec<DemoInfo>> = std::sync::LazyLock::new(demos::infos);
 
 struct Visit {
     info: DemoInfo,
@@ -427,7 +416,7 @@ impl App {
             }
         }
         Gallery {
-            showcases: ENTRIES.iter().map(|entry| entry.info).collect(),
+            showcases: INFOS.clone(),
             style_groups,
             instruments: vec![
                 (Instrument::Tools, "Tools"),
@@ -493,8 +482,9 @@ impl App {
     pub fn select_demo(&mut self, id: Option<&str>, map: &mut Map) -> Vec<HostRequest> {
         let next = match id {
             Some(id) => {
-                let Some(entry) = ENTRIES.iter().find(|e| e.info.id == id) else { return Vec::new() };
-                Some(Visit { info: entry.info, demo: (entry.create)() })
+                let Some(&info) = INFOS.iter().find(|info| info.id == id) else { return Vec::new() };
+                let Some(demo) = demos::create(id) else { return Vec::new() };
+                Some(Visit { info, demo })
             }
             None => None,
         };
