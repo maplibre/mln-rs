@@ -83,7 +83,7 @@ glam.workspace = true
 half = { workspace = true, optional = true }
 mln_engine.workspace = true
 mln_gfx.workspace = true
-mln_style = { package = "mln-rs-style", path = "../style", version = "=0.0.28", default-features = false }
+mln_style = { package = "mln-rs-style", path = "../style", version = "=0.0.29", default-features = false }
 mln_wire = { workspace = true, features = ["geo-types", "glam", "parking_lot"] }
 parking_lot.workspace = true
 smallvec.workspace = true
