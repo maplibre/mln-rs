@@ -1193,7 +1193,7 @@ async function showPluginSourceAndLayer() {
     );
     const errBuilder = view().getBigUint64(outHandle, true);
     try {
-      const badObjStatus = glue.loadWebPlugin(
+      const badObjStatus = await glue.loadWebPlugin(
         glue,
         wasm,
         errBuilder,
@@ -1211,7 +1211,7 @@ async function showPluginSourceAndLayer() {
       const emptyModule = await WebAssembly.compile(
         new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]),
       );
-      const missingExportsStatus = glue.loadWebPlugin(
+      const missingExportsStatus = await glue.loadWebPlugin(
         glue,
         wasm,
         errBuilder,
@@ -1342,7 +1342,7 @@ async function showPluginSourceAndLayer() {
     "plugin: mln_registry_builder_register_source_type",
   );
   check(
-    glue.loadWebPlugin(
+    await glue.loadWebPlugin(
       glue,
       wasm,
       builder,
@@ -1917,6 +1917,360 @@ async function showMltLazySplit() {
   }
 }
 
+/**
+ * Verifies lazy Wasm code-splitting for PMTiles, fill-extrusion (flat vs
+ * pitched roof), and heatmap chunks.
+ */
+async function showLazyFeatureSplits() {
+  const origin = new URL(self.location.href).origin;
+  const fetches = async () => (await fetch(`${origin}/__wasm_fetches`)).json();
+
+  const before = await fetches();
+  for (const chunk of [
+    "split_pmtiles.wasm",
+    "split_fill_extrusion.wasm",
+    "split_roof.wasm",
+    "split_heatmap.wasm",
+    "split_hillshade.wasm",
+    "split_color_relief.wasm",
+  ]) {
+    if (before.wasm.includes(chunk)) {
+      throw new Error(
+        `lazy-splits: ${chunk} fetched before any style used it (${before.wasm.join(", ")})`,
+      );
+    }
+  }
+
+  let checkPixels = () => false;
+  let seen = "no frame";
+  const session = startCanvasSession(map, {
+    label: "lazy-splits",
+    onFrame() {
+      const data = scratch.getImageData(0, 0, SIZE, SIZE).data;
+      if (checkPixels(data)) settled?.resolve();
+      const mid = ((SIZE >> 1) * SIZE + (SIZE >> 1)) * 4;
+      seen = `mid=${[data[mid], data[mid + 1], data[mid + 2]]}`;
+    },
+  });
+  check(await session.attached, "lazy-splits: the attach");
+
+  const setMapStyle = async (s, label) => {
+    const done = completion();
+    check(
+      wasm.mln_map_set_style(
+        map,
+        jsonText(JSON.stringify(s)),
+        done.pointer,
+        prepare(),
+      ),
+      `${label}: set_style`,
+    );
+    check(await done.done, `${label}: style`);
+  };
+
+  const runCase = async (name, s, pred, expectedChunks, forbiddenChunks) => {
+    session.setLabel(name);
+    checkPixels = pred;
+    seen = "no frame";
+    const outcome = new Promise(
+      (resolve, reject) => (settled = { resolve, reject }),
+    );
+    const timer = setTimeout(
+      () => settled.reject(new Error(`${name}: timed out (${seen})`)),
+      15000,
+    );
+    await setMapStyle(s, name);
+    session.demandFrame();
+    await outcome.finally(() => clearTimeout(timer));
+    const after = await fetches();
+    for (const chunk of expectedChunks) {
+      if (!after.wasm.includes(chunk)) {
+        throw new Error(
+          `${name}: expected ${chunk} to be fetched (${after.wasm.join(", ") || "none"})`,
+        );
+      }
+    }
+    for (const chunk of forbiddenChunks) {
+      if (after.wasm.includes(chunk)) {
+        throw new Error(
+          `${name}: did not expect ${chunk} to be fetched (${after.wasm.join(", ")})`,
+        );
+      }
+    }
+    log(name, "passed; wasm fetches:", after.wasm.join(", "));
+  };
+
+  const boxGeoJson = {
+    type: "FeatureCollection",
+    features: [
+      {
+        type: "Feature",
+        properties: {},
+        geometry: {
+          type: "Polygon",
+          coordinates: [
+            [
+              [-45, -45],
+              [45, -45],
+              [45, 45],
+              [-45, 45],
+              [-45, -45],
+            ],
+          ],
+        },
+      },
+    ],
+  };
+
+  try {
+    await runCase(
+      "pmtiles-lazy-split",
+      {
+        version: 8,
+        sources: {
+          pm: {
+            type: "raster",
+            url: `pmtiles://${origin}/pmtiles/geography-class-png.pmtiles`,
+            tileSize: 256,
+          },
+        },
+        layers: [
+          {
+            id: "bg",
+            type: "background",
+            paint: { "background-color": "#ff00ff" },
+          },
+          { id: "pm-layer", type: "raster", source: "pm" },
+        ],
+      },
+      (data) => {
+        let nonMagenta = 0;
+        for (let i = 0; i < data.length; i += 4) {
+          if (data[i] < 200 || data[i + 1] > 50 || data[i + 2] < 200)
+            nonMagenta++;
+        }
+        return nonMagenta > 500;
+      },
+      ["split_pmtiles.wasm"],
+      ["split_fill_extrusion.wasm", "split_roof.wasm", "split_heatmap.wasm"],
+    );
+
+    await runCase(
+      "fill-extrusion-flat-lazy-split",
+      {
+        version: 8,
+        sources: { box: { type: "geojson", data: boxGeoJson } },
+        layers: [
+          {
+            id: "bg",
+            type: "background",
+            paint: { "background-color": "#ff0000" },
+          },
+          {
+            id: "ext-flat",
+            type: "fill-extrusion",
+            source: "box",
+            paint: {
+              "fill-extrusion-color": "#00ff00",
+              "fill-extrusion-height": 500000,
+              "fill-extrusion-opacity": 1,
+            },
+          },
+        ],
+      },
+      (data) => {
+        let green = 0;
+        for (let i = 0; i < data.length; i += 4) {
+          if (data[i] < 40 && data[i + 1] > 140 && data[i + 2] < 40) green++;
+        }
+        return green > 200;
+      },
+      ["split_fill_extrusion.wasm"],
+      ["split_roof.wasm", "split_heatmap.wasm"],
+    );
+
+    await runCase(
+      "fill-extrusion-roof-lazy-split",
+      {
+        version: 8,
+        sources: { box: { type: "geojson", data: boxGeoJson } },
+        layers: [
+          {
+            id: "bg",
+            type: "background",
+            paint: { "background-color": "#ff0000" },
+          },
+          {
+            id: "ext-roof",
+            type: "fill-extrusion",
+            source: "box",
+            layout: { "fill-extrusion-roof-shape": "gabled" },
+            paint: {
+              "fill-extrusion-color": "#0000ff",
+              "fill-extrusion-height": 500000,
+              "fill-extrusion-roof-height": 200000,
+              "fill-extrusion-opacity": 1,
+            },
+          },
+        ],
+      },
+      (data) => {
+        let blue = 0;
+        for (let i = 0; i < data.length; i += 4) {
+          if (data[i] < 40 && data[i + 1] < 40 && data[i + 2] > 140) blue++;
+        }
+        return blue > 200;
+      },
+      ["split_fill_extrusion.wasm", "split_roof.wasm"],
+      ["split_heatmap.wasm"],
+    );
+
+    await runCase(
+      "heatmap-lazy-split",
+      {
+        version: 8,
+        sources: {
+          pts: {
+            type: "geojson",
+            data: { type: "Point", coordinates: [0, 0] },
+          },
+        },
+        layers: [
+          {
+            id: "bg",
+            type: "background",
+            paint: { "background-color": "#000000" },
+          },
+          {
+            id: "heat",
+            type: "heatmap",
+            source: "pts",
+            paint: {
+              "heatmap-radius": 40,
+              "heatmap-intensity": 2,
+              "heatmap-color": [
+                "interpolate",
+                ["linear"],
+                ["heatmap-density"],
+                0,
+                "rgba(0, 0, 0, 0)",
+                0.2,
+                "#ffff00",
+                1,
+                "#ffffff",
+              ],
+            },
+          },
+        ],
+      },
+      (data) => {
+        let warm = 0;
+        for (let i = 0; i < data.length; i += 4) {
+          if (data[i] > 150 && data[i + 1] > 150) warm++;
+        }
+        return warm > 100;
+      },
+      ["split_heatmap.wasm"],
+      ["split_hillshade.wasm", "split_color_relief.wasm"],
+    );
+
+    await runCase(
+      "hillshade-lazy-split",
+      {
+        version: 8,
+        sources: {
+          dem: {
+            type: "raster-dem",
+            encoding: "terrarium",
+            tiles: [`${origin}/tiles/dem.png`],
+            tileSize: 16,
+            minzoom: 0,
+            maxzoom: 0,
+          },
+        },
+        layers: [
+          {
+            id: "bg",
+            type: "background",
+            paint: { "background-color": "#ff00ff" },
+          },
+          {
+            id: "hs",
+            type: "hillshade",
+            source: "dem",
+            paint: {
+              "hillshade-shadow-color": "#000080",
+              "hillshade-highlight-color": "#ffff80",
+              "hillshade-exaggeration": 1,
+            },
+          },
+        ],
+      },
+      (data) => {
+        let shaded = 0;
+        for (let i = 0; i < data.length; i += 4) {
+          if (data[i] < 200 || data[i + 1] > 40 || data[i + 2] < 200) shaded++;
+        }
+        return shaded > 500;
+      },
+      ["split_hillshade.wasm"],
+      ["split_color_relief.wasm"],
+    );
+
+    await runCase(
+      "color-relief-lazy-split",
+      {
+        version: 8,
+        sources: {
+          dem: {
+            type: "raster-dem",
+            encoding: "terrarium",
+            tiles: [`${origin}/tiles/dem.png`],
+            tileSize: 16,
+            minzoom: 0,
+            maxzoom: 0,
+          },
+        },
+        layers: [
+          {
+            id: "bg",
+            type: "background",
+            paint: { "background-color": "#000000" },
+          },
+          {
+            id: "cr",
+            type: "color-relief",
+            source: "dem",
+            paint: {
+              "color-relief-color": [
+                "interpolate",
+                ["linear"],
+                ["elevation"],
+                0,
+                "#00ff00",
+                3000,
+                "#0000ff",
+              ],
+            },
+          },
+        ],
+      },
+      (data) => {
+        let colored = 0;
+        for (let i = 0; i < data.length; i += 4) {
+          if (data[i + 1] > 80 || data[i + 2] > 80) colored++;
+        }
+        return colored > 500;
+      },
+      ["split_color_relief.wasm"],
+      [],
+    );
+  } finally {
+    await session.detach();
+    await setMapStyle(style, "lazy-splits: restore");
+  }
+}
+
 try {
   await show("the first session", "detach");
   if (liveWorkers.size !== 0)
@@ -1937,8 +2291,34 @@ try {
   await show("after silent worker preemption", "preempt");
   await show("after closed MessagePorts", "closed-ports");
   await showFontFaces();
+  {
+    const origin = new URL(self.location.href).origin;
+    const beforePlugins = await (
+      await fetch(`${origin}/__wasm_fetches`)
+    ).json();
+    if (!beforePlugins.wasm.includes("split_geojson.wasm")) {
+      throw new Error(
+        `geojson-lazy-split: expected split_geojson.wasm to be fetched (${beforePlugins.wasm.join(", ") || "none"})`,
+      );
+    }
+    if (beforePlugins.wasm.includes("split_plugins.wasm")) {
+      throw new Error(
+        `plugins-lazy-split: split_plugins.wasm fetched before any plugin loaded (${beforePlugins.wasm.join(", ")})`,
+      );
+    }
+  }
   await showPluginSourceAndLayer();
+  {
+    const origin = new URL(self.location.href).origin;
+    const afterPlugins = await (await fetch(`${origin}/__wasm_fetches`)).json();
+    if (!afterPlugins.wasm.includes("split_plugins.wasm")) {
+      throw new Error(
+        `plugins-lazy-split: expected split_plugins.wasm to be fetched (${afterPlugins.wasm.join(", ") || "none"})`,
+      );
+    }
+  }
   await showMltLazySplit();
+  await showLazyFeatureSplits();
   if (liveWorkers.size !== 0)
     throw new Error(
       `tile workers leaked on exit (${liveWorkers.size} still live)`,
@@ -1946,7 +2326,7 @@ try {
   postMessage({
     ok: true,
     backend: params.get("backend"),
-    sessions: params.get("backend") === "gl" ? 12 : 8,
+    sessions: params.get("backend") === "gl" ? 13 : 9,
     frames,
     spawned,
   });

@@ -23,6 +23,7 @@ import { createServer } from "node:http";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
+import { deflateSync } from "node:zlib";
 
 const defaultChromium =
   process.platform === "darwin"
@@ -63,8 +64,62 @@ const mltFixtures = path.resolve(
   here,
   "../../../crates/core/engine/testdata/test/fixtures/map/issue12432",
 );
+const pmtilesFixtures = path.resolve(
+  here,
+  "../../../crates/core/engine/testdata/test/fixtures/storage/pmtiles",
+);
 const wasmFetches = [];
 const fontFetches = [];
+
+function makeDemPng() {
+  const width = 16;
+  const height = 16;
+  const raw = Buffer.alloc(height * (1 + width * 3));
+  for (let y = 0; y < height; y++) {
+    const row = y * (1 + width * 3);
+    raw[row] = 0;
+    for (let x = 0; x < width; x++) {
+      // Terrarium encoding: height = (R * 256 + G + B / 256) - 32768.
+      // Ramp from 0 m to 3000 m across x so hillshade has a clear slope and
+      // color-relief spans distinct elevation stops.
+      const v = Math.round((32768 + (x * 3000) / (width - 1)) * 256);
+      raw[row + 1 + x * 3] = (v >> 16) & 0xff;
+      raw[row + 2 + x * 3] = (v >> 8) & 0xff;
+      raw[row + 3 + x * 3] = v & 0xff;
+    }
+  }
+  const crcTable = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    crcTable[n] = c >>> 0;
+  }
+  const crc32 = (buf) => {
+    let c = 0xffffffff;
+    for (const byte of buf) c = crcTable[(c ^ byte) & 0xff] ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  };
+  const chunk = (type, data) => {
+    const head = Buffer.alloc(8);
+    head.writeUInt32BE(data.length, 0);
+    head.write(type, 4, 4, "ascii");
+    const crc = Buffer.alloc(4);
+    crc.writeUInt32BE(crc32(Buffer.concat([head.subarray(4), data])), 0);
+    return Buffer.concat([head, data, crc]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8; // bit depth
+  ihdr[9] = 2; // RGB
+  return Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    chunk("IHDR", ihdr),
+    chunk("IDAT", deflateSync(raw)),
+    chunk("IEND", Buffer.alloc(0)),
+  ]);
+}
+const demPng = makeDemPng();
 
 const types = {
   ".js": "text/javascript",
@@ -74,6 +129,7 @@ const types = {
   ".woff": "font/woff",
   ".woff2": "font/woff2",
   ".mlt": "application/vnd.maplibre-tile",
+  ".pmtiles": "application/octet-stream",
 };
 const server = createServer(async (request, response) => {
   const url = new URL(request.url, "http://localhost");
@@ -88,6 +144,11 @@ const server = createServer(async (request, response) => {
   if (url.pathname.startsWith("/fonts/")) {
     fontFetches.push(path.basename(url.pathname));
   }
+  if (url.pathname === "/tiles/dem.png") {
+    response.writeHead(200, { "content-type": "image/png" });
+    response.end(demPng);
+    return;
+  }
   const file =
     url.pathname === "/test-plugin.wasm"
       ? testPluginWasm
@@ -95,9 +156,11 @@ const server = createServer(async (request, response) => {
         ? path.join(fontFixtures, path.basename(url.pathname))
         : url.pathname.startsWith("/tiles/")
           ? path.join(mltFixtures, path.basename(url.pathname))
-          : url.pathname.startsWith("/pkg/")
-            ? path.join(pkg, url.pathname.slice("/pkg/".length))
-            : path.join(here, url.pathname.slice(1) || "index.html");
+          : url.pathname.startsWith("/pmtiles/")
+            ? path.join(pmtilesFixtures, path.basename(url.pathname))
+            : url.pathname.startsWith("/pkg/")
+              ? path.join(pkg, url.pathname.slice("/pkg/".length))
+              : path.join(here, url.pathname.slice(1) || "index.html");
   if (!file) {
     response.writeHead(404);
     response.end();
@@ -105,8 +168,29 @@ const server = createServer(async (request, response) => {
   }
   try {
     const body = await readFile(file);
+    const contentType = types[path.extname(file)] ?? "application/octet-stream";
+    const range = request.headers.range;
+    if (range) {
+      const match = /^bytes=(\d+)-(\d*)$/.exec(range);
+      if (match) {
+        const start = Number(match[1]);
+        const end = match[2]
+          ? Math.min(Number(match[2]), body.length - 1)
+          : body.length - 1;
+        const slice = body.subarray(start, end + 1);
+        response.writeHead(206, {
+          "content-type": contentType,
+          "content-length": slice.length,
+          "content-range": `bytes ${start}-${end}/${body.length}`,
+          "accept-ranges": "bytes",
+        });
+        response.end(slice);
+        return;
+      }
+    }
     response.writeHead(200, {
-      "content-type": types[path.extname(file)] ?? "application/octet-stream",
+      "content-type": contentType,
+      "accept-ranges": "bytes",
     });
     response.end(body);
   } catch {

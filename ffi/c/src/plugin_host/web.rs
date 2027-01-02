@@ -17,8 +17,6 @@ mod inner {
     static NEXT_INSTANCE_ID: AtomicU32 = AtomicU32::new(1);
 
     thread_local! {
-        #[expect(clippy::disallowed_types, reason = "thread-local !Send JS bridge handle on single-threaded wasm32")]
-        static BRIDGE: core::cell::RefCell<Option<JsValue>> = const { core::cell::RefCell::new(None) };
         /// The commits of the host calls whose replies the bridge is still
         /// writing into their plugins' memory, the latest last.
         #[expect(clippy::disallowed_types, reason = "thread-local pending commit stack on single-threaded wasm32")]
@@ -26,14 +24,8 @@ mod inner {
             const { core::cell::RefCell::new(Vec::new()) };
     }
 
-    pub(crate) fn set_bridge(bridge: JsValue) {
-        let next = (!bridge.is_null() && !bridge.is_undefined()).then_some(bridge);
-        let prev = BRIDGE.with(|cell| core::mem::replace(&mut *cell.borrow_mut(), next));
-        drop(prev);
-    }
-
     fn get_bridge() -> Result<JsValue, Error> {
-        BRIDGE.with(|cell| cell.borrow().clone()).ok_or_else(|| {
+        crate::web::plugin_bridge().ok_or_else(|| {
             Error::invalid_state("WebAssembly plugin bridge is not installed (call mlnWebSetPluginBridge first)")
         })
     }
@@ -262,5 +254,5 @@ mod inner {
 #[cfg(target_family = "wasm")]
 pub(crate) use inner::{
     WasmInstanceGuard, WasmOwnerTeardownGuard, allocate_instance_id, commit_plugin_host_call, ensure_bridge_installed,
-    handle_plugin_host_call, invoke, load_module, set_bridge,
+    handle_plugin_host_call, invoke, load_module,
 };

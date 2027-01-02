@@ -67,9 +67,10 @@ For the prebuilt `c-web` `.wasm` package:
   `mlnWebSetUpcallDispatcher`; plugin sources run on the map thread and need no
   tile worker setup.
 - `plugin_bridge.js` provides the two-memory bridge (`createPluginBridge` /
-  `loadWebPlugin`, installed via `mlnWebSetPluginBridge`) that instantiates each
-  `WebAssembly.Module` plugin in its own linear memory and routes host/guest RPC
-  calls across the boundary.
+  async `loadWebPlugin`, installed via `mlnWebSetPluginBridge`) that loads the
+  lazy plugin host chunk via `mlnWebEnsurePluginHost()` when needed,
+  instantiates each `WebAssembly.Module` plugin in its own linear memory, and
+  routes host/guest RPC calls across the boundary.
 - `tile_worker.js` automatically receives loaded `WebAssembly.Module` plugins
   and their config bytes from the runtime, instantiates them in each tile Web
   Worker, and builds the worker's `mln_registry` without requiring a custom

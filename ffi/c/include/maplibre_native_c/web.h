@@ -29,6 +29,10 @@
  * - `mlnWebSetShaperLoader(loader)` supplies an async function returning the
  *   initialized font-face shaper module bindings when a style declares font
  *   faces.
+ * - `mlnWebEnsurePluginHost()` returns a `Promise` that loads the lazy
+ *   WebAssembly plugin host split chunk in split builds before calling
+ *   `mln_registry_builder_load_plugin()` (`loadWebPlugin` awaits it
+ *   automatically). `mlnWebIsPluginHostLoaded()` reports whether it is loaded.
  *
  * In Firefox, a Web Worker draws each system font family in a fallback font
  * until the main thread has used it

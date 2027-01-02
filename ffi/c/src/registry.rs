@@ -326,7 +326,12 @@ pub(crate) unsafe extern "C" fn mln_registry_builder_load_plugin(
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
     export!(out_diagnostic, non_null(plugin), {
-        #[cfg(feature = "plugins")]
+        #[cfg(all(feature = "plugins", target_family = "wasm", mln_wasm_split))]
+        {
+            // SAFETY: non-null and the caller's contract.
+            unsafe { crate::plugin_host::split::load_plugin(builder, plugin) }
+        }
+        #[cfg(all(feature = "plugins", not(all(target_family = "wasm", mln_wasm_split))))]
         {
             // SAFETY: non-null and the caller's contract.
             unsafe { crate::plugin_host::loader::load_plugin(builder, plugin) }

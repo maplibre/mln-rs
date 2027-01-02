@@ -15,6 +15,8 @@ pub(crate) mod program;
 pub(crate) mod projection;
 pub(crate) mod query;
 pub(crate) mod resources;
+#[cfg(all(target_family = "wasm", mln_wasm_split))]
+pub(crate) mod split;
 mod sprite;
 pub(crate) mod web;
 

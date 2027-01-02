@@ -425,13 +425,10 @@ export function createPluginBridge(glue) {
 }
 
 /**
- * Loads a compiled `WebAssembly.Module` plugin into `builder` via
- * `mln_registry_builder_load_plugin` (`MLN_PLUGIN_MODULE_KIND_WEB_MODULE`).
- *
- * Returns the `mln_status` code and cleans up the temporary descriptor buffer
- * and `mln_web_object` handle before returning.
+ * Synchronously loads a compiled `WebAssembly.Module` plugin into `builder`
+ * once the plugin host chunk is already loaded (`mlnWebEnsurePluginHost()`).
  */
-export function loadWebPlugin(
+export function loadWebPluginSync(
   glue,
   wasm,
   builder,
@@ -499,4 +496,36 @@ export function loadWebPlugin(
   if (configPtr !== 0) wasm.mln_web_free(configPtr, config.byteLength, 1);
   wasm.mln_web_free(pluginPtr, MLN_PLUGIN_MODULE_SIZE, MLN_PLUGIN_MODULE_ALIGN);
   return status;
+}
+
+/**
+ * Loads a compiled `WebAssembly.Module` plugin into `builder` via
+ * `mln_registry_builder_load_plugin` (`MLN_PLUGIN_MODULE_KIND_WEB_MODULE`),
+ * awaiting the lazy plugin host chunk first when needed.
+ *
+ * Returns the `mln_status` code and cleans up the temporary descriptor buffer
+ * and `mln_web_object` handle before returning.
+ */
+export async function loadWebPlugin(
+  glue,
+  wasm,
+  builder,
+  wasmModule,
+  configBytes = null,
+  diagnosticPtr = 0,
+) {
+  if (
+    typeof glue.mlnWebEnsurePluginHost === "function" &&
+    !glue.mlnWebIsPluginHostLoaded?.()
+  ) {
+    await glue.mlnWebEnsurePluginHost();
+  }
+  return loadWebPluginSync(
+    glue,
+    wasm,
+    builder,
+    wasmModule,
+    configBytes,
+    diagnosticPtr,
+  );
 }

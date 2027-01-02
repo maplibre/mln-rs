@@ -15,7 +15,7 @@ import init, {
   mlnWebTileWorkerMessage,
 } from "./maplibre_native_c.js";
 import * as bindings from "./maplibre_native_c.js";
-import { createPluginBridge, loadWebPlugin } from "./plugin_bridge.js";
+import { createPluginBridge, loadWebPluginSync } from "./plugin_bridge.js";
 
 const DIAGNOSTIC_SIZE = 4 + 4096;
 const decoder = new TextDecoder();
@@ -23,6 +23,7 @@ const decoder = new TextDecoder();
 let ready = null;
 let wasmInstance = null;
 let dead = false;
+let draining = false;
 const pending = [];
 
 function fatal(error) {
@@ -110,7 +111,7 @@ function buildCustomRegistry(wasm, steps) {
       }
     } else if (step.kind === "plugin") {
       status =
-        loadWebPlugin(
+        loadWebPluginSync(
           bindings,
           wasm,
           builder,
@@ -164,13 +165,43 @@ function openSession(wasm, data) {
   wasm.mln_handle_dispose(built.registry, 0);
 }
 
-function handleMessage(data) {
-  if (dead) return;
-  if (Array.isArray(data) || data?.ping !== undefined) {
-    mlnWebTileWorkerMessage(data);
-  } else if (data?.session !== undefined) {
-    openSession(wasmInstance, data);
+function drainPending() {
+  if (draining || dead || wasmInstance === null) return;
+  draining = true;
+  while (!dead && pending.length > 0) {
+    const data = pending.shift();
+    if (Array.isArray(data) || data?.ping !== undefined) {
+      mlnWebTileWorkerMessage(data);
+    } else if (data?.session !== undefined) {
+      const needsPlugins =
+        Array.isArray(data.registrySteps) &&
+        data.registrySteps.some((step) => step.kind === "plugin") &&
+        typeof bindings.mlnWebEnsurePluginHost === "function" &&
+        !bindings.mlnWebIsPluginHostLoaded?.();
+      if (needsPlugins) {
+        bindings.mlnWebEnsurePluginHost().then(
+          () => {
+            if (dead) return;
+            openSession(wasmInstance, data);
+            draining = false;
+            drainPending();
+          },
+          (error) => {
+            if (dead) return;
+            postMessage({
+              session: data.session,
+              setupError: `tile worker failed to load plugin host: ${error}`,
+            });
+            draining = false;
+            drainPending();
+          },
+        );
+        return;
+      }
+      openSession(wasmInstance, data);
+    }
   }
+  draining = false;
 }
 
 onmessage = ({ data }) => {
@@ -178,11 +209,11 @@ onmessage = ({ data }) => {
     postMessage({ fatal: self.mlnPanic ?? "tile worker died" });
     return;
   }
+  pending.push(data);
   if (wasmInstance !== null) {
-    handleMessage(data);
+    drainPending();
     return;
   }
-  pending.push(data);
   if (ready === null && data?.module) {
     ready = init({ module_or_path: data.module })
       .then((wasm) => {
@@ -190,7 +221,7 @@ onmessage = ({ data }) => {
         mlnWebSetPanicHook();
         mlnWebSetPluginBridge(createPluginBridge(bindings));
         wasmInstance = wasm;
-        for (const queued of pending.splice(0)) handleMessage(queued);
+        drainPending();
       })
       .catch(fatal);
   }

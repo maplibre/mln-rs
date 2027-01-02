@@ -219,7 +219,69 @@ mod tile_worker {
 /// plugins (`maplibre_plugin_abi.h`).
 #[cfg(target_family = "wasm")]
 mod plugin_bridge {
+    #[cfg(feature = "plugins")]
+    use std::cell::Cell;
+
     use wasm_bindgen::prelude::*;
+
+    #[cfg(feature = "plugins")]
+    thread_local! {
+        static BRIDGE: Cell<Option<JsValue>> = const { Cell::new(None) };
+    }
+
+    #[cfg(feature = "plugins")]
+    pub(crate) fn bridge() -> Option<JsValue> {
+        BRIDGE.with(|cell| {
+            let value = cell.take();
+            cell.set(value.clone());
+            value
+        })
+    }
+
+    /// Returns whether the WebAssembly plugin host is ready to load plugins in
+    /// this instance. Always `true` on non-split builds with the `plugins`
+    /// feature enabled.
+    #[expect(unreachable_pub, reason = "wasm-bindgen exports only `pub` functions")]
+    #[wasm_bindgen(js_name = mlnWebIsPluginHostLoaded)]
+    #[must_use]
+    pub fn is_plugin_host_loaded() -> bool {
+        #[cfg(all(feature = "plugins", mln_wasm_split))]
+        {
+            crate::plugin_host::split::is_loaded()
+        }
+        #[cfg(not(all(feature = "plugins", mln_wasm_split)))]
+        {
+            cfg!(feature = "plugins")
+        }
+    }
+
+    /// Ensures the lazy WebAssembly plugin host chunk is loaded in this
+    /// instance before calling `mln_registry_builder_load_plugin`. Resolves
+    /// immediately on non-split builds or once already loaded.
+    #[expect(unreachable_pub, reason = "wasm-bindgen exports only `pub` functions")]
+    #[wasm_bindgen(js_name = mlnWebEnsurePluginHost)]
+    pub fn ensure_plugin_host() -> js_sys::Promise {
+        #[cfg(all(feature = "plugins", mln_wasm_split))]
+        {
+            if crate::plugin_host::split::is_loaded() {
+                return js_sys::Promise::resolve(&JsValue::UNDEFINED);
+            }
+            js_sys::Promise::new(&mut |resolve, reject| {
+                crate::plugin_host::split::ensure_loaded(Box::new(move |ok| {
+                    if ok {
+                        let _ = resolve.call0(&JsValue::UNDEFINED);
+                    } else {
+                        let err = js_sys::Error::new("failed to load WebAssembly plugin host chunk");
+                        let _ = reject.call1(&JsValue::UNDEFINED, &err.into());
+                    }
+                }));
+            })
+        }
+        #[cfg(not(all(feature = "plugins", mln_wasm_split)))]
+        {
+            js_sys::Promise::resolve(&JsValue::UNDEFINED)
+        }
+    }
 
     /// Registers the JavaScript bridge object providing
     /// `loadModule(instanceId, wasmModule, abiVersion, config)`,
@@ -233,7 +295,13 @@ mod plugin_bridge {
     #[wasm_bindgen(js_name = mlnWebSetPluginBridge)]
     pub fn set_plugin_bridge(bridge: JsValue) {
         #[cfg(feature = "plugins")]
-        crate::plugin_host::web::set_bridge(bridge);
+        {
+            let next = (!bridge.is_null() && !bridge.is_undefined()).then_some(bridge);
+            BRIDGE.with(|cell| {
+                let prev = cell.replace(next);
+                drop(prev);
+            });
+        }
         #[cfg(not(feature = "plugins"))]
         let _ = bridge;
     }
@@ -247,7 +315,11 @@ mod plugin_bridge {
     #[wasm_bindgen(js_name = mlnWebPluginHostCall)]
     #[must_use]
     pub fn plugin_host_call(opcode: u32, handle: u64, req: &[u8], payload: &[u8]) -> JsValue {
-        #[cfg(feature = "plugins")]
+        #[cfg(all(feature = "plugins", mln_wasm_split))]
+        {
+            crate::plugin_host::split::handle_plugin_host_call(opcode, handle, req, payload)
+        }
+        #[cfg(all(feature = "plugins", not(mln_wasm_split)))]
         {
             crate::plugin_host::web::handle_plugin_host_call(opcode, handle, req, payload)
         }
@@ -269,7 +341,11 @@ mod plugin_bridge {
     #[wasm_bindgen(js_name = mlnWebPluginHostCommit)]
     #[must_use]
     pub fn plugin_host_commit(commit: bool) -> JsValue {
-        #[cfg(feature = "plugins")]
+        #[cfg(all(feature = "plugins", mln_wasm_split))]
+        {
+            crate::plugin_host::split::commit_plugin_host_call(commit)
+        }
+        #[cfg(all(feature = "plugins", not(mln_wasm_split)))]
         {
             crate::plugin_host::web::commit_plugin_host_call(commit)
         }
@@ -300,6 +376,8 @@ mod plugin_bridge {
 use core::ffi::c_void;
 use std::alloc::Layout;
 
+#[cfg(all(target_family = "wasm", feature = "plugins"))]
+pub(crate) use plugin_bridge::bridge as plugin_bridge;
 #[cfg(target_family = "wasm")]
 pub(crate) use upcalls::dispatch;
 
