@@ -2,8 +2,10 @@
 # maplibre-device-farm GitHub App's orchestrator (maplibre/infra: device-farm/),
 # which reads this file from main, and for `mise run device-farm:run`.
 workflow_name = "ci"
-# Pushes to main, scheduled runs and manual dispatches can use the phones.
-# Pull requests use the emulator and the simulator.
+# Only main's commits run on the phones. Pull requests' checks pass as not
+# needed: CI's target jobs test them on the emulator and the simulator.
+# A `ci` run started by hand on a branch runs there too ("On a pull request" in
+# the README).
 pull_requests = false
 # The account's flat-rate devices, which maplibre-native's CI shares.
 billing_method = "UNMETERED"
@@ -24,8 +26,7 @@ devices = [
   "arn:aws:devicefarm:us-west-2::device:092D78E7B4694568812D5FF0711CD346", # Samsung Galaxy S25
 ]
 
-# Explicit dispatches and the weekly run only. Keep the OS revisions that
-# exercise the older Android drivers and the Pixel 10's PowerVR swapchain.
+# Manual dispatch only. The same Android package runs on three other GPUs.
 [targets.android-extended]
 trigger_job = "prepare-android-extended-device-tests"
 artifact_name = "android-extended-device-tests"

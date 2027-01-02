@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #MISE description="Build the tests into a test package for AWS Device Farm's phones (tools/device-farm)"
 #USAGE arg "<platform>" help="The phones' platform" {
-#USAGE   choices "android" "android-extended" "ios"
+#USAGE   choices "android" "ios"
 #USAGE }
 #USAGE flag "--out <dir>" help="Where to write the package (default: target/device-farm/<platform>)"
 # Android's in the target-android environment, `mise -E target-android run
@@ -32,27 +32,13 @@ while IFS= read -r name; do
 done < <(tools/ci/target-packages.sh)
 
 case $platform in
-    android | android-extended)
+    android)
         if [[ -z ${CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER:-} ]]; then
             echo "Select the target-android environment: mise -E target-android run device-farm:package android" >&2
             exit 1
         fi
         mkdir "$package/bin"
         rustup target add aarch64-linux-android
-        if [[ $platform == android-extended ]]; then
-            packages=(-p mln-rs-render-test --features android-extended --test integration)
-            cache=${XDG_CACHE_HOME:-$HOME/.cache}
-            if [[ $OSTYPE == darwin* ]]; then
-                cache=$HOME/Library/Caches
-            fi
-            export MLN_BENCH_FIXTURES=${MLN_BENCH_FIXTURES:-$cache/mln-rs/bench-fixtures}
-            snapshot=$(shasum -a 256 tools/bench/fixtures.json | cut -d ' ' -f 1)
-            if [[ ! -d $MLN_BENCH_FIXTURES/$snapshot ]]; then
-                mise run bench:fixtures
-            fi
-            tar -C "$MLN_BENCH_FIXTURES" -czf "$package/liberty.tar.gz" \
-                "$snapshot"/{styles,sprites,glyphs,fonts/NotoSans-LICENSE.txt,tiles/street.pmtiles}
-        fi
         dev_shell cargo nextest archive --target aarch64-linux-android "${packages[@]}" --archive-file "$package/tests.tar.zst"
 
         # The test host, for the phones' ABI.

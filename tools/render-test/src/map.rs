@@ -49,11 +49,6 @@ pub fn harness_device() -> Result<Device, Error> {
 /// The maps of `registry`'s layer and source types, sharing one
 /// [`harness_device`] across tests and replacing it if lost.
 pub fn factory(registry: Arc<Registry>) -> MapFactory {
-    factory_with_device(registry, harness_device)
-}
-
-/// Like [`factory`], with the backend selected by the caller.
-pub fn factory_with_device(registry: Arc<Registry>, create: fn() -> Result<Device, Error>) -> MapFactory {
     // The asset file source reads the tests' files on these threads.
     let pool = Pool::new(4);
     let cached: Arc<parking_lot::Mutex<Option<Device>>> = Arc::default();
@@ -69,7 +64,7 @@ pub fn factory_with_device(registry: Arc<Registry>, create: fn() -> Result<Devic
             device
         } else {
             watchdog::doing(Some("while creating the graphics device"));
-            let created = create();
+            let created = harness_device();
             watchdog::check_deadline();
             let created = created.map_err(Error::into_message)?;
             *cached.lock() = Some(created.clone());

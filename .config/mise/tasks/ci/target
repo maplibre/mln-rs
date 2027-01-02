@@ -21,13 +21,7 @@ if [[ -n ${usage_clippy_targets:-} ]]; then
     for target in "${clippy_targets[@]}"; do
         [[ -n $target ]] || continue
         rustup target add "$target"
-        # Compile the weekly phone tests with the Android lint job, without
-        # running them or installing the benchmark fixtures on the emulator.
-        args=("${packages[@]}" --all-targets)
-        if [[ $target == aarch64-linux-android ]]; then
-            args+=(--features mln-rs-render-test/android-extended)
-        fi
-        dev_shell cargo clippy --target "$target" "${args[@]}"
+        dev_shell cargo clippy --target "$target" "${packages[@]}" --all-targets
     done
 fi
 

@@ -40,10 +40,6 @@ other targets build: all of mln-rs-mtl (Apple platforms), mln-rs-d3d12
 `cfg` for another platform. It doesn't catch every break either. For a break it
 misses, set the version by hand (below).
 
-If the release candidate hasn't run on the
-[extended Android fleet](tools/device-farm/README.md#extended-android-fleet),
-you can request a run on the release branch before merging.
-
 To release, merge the pull request. The release workflow then publishes the
 packages, tags the commit `v<version>` and creates a GitHub release with the
 version's part of `CHANGELOG.md`. crates.io never replaces a published version.
