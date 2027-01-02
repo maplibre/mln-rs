@@ -363,6 +363,9 @@ check(
 
 const demand = alloc(16);
 view().setUint32(demand, 16, true);
+const forcedDemand = alloc(16);
+view().setUint32(forcedDemand, 16, true);
+view().setUint32(forcedDemand + 4, 1, true); // MLN_FRAME_DEMAND_FORCE
 const scratch = new OffscreenCanvas(SIZE, SIZE).getContext("2d", {
   willReadFrequently: true,
 });
@@ -906,11 +909,11 @@ async function showBorrowedWebGl() {
   );
   outcome.finally(() => clearTimeout(timer)).catch(() => {});
 
-  const demandFrame = () => {
+  const demandFrame = (options = demand) => {
     if (!released && !detaching) {
       dirtyHostState();
       check(
-        wasm.mln_map_demand_frame(map, demand, prepare()),
+        wasm.mln_map_demand_frame(map, options, prepare()),
         "borrowed WebGL: demand",
       );
     }
@@ -1077,7 +1080,9 @@ async function showBorrowedWebGl() {
               activeRing = nextRing;
               swapping = false;
               replaced = true;
-              demandFrame();
+              // The map may have drawn into the new ring before this ran,
+              // and then has nothing new to draw.
+              demandFrame(forcedDemand);
             })
             .catch((error) => settled.reject(error));
         } else if (replaced && colorTexture === activeRing.colors[slot]) {
@@ -1088,7 +1093,11 @@ async function showBorrowedWebGl() {
     true,
   );
   view().setUint32(attach + 40, wake, true);
-  view().setUint32(attach + 44, callback(demandFrame), true);
+  view().setUint32(
+    attach + 44,
+    callback(() => demandFrame()),
+    true,
+  );
   if (driver === "caller") {
     let queued = false;
     view().setUint32(attach + 64, wake, true);

@@ -14,9 +14,9 @@
 # - demo-webgl: the browser demo with WebGL2, for browsers without WebGPU;
 # - demo-shaper: the demo's shared font-face shaper.
 #
-# All browser builds enable wasm's 128-bit SIMD (`simd128`): `OffscreenCanvas`
-# already requires Safari 16.4+, Chromium, or Firefox, all of which support
-# `simd128`, shrinking the modules and offsetting `hot_crates`'s size cost.
+# All browser builds enable wasm's 128-bit SIMD (`simd128`), which is in
+# Baseline 2023 (docs/browser-support.md), shrinking the modules and offsetting
+# `hot_crates`'s size cost.
 # Release builds optimize std for size, strip caller location metadata
 # (`-Z location-detail=none`), parallelize rustc's frontend
 # (`--jobs-frontend=4`), mark large mostly-unused dependencies with
@@ -46,7 +46,8 @@
 # the functions of a type or module side by side, where a compressor finds
 # what they share. WEB_OPT_FLAGS explains the other flags that are there for
 # the compressor. The flags go to wasm-opt: `--strip-debug` to ship, or `-g`
-# to keep the function names.
+# to keep the function names. In every profile it fails on a module that uses
+# more of WebAssembly than `WEB_BASELINE_FEATURES`.
 
 web_build() {
     local checkout="$1" target="$2" profile="$3" build="$4"
@@ -94,10 +95,10 @@ web_build() {
     # With --target, RUSTFLAGS reach only the wasm32 code, not build scripts
     # and proc macros.
     local -x RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }-C target-feature=+simd128"
+    # Fail before the build, not after it.
+    command -v wasm-opt > /dev/null ||
+        { echo "error: wasm-opt not found: put binaryen's wasm-opt on the PATH (examples/web/README.md)" >&2; return 1; }
     if [[ "$profile" == release ]]; then
-        # Fail before the build, not after it.
-        command -v wasm-opt > /dev/null ||
-            { echo "error: wasm-opt not found: put binaryen's wasm-opt on the PATH (examples/web/README.md)" >&2; return 1; }
         # Only nightly can rebuild std with its smaller implementations.
         cargo+=("+$MLN_NIGHTLY")
         config+=("-Zbuild-std=std,panic_abort" -Zbuild-std-features=optimize_for_size -Zprofile-hint-mostly-unused)
@@ -154,6 +155,38 @@ WEB_OPT_FLAGS=(
     --strip-producers
 )
 
+# The WebAssembly features of Baseline 2023 (docs/browser-support.md) that the
+# modules use. A new Rust, wasm-bindgen or binaryen can start to use others.
+WEB_BASELINE_FEATURES=(
+    --mvp-features
+    --enable-bulk-memory
+    --enable-bulk-memory-opt
+    --enable-multivalue
+    --enable-mutable-globals
+    --enable-nontrapping-float-to-int
+    --enable-reference-types
+    --enable-sign-ext
+    --enable-simd
+)
+
+# `web_check_baseline <module>` fails if the module needs a feature outside
+# `WEB_BASELINE_FEATURES`. wasm-opt also enables the features that a module's
+# target_features section names, so it validates a copy without the section.
+web_check_baseline() {
+    local output stripped failed=false
+    stripped="$(mktemp)"
+    output="$({
+        wasm-opt "${WEB_BASELINE_FEATURES[@]}" --strip-target-features -g "$1" -o "$stripped" &&
+            wasm-opt "${WEB_BASELINE_FEATURES[@]}" "$stripped" -o /dev/null
+    } 2>&1)" || failed=true
+    rm -f "$stripped"
+    if [[ "$failed" == true ]]; then
+        echo "error: $1 needs WebAssembly features that aren't in Baseline 2023 (docs/browser-support.md):" >&2
+        head -n 20 <<< "$output" >&2
+        return 1
+    fi
+}
+
 web_opt() {
     local input="$1" output="$2"
     shift 2
@@ -197,4 +230,5 @@ web_bind() {
             web_opt "$out/${crate}_bg.wasm" "$out/${crate}_bg.wasm" --strip-target-features "$@"
         fi
     fi
+    web_check_baseline "$out/${crate}_bg.wasm"
 }

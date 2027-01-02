@@ -24,6 +24,10 @@ local workspaceSteps = new Mapping<String, Step> {
     check = "mise run clippy"
     fix = "mise run clippy --fix --allow-dirty --allow-staged"
   }
+  ["baseline"] {
+    glob = List("crates/**/*.js", "ffi/c/web-package/*.js", "examples/web/baseline.eslint.config.mjs", "examples/web/pnpm-lock.yaml")
+    check = "mise run check:baseline"
+  }
   ["licenses"] {
     glob = List("**/Cargo.toml", "Cargo.lock", ".cargo/deny.toml")
     check = "mise run licenses"

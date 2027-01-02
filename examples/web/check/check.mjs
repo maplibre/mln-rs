@@ -39,6 +39,7 @@
 //                        (Firefox)
 //   --executable <path>  the browser's executable, instead of Playwright's or
 //                        the channel's
+//   --baseline           the browser from Baseline 2023 (baseline.mjs)
 //   --gpu                Chromium draws on the machine's GPU, not SwiftShader
 //
 // Chromium's WebGPU adapter is SwiftShader, which it bundles, so the
@@ -101,6 +102,7 @@ const { values: options } = parseArgs({
     browser: { type: "string", default: "chromium" },
     channel: { type: "string" },
     executable: { type: "string" },
+    baseline: { type: "boolean", default: false },
     gpu: { type: "boolean", default: false },
   },
 });
@@ -134,6 +136,7 @@ const browser = await launch({
   channel: options.channel,
   executable: options.executable,
   onGpu: options.gpu,
+  baseline: options.baseline,
 });
 const context = { browser, server, workers, backend: options.backend };
 let failures = [];
@@ -151,9 +154,15 @@ try {
     throw new Error(`the page's WebGPU adapter is ${gpu}, not SwiftShader`);
 
   failures = await compare();
-  const gpuCheck = await checkGpu(context, views[0]);
-  console.log(`a check of the map's GPU: ${gpuCheck ?? "passed"}`);
-  if (gpuCheck) failures.push(`a check of the map's GPU: ${gpuCheck}`);
+  if (options.baseline && options.browser === "webkit") {
+    console.log(
+      "a check of the map's GPU: skipped, it needs WebGL2 on an OffscreenCanvas (baseline.mjs)",
+    );
+  } else {
+    const gpuCheck = await checkGpu(context, views[0]);
+    console.log(`a check of the map's GPU: ${gpuCheck ?? "passed"}`);
+    if (gpuCheck) failures.push(`a check of the map's GPU: ${gpuCheck}`);
+  }
   for (const [where, instance] of [
     ["map", "the map's instance"],
     ["tile", "a tile worker's instance"],

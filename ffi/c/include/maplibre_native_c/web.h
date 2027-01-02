@@ -3,9 +3,10 @@
  * JavaScript objects, linear memory, and browser module hooks.
  *
  * In a browser, each WebAssembly instance runs on one thread with its own
- * memory, and requires `OffscreenCanvas` (Safari 16.4+, Chromium, Firefox) for
- * image decoding and local glyph rasterization. Beside the functions below, the
- * module's JavaScript bindings export hooks for tile workers and font shaping:
+ * memory. The modules run in the browsers of Baseline 2023
+ * (https://web.dev/baseline), and those without WebGPU need the WebGL2 module.
+ * Beside the functions below, the module's JavaScript bindings export hooks for
+ * tile workers and font shaping:
  *
  * - `mlnWebConfigureTileWorkers(count, spawn, dataCacheBytes)` sets how tile
  *   workers start before creating the first runtime. Each worker is created by

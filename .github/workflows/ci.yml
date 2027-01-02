@@ -571,7 +571,9 @@ jobs:
   # (lavapipe). Twice: the module that draws with WebGPU, and the one that
   # draws with WebGL2 for browsers without it. Then the C library's browser
   # packages. The Chromium is Playwright's build, pinned, and runs them all on
-  # the SwiftShader it bundles.
+  # the SwiftShader it bundles. What draws with WebGL2 also runs in the Chromium
+  # and Firefox of Baseline 2023 (docs/browser-support.md), and in its WebKit in
+  # `web-baseline`.
   web:
     name: web
     needs: [plan, spirv]
@@ -585,12 +587,18 @@ jobs:
 
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.cache/ms-playwright
-          key: playwright-${{ hashFiles('examples/web/pnpm-lock.yaml') }}
+          path: |
+            ~/.cache/ms-playwright
+            ~/.cache/mln-rs/baseline-browsers
+          key:
+            playwright-${{ hashFiles('examples/web/pnpm-lock.yaml',
+            'examples/web/check/baseline.mjs') }}
 
       - uses: $/.github/actions/setup-ci-deps
         with:
           lavapipe: "true"
+          # For Firefox's WebGL.
+          lavapipe-egl: "true"
           rust-cache-shared-key: web
           save-rust-cache: ${{ github.ref == 'refs/heads/main' }}
           spirv-artifact: "true"
@@ -611,6 +619,32 @@ jobs:
         run:
           node examples/web/check/check.mjs --backend webgl2 --out
           "$RUNNER_TEMP/web-check-webgl2"
+
+      # The libraries that the runner lacks, and the display that Firefox needs
+      # for WebGL.
+      - name: Install the system packages of Baseline 2023's Firefox
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libdbus-glib-1-2 libxtst6 xauth xvfb
+
+      - name: Check the WebGL2 module in Baseline 2023's Chromium
+        run:
+          node examples/web/check/check.mjs --backend webgl2 --baseline --out
+          "$RUNNER_TEMP/web-check-baseline-chromium"
+
+      - name: Check the WebGL2 module in Baseline 2023's Firefox
+        run:
+          xvfb-run -a node examples/web/check/check.mjs --backend webgl2
+          --baseline --browser firefox --out
+          "$RUNNER_TEMP/web-check-baseline-firefox"
+
+      - name: Upload the checked build for web-baseline
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: web-check-dist
+          path: examples/web/dist
+          retention-days: 1
+          if-no-files-found: error
 
       # Rebuild the shipping demo without `gpu-check` so size snapshots,
       # typechecking, and Cloudflare Pages use the default release bundle.
@@ -637,6 +671,17 @@ jobs:
         run:
           mise run c-web:check --profile release webgpu && mise run c-web:check
           gl
+
+      # The package and the plugin are the ones the step above made.
+      - name: Check the C library's WebGL2 package in Baseline 2023's browsers
+        run: |
+          check=(
+            node ffi/c/web-check/check.mjs target/c-web/gl gl
+            target/wasm32-unknown-unknown/dev-opt/examples/dynamic_test_plugin.wasm
+            --baseline
+          )
+          "${check[@]}" --browser chromium
+          xvfb-run -a "${check[@]}" --browser firefox
 
       - name: Measure WASM binary sizes
         if: >-
@@ -690,6 +735,8 @@ jobs:
           path: |
             ${{ runner.temp }}/web-check
             ${{ runner.temp }}/web-check-webgl2
+            ${{ runner.temp }}/web-check-baseline-chromium
+            ${{ runner.temp }}/web-check-baseline-firefox
           if-no-files-found: ignore
 
       - name: Upload the browser demo build
@@ -702,6 +749,54 @@ jobs:
           path: examples/web/dist
           retention-days: 1
           if-no-files-found: error
+
+  # The build that `web` checked, with WebGL2 in the WebKit of Baseline 2023,
+  # the nearest to that year's Safari. It needs macOS: Playwright's old WebKit
+  # for Linux has no OffscreenCanvas (examples/web/check/baseline.mjs).
+  web-baseline:
+    name: web-baseline
+    needs: [plan, web]
+    if:
+      ${{ github.event.pull_request.state != 'closed' &&
+      contains(fromJSON(needs.plan.outputs.jobs), 'web-baseline') }}
+    runs-on: blacksmith-6vcpu-macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: $/.github/actions/checkout
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/mln-rs/baseline-browsers
+          key:
+            baseline-browsers-${{ runner.os }}-${{
+            hashFiles('examples/web/check/baseline.mjs') }}
+
+      - uses: $/.github/actions/setup-ci-deps
+        with:
+          save-rust-cache: ${{ github.ref == 'refs/heads/main' }}
+          spirv-artifact: "true"
+
+      - name: Download the browser demo
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: web-check-dist
+          path: examples/web/dist
+
+      - name: Build the native runner
+        run: mise exec -- cargo build -p mln-rs-render-test --bin render-test
+
+      - name: Check the WebGL2 module in Baseline 2023's WebKit
+        run:
+          node examples/web/check/check.mjs --backend webgl2 --baseline
+          --browser webkit --out "$RUNNER_TEMP/web-check"
+
+      - name: Upload the frames and diffs
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: web-baseline-check
+          path: ${{ runner.temp }}/web-check
+          if-no-files-found: ignore
 
   # Builds the browser demo for `web-preview` when the plan leaves out `web`,
   # which otherwise builds it, so that every pull request gets a preview.
@@ -978,6 +1073,7 @@ jobs:
         target,
         prepare-device-tests,
         web,
+        web-baseline,
         web-build,
         web-preview,
         bench,

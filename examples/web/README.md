@@ -2,8 +2,8 @@
 
 A demo page that runs mln-rs compiled to `wasm32-unknown-unknown`, with Web
 Workers in place of threads. The build uses no atomics or shared memory, so it
-needs no COOP/COEP headers. Browsers need `OffscreenCanvas` (Safari 16.4+,
-Chromium, Firefox).
+needs no COOP/COEP headers. It runs in the browsers of
+[Baseline 2023](../../docs/browser-support.md).
 
 ## Build and run
 
@@ -192,6 +192,12 @@ WebGPU, then crashes it again and fails unless the page loads again with WebGL2.
 `moz-firefox` in an installed browser, with `--executable` where Playwright
 doesn't find it. Those draw on the machine's GPU, as Chromium does with `--gpu`.
 Where the browser has no WebGPU, use `--backend webgl2`.
+
+`--baseline --backend webgl2` runs the check in a browser from 2023, which it
+downloads the first time (check/baseline.mjs): Chromium or Firefox on x64 Linux,
+where Firefox needs an X display (`xvfb-run`), and WebKit or Firefox on Apple
+silicon. That Firefox plays no video on current versions of macOS, so the check
+of a video source fails there.
 
 Before the first run, install the Chromium that the lockfile's playwright-core
 pins, and on Linux keep lavapipe installed for the native runner, or point
