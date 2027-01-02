@@ -59,6 +59,10 @@ const fontFixtures = path.resolve(
   here,
   "../../../crates/core/engine/tests/fixtures",
 );
+const mltFixtures = path.resolve(
+  here,
+  "../../../crates/core/engine/testdata/test/fixtures/map/issue12432",
+);
 const wasmFetches = [];
 const fontFetches = [];
 
@@ -69,6 +73,7 @@ const types = {
   ".ttf": "font/ttf",
   ".woff": "font/woff",
   ".woff2": "font/woff2",
+  ".mlt": "application/vnd.maplibre-tile",
 };
 const server = createServer(async (request, response) => {
   const url = new URL(request.url, "http://localhost");
@@ -77,7 +82,7 @@ const server = createServer(async (request, response) => {
     response.end(JSON.stringify({ wasm: wasmFetches, fonts: fontFetches }));
     return;
   }
-  if (/^\/pkg\/mln_web_.*\.wasm$/.test(url.pathname)) {
+  if (/^\/pkg\/(?:mln_web_|split_|chunk_).*\.wasm$/.test(url.pathname)) {
     wasmFetches.push(path.basename(url.pathname));
   }
   if (url.pathname.startsWith("/fonts/")) {
@@ -88,9 +93,11 @@ const server = createServer(async (request, response) => {
       ? testPluginWasm
       : url.pathname.startsWith("/fonts/")
         ? path.join(fontFixtures, path.basename(url.pathname))
-        : url.pathname.startsWith("/pkg/")
-          ? path.join(pkg, url.pathname.slice("/pkg/".length))
-          : path.join(here, url.pathname.slice(1) || "index.html");
+        : url.pathname.startsWith("/tiles/")
+          ? path.join(mltFixtures, path.basename(url.pathname))
+          : url.pathname.startsWith("/pkg/")
+            ? path.join(pkg, url.pathname.slice("/pkg/".length))
+            : path.join(here, url.pathname.slice(1) || "index.html");
   if (!file) {
     response.writeHead(404);
     response.end();

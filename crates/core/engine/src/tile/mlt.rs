@@ -25,6 +25,59 @@ use mlt_core::{GeometryType, GeometryValues, ParsedLayer01, ParsedProperty};
 use crate::tile::TileError;
 use crate::tile::tile_data::FeatureGroups;
 
+/// Whether the MLT decoder is ready to decode tiles on this thread.
+///
+/// Always `true` except on split browser Wasm builds before `split_mlt.wasm`
+/// has finished loading.
+#[must_use]
+pub(crate) fn is_decoder_loaded() -> bool {
+    #[cfg(all(target_family = "wasm", mln_wasm_split))]
+    {
+        crate::web::split::mlt::is_loaded()
+    }
+    #[cfg(not(all(target_family = "wasm", mln_wasm_split)))]
+    {
+        true
+    }
+}
+
+/// Starts loading the lazy MLT decoder chunk in the background on split browser
+/// Wasm builds; no-op elsewhere.
+pub(super) fn preload_decoder() {
+    #[cfg(all(target_family = "wasm", mln_wasm_split))]
+    crate::web::split::mlt::preload();
+}
+
+/// Runs `done(true)` once the MLT decoder is loaded, or `done(false)` if
+/// fetching the lazy split chunk failed. Calls `done(true)` immediately on
+/// non-split builds.
+pub(crate) fn ensure_decoder_loaded(done: impl FnOnce(bool) + 'static) {
+    #[cfg(all(target_family = "wasm", mln_wasm_split))]
+    crate::web::split::mlt::ensure_loaded(Box::new(done));
+    #[cfg(not(all(target_family = "wasm", mln_wasm_split)))]
+    done(true);
+}
+
+#[cfg(all(target_family = "wasm", mln_wasm_split))]
+trait DecodedLayer: Send + Sync {
+    #[cfg(feature = "mlt-v2")]
+    fn height_mode(&self) -> Option<HeightMode>;
+    fn name(&self) -> &str;
+    fn extent(&self) -> u32;
+    fn len(&self) -> usize;
+    fn feature_type(&self, index: usize) -> FeatureType;
+    fn id(&self, index: usize) -> Identifier;
+    fn value_ref(&self, index: usize, key: &str) -> Option<ValueRef<'_>>;
+    fn properties(&self, index: usize) -> PropertyMap;
+    fn geometry(&self, index: usize) -> Result<GeometryCollection, TileError>;
+    fn group_features(&self, keys: &[String]) -> Option<FeatureGroups>;
+}
+
+#[cfg(all(target_family = "wasm", mln_wasm_split))]
+type StoredLayer = Box<dyn DecodedLayer>;
+#[cfg(not(all(target_family = "wasm", mln_wasm_split)))]
+type StoredLayer = Layer;
+
 /// A single layer's framed byte range in an MLT tile and its lazily decoded
 /// columns.
 struct LayerSlot {
@@ -32,7 +85,7 @@ struct LayerSlot {
     /// Framed byte range (`varint(size) + tag + body`) in `MltData::bytes`.
     bytes: Range<usize>,
     /// Decoded on first [`MltTile::layer`] call, preserving any decode error.
-    decoded: OnceLock<Result<Layer, String>>,
+    decoded: OnceLock<Result<StoredLayer, String>>,
 }
 
 struct MltData {
@@ -88,11 +141,18 @@ impl MltTile {
         let Some(slot) = self.slots()?.iter().find(|slot| slot.name == name) else {
             return Ok(None);
         };
+        #[cfg(all(target_family = "wasm", mln_wasm_split))]
+        if !is_decoder_loaded() {
+            preload_decoder();
+            return Err(TileError::Mlt("MLT decoder is still loading".to_owned()));
+        }
         let layer = slot
             .decoded
             .get_or_init(|| decode_layer(&self.0.bytes[slot.bytes.clone()]))
             .as_ref()
             .map_err(|e| TileError::Mlt(e.clone()))?;
+        #[cfg(all(target_family = "wasm", mln_wasm_split))]
+        let layer: &dyn DecodedLayer = layer.as_ref();
         Ok(Some(MltLayer(layer)))
     }
 
@@ -169,7 +229,7 @@ thread_local! {
 
 /// Decodes a single framed layer. Geometry, ids and ordinary properties
 /// are shared across versions. Skip v2 nested and measure columns.
-fn decode_layer(bytes: &[u8]) -> Result<Layer, String> {
+fn decode_layer_impl(bytes: &[u8]) -> Result<Layer, String> {
     let error = |e: mlt_core::MltError| e.to_string();
     let mut parser = mlt_core::Parser::default();
     let mut layers = parser.parse_layers(bytes).map_err(error)?;
@@ -189,6 +249,40 @@ fn decode_layer(bytes: &[u8]) -> Result<Layer, String> {
         cell.set(decoder);
         result
     })
+}
+
+#[cfg(not(all(target_family = "wasm", mln_wasm_split)))]
+fn decode_layer(bytes: &[u8]) -> Result<Layer, String> {
+    decode_layer_impl(bytes)
+}
+
+#[cfg(all(target_family = "wasm", mln_wasm_split))]
+struct DecodeCall<'a> {
+    bytes: &'a [u8],
+    out: Option<Result<Box<dyn DecodedLayer>, String>>,
+}
+
+#[cfg(all(target_family = "wasm", mln_wasm_split))]
+#[expect(unsafe_code, reason = "wasm-split export entry point for lazy MLT decoding")]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn __wasm_split_00mlt00_export_00000000000000000000000000000001(call: *mut std::ffi::c_void) {
+    // SAFETY: `decode_layer` passes a valid stack-allocated `DecodeCall`.
+    let call = unsafe { &mut *call.cast::<DecodeCall<'_>>() };
+    call.out = Some(decode_layer_impl(call.bytes).map(|layer| -> Box<dyn DecodedLayer> { Box::new(layer) }));
+}
+
+#[cfg(all(target_family = "wasm", mln_wasm_split))]
+#[expect(unsafe_code, reason = "invokes the loaded wasm-split MLT decoder entry point")]
+fn decode_layer(bytes: &[u8]) -> Result<Box<dyn DecodedLayer>, String> {
+    if !crate::web::split::mlt::is_loaded() {
+        crate::web::split::mlt::preload();
+        return Err("MLT decoder is still loading".to_owned());
+    }
+    let mut call = DecodeCall { bytes, out: None };
+    let ptr: *mut std::ffi::c_void = (&raw mut call).cast();
+    // SAFETY: `is_loaded()` is true and `ptr` points to our live `DecodeCall`.
+    unsafe { crate::web::split::mlt::call_decode(ptr) };
+    call.out.unwrap_or_else(|| Err("MLT decoder returned no result".to_owned()))
 }
 
 /// Compact per-feature storage for a scalar column: avoids `Option<T>` padding
@@ -745,24 +839,114 @@ impl Layer {
         }
         Some(FeatureGroups::from_assignments(&of_feature, first))
     }
+
+    fn id(&self, index: usize) -> Identifier {
+        let id = self.ids.as_ref().and_then(|ids| ids.get(index));
+        id.map_or(Identifier::Null, Identifier::Uint)
+    }
+
+    #[cfg_attr(mln_wasm_opt_speed, optimize(speed))]
+    fn value_ref(&self, index: usize, key: &str) -> Option<ValueRef<'_>> {
+        self.column(key)?.values.get(index)
+    }
+
+    fn properties(&self, index: usize) -> PropertyMap {
+        (self.columns.iter())
+            .filter_map(|(key, column)| {
+                // Read the value first so that a column without one doesn't clone its key.
+                let value = column.values.get(index)?;
+                Some((key.clone(), Value::from(value)))
+            })
+            .collect()
+    }
 }
+
+#[cfg(all(target_family = "wasm", mln_wasm_split))]
+impl DecodedLayer for Layer {
+    #[cfg(feature = "mlt-v2")]
+    fn height_mode(&self) -> Option<HeightMode> {
+        self.vertical_axis().map(|(mode, _)| mode)
+    }
+
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn extent(&self) -> u32 {
+        self.extent
+    }
+
+    fn len(&self) -> usize {
+        Layer::len(self)
+    }
+
+    fn feature_type(&self, index: usize) -> FeatureType {
+        Layer::feature_type(self, index)
+    }
+
+    fn id(&self, index: usize) -> Identifier {
+        Layer::id(self, index)
+    }
+
+    fn value_ref(&self, index: usize, key: &str) -> Option<ValueRef<'_>> {
+        Layer::value_ref(self, index, key)
+    }
+
+    fn properties(&self, index: usize) -> PropertyMap {
+        Layer::properties(self, index)
+    }
+
+    fn geometry(&self, index: usize) -> Result<GeometryCollection, TileError> {
+        Layer::geometry(self, index)
+    }
+
+    fn group_features(&self, keys: &[String]) -> Option<FeatureGroups> {
+        Layer::group_features(self, keys)
+    }
+}
+
+#[cfg(all(target_family = "wasm", mln_wasm_split))]
+type LayerRef<'a> = &'a dyn DecodedLayer;
+#[cfg(not(all(target_family = "wasm", mln_wasm_split)))]
+type LayerRef<'a> = &'a Layer;
 
 /// A layer of an [`MltTile`].
 #[derive(Clone, Copy)]
-pub struct MltLayer<'a>(&'a Layer);
+pub struct MltLayer<'a>(LayerRef<'a>);
 
 impl<'a> MltLayer<'a> {
     #[cfg(feature = "mlt-v2")]
     pub(crate) fn height_mode(self) -> Option<HeightMode> {
-        self.0.vertical_axis().map(|(mode, _)| mode)
+        #[cfg(all(target_family = "wasm", mln_wasm_split))]
+        {
+            self.0.height_mode()
+        }
+        #[cfg(not(all(target_family = "wasm", mln_wasm_split)))]
+        {
+            self.0.vertical_axis().map(|(mode, _)| mode)
+        }
     }
 
     pub(crate) fn name(self) -> &'a str {
-        &self.0.name
+        #[cfg(all(target_family = "wasm", mln_wasm_split))]
+        {
+            self.0.name()
+        }
+        #[cfg(not(all(target_family = "wasm", mln_wasm_split)))]
+        {
+            &self.0.name
+        }
     }
 
     pub(crate) fn extent(self) -> u32 {
-        self.0.extent
+        #[cfg(all(target_family = "wasm", mln_wasm_split))]
+        {
+            self.0.extent()
+        }
+        #[cfg(not(all(target_family = "wasm", mln_wasm_split)))]
+        {
+            self.0.extent
+        }
     }
 
     pub(crate) fn len(self) -> usize {
@@ -787,7 +971,7 @@ impl<'a> MltLayer<'a> {
 /// A feature of an [`MltLayer`].
 #[derive(Clone, Copy)]
 pub struct MltFeature<'a> {
-    layer: &'a Layer,
+    layer: LayerRef<'a>,
     index: usize,
 }
 
@@ -797,25 +981,18 @@ impl MltFeature<'_> {
     }
 
     pub(crate) fn id(&self) -> Identifier {
-        let id = self.layer.ids.as_ref().and_then(|ids| ids.get(self.index));
-        id.map_or(Identifier::Null, Identifier::Uint)
+        self.layer.id(self.index)
     }
 
     #[cfg_attr(mln_wasm_opt_speed, optimize(speed))]
     pub(crate) fn value_ref(&self, key: &str) -> Option<ValueRef<'_>> {
-        self.layer.column(key)?.values.get(self.index)
+        self.layer.value_ref(self.index, key)
     }
 
     /// The properties the feature has a value for.
     /// A column without a value for this feature is left out, not given as null.
     pub(crate) fn properties(&self) -> PropertyMap {
-        (self.layer.columns.iter())
-            .filter_map(|(key, column)| {
-                // Read the value first so that a column without one doesn't clone its key.
-                let value = column.values.get(self.index)?;
-                Some((key.clone(), Value::from(value)))
-            })
-            .collect()
+        self.layer.properties(self.index)
     }
 
     pub(crate) fn geometry(&self) -> Result<GeometryCollection, TileError> {

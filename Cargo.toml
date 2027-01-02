@@ -23,6 +23,7 @@ members = [
   "tools/render-test",
   "tools/spirv",
   "tools/style-codegen",
+  "tools/wasm-split",
 ]
 
 [workspace.package]
@@ -263,6 +264,8 @@ brotli-decompressor = { version = "6.4.2" }
 wasmparser = { version = "0.264.0", default-features = false, features = [
   "std",
 ] }
+# tools/wasm-split: splits browser Wasm modules at lazy seams before wasm-bindgen.
+wasm_split_cli_support = { version = "0.2.5", default-features = false }
 # The Unicode bidi algorithm (mln_engine's text/bidi.rs). Its hardcoded table
 # is disabled on targets; mln_engine/build.rs re-emits it as a compact SoA table
 # alongside Bidi_Mirroring_Glyph (unicode-bidi-mirroring, build-time only).
@@ -550,6 +553,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   "cfg(mln_android_test_host)",
   "cfg(mln_generate_spirv)",
   "cfg(mln_wasm_opt_speed)",
+  "cfg(mln_wasm_split)",
 ] }
 
 [workspace.lints.clippy]

@@ -26,17 +26,12 @@ pub(crate) type Replies = Arc<dyn Fn(Encoded) + Send + Sync>;
 
 /// What one worker instance runs.
 pub struct TileWorkerHost {
-    jobs: Mutex<Jobs>,
+    cache: Mutex<DataCache>,
+    memo: Arc<DiscoveryMemo>,
     /// Shared with the replies of image decodes, which encode with it when
     /// the decoder answers.
     codec: Arc<Mutex<WorkerCodec>>,
     replies: Replies,
-}
-
-/// The jobs' side of an instance.
-struct Jobs {
-    cache: DataCache,
-    memo: DiscoveryMemo,
 }
 
 impl TileWorkerHost {
@@ -56,11 +51,9 @@ impl TileWorkerHost {
         replies: impl Fn(Encoded) + Send + Sync + 'static,
     ) -> Self {
         TileWorkerHost {
-            jobs: Mutex::new(Jobs {
-                cache: DataCache::new(data_cache_bytes),
-                // The labelled tiles of a view that resume here, about.
-                memo: DiscoveryMemo::new(16),
-            }),
+            cache: Mutex::new(DataCache::new(data_cache_bytes)),
+            // The labelled tiles of a view that resume here, about.
+            memo: Arc::new(DiscoveryMemo::new(16)),
             codec: Arc::new(Mutex::new(WorkerCodec::new(registry))),
             replies: Arc::new(replies),
         }
@@ -81,9 +74,8 @@ impl TileWorkerHost {
         };
         match decoded {
             Ok(job) => {
-                let mut jobs = self.jobs.lock();
-                let Jobs { cache, memo } = &mut *jobs;
-                run_job(Run { id, job, superseded: Arc::default() }, Some(cache), Some(memo), send);
+                let mut cache = self.cache.lock();
+                run_job(Run { id, job, superseded: Arc::default() }, Some(&mut *cache), Some(&self.memo), send);
             }
             Err(error) => {
                 let result = JobResult::Failed(Error::failed(format!("a tile worker request: {error}")));

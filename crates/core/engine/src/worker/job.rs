@@ -336,16 +336,16 @@ pub(crate) struct LayoutOutput {
 pub(crate) fn run_job(
     run: Run,
     cache: Option<&mut DataCache>,
-    memo: Option<&DiscoveryMemo>,
+    memo: Option<&Arc<DiscoveryMemo>>,
     done: impl FnOnce(Reply) + 'static,
 ) {
     let Run { id, job, .. } = run;
     let guard = ReplyGuard { id, done: Some(done) };
     match job {
-        Job::Layout(job) => {
-            let result = layout(id, job, cache, memo);
-            guard.finish(result);
-        }
+        Job::Layout(job) => match resolve_layout_job(job, cache) {
+            Some(resolved) => run_resolved_layout(id, resolved, memo, guard),
+            None => guard.finish(JobResult::NeedsData),
+        },
         // The guard goes with the decode, which replies when it answers.
         Job::Raster { data, pixels } => decoder::decode_raster(&data, pixels, move |image| {
             let result = image.map_or_else(JobResult::Failed, JobResult::Raster);
@@ -465,7 +465,24 @@ impl<F: FnOnce(Reply)> Drop for ReplyGuard<F> {
     }
 }
 
-fn layout(id: JobId, job: LayoutJob, mut cache: Option<&mut DataCache>, memo: Option<&DiscoveryMemo>) -> JobResult {
+struct ResolvedLayout {
+    style: Arc<SourceStyle>,
+    available_images: Arc<VecSet<String>>,
+    data: Option<TileData>,
+    resolved_aux: Vec<(SourceKey, Option<TileData>)>,
+    params: LayoutParams,
+    resolved: Arc<Resolved>,
+}
+
+impl ResolvedLayout {
+    #[cfg(feature = "mlt")]
+    fn needs_mlt_decoder(&self) -> bool {
+        self.data.as_ref().is_some_and(TileData::needs_mlt_decoder)
+            || self.resolved_aux.iter().any(|(_, data)| data.as_ref().is_some_and(TileData::needs_mlt_decoder))
+    }
+}
+
+fn resolve_layout_job(job: LayoutJob, mut cache: Option<&mut DataCache>) -> Option<ResolvedLayout> {
     let LayoutJob { style, available_images, data, aux_tiles, params, resolved } = job;
     let resolve_data = |input: DataInput, cache: &mut Option<&mut DataCache>| -> Option<Option<TileData>> {
         match (input, cache.as_deref_mut()) {
@@ -479,16 +496,40 @@ fn layout(id: JobId, job: LayoutJob, mut cache: Option<&mut DataCache>, memo: Op
             (DataInput::Cached(key), cache) => cache.and_then(|cache| cache.get(&key)).map(Some),
         }
     };
-    let Some(data) = resolve_data(data, &mut cache) else {
-        return JobResult::NeedsData;
-    };
+    let data = resolve_data(data, &mut cache)?;
     let mut resolved_aux: Vec<(SourceKey, Option<TileData>)> = Vec::with_capacity(aux_tiles.len());
     for aux in aux_tiles {
-        let Some(aux_data) = resolve_data(aux.data, &mut cache) else {
-            return JobResult::NeedsData;
-        };
+        let aux_data = resolve_data(aux.data, &mut cache)?;
         resolved_aux.push((aux.source, aux_data));
     }
+    Some(ResolvedLayout { style, available_images, data, resolved_aux, params, resolved })
+}
+
+fn run_resolved_layout<F: FnOnce(Reply) + 'static>(
+    id: JobId,
+    resolved: ResolvedLayout,
+    memo: Option<&Arc<DiscoveryMemo>>,
+    guard: ReplyGuard<F>,
+) {
+    #[cfg(feature = "mlt")]
+    if resolved.needs_mlt_decoder() && !crate::tile::is_mlt_decoder_loaded() {
+        let memo = memo.cloned();
+        crate::tile::ensure_mlt_decoder_loaded(move |ok| {
+            let result = if ok {
+                layout(id, resolved, memo.as_deref())
+            } else {
+                JobResult::Failed(Error::failed("MLT decoder failed to load"))
+            };
+            guard.finish(result);
+        });
+        return;
+    }
+    let result = layout(id, resolved, memo.map(Arc::as_ref));
+    guard.finish(result);
+}
+
+fn layout(id: JobId, job: ResolvedLayout, memo: Option<&DiscoveryMemo>) -> JobResult {
+    let ResolvedLayout { style, available_images, data, resolved_aux, params, resolved } = job;
 
     let Some(tile_key) = id.tile() else {
         return JobResult::Failed(Error::failed("layout job without a tile id"));

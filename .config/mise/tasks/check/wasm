@@ -60,3 +60,5 @@ for backend in webgpu gl; do
 done
 lacks '^(mln-rs-gl|glow|mln-rs-wgpu|wgpu) ' -p mln-rs-c --no-default-features --features webgpu,mvt,pmtiles,spatial-expressions,locale,mlt,layers,video,plugins --edges normal
 lacks '^(mln-rs-webgpu|mln-rs-wgpu|wgpu) ' -p mln-rs-c --no-default-features --features gl,mvt,pmtiles,spatial-expressions,locale,mlt,layers,video,plugins --edges normal
+# Lint the lazy Wasm code-splitting runtime and split seams.
+RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }--cfg mln_wasm_split" cargo clippy --target wasm32-unknown-unknown -p mln-rs-c --no-default-features --features webgpu,mvt,pmtiles,spatial-expressions,locale,mlt,layers,video,plugins

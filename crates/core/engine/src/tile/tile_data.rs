@@ -103,12 +103,26 @@ impl TileData {
     pub fn from_mlt(bytes: Arc<Vec<u8>>, promote_id: Option<Arc<PromoteId>>) -> Result<Self, mln_style::error::Error> {
         #[cfg(feature = "mlt")]
         {
+            crate::tile::preload_mlt_decoder();
             Ok(TileData::Mlt(MltTile::with_promote_id(bytes, promote_id)))
         }
         #[cfg(not(feature = "mlt"))]
         {
             let _ = (bytes, promote_id);
             Err(mln_style::error::Error::unsupported("MLT tile decoding is not enabled in this build"))
+        }
+    }
+
+    /// Whether decoding layers from this tile requires the MLT decoder.
+    #[cfg(feature = "mlt")]
+    #[must_use]
+    pub(crate) fn needs_mlt_decoder(&self) -> bool {
+        match self {
+            TileData::Mlt(_) => true,
+            TileData::Cut(data) => data.ancestor().data().needs_mlt_decoder(),
+            #[cfg(feature = "mvt")]
+            TileData::Mvt(_) => false,
+            TileData::Features(_) | TileData::Parts(_) => false,
         }
     }
 

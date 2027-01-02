@@ -420,6 +420,9 @@ impl TileOrigin for Tilesets {
         update.set_sparse(!vector || tileset.sparse);
         let encoding = if vector && tileset.vector_encoding == Some(VectorEncoding::Mlt) {
             // The encoding is decided once, from the first tileset (`isMLT`).
+            // Start prefetching the lazy MLT decoder chunk (split browser Wasm
+            // builds) concurrently with tile downloads.
+            mln_engine::tile::preload_mlt_decoder();
             VectorTileEncoding::Mlt
         } else {
             VectorTileEncoding::Mvt
