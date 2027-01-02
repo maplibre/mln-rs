@@ -44,7 +44,7 @@ const offline = "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1";
  * Chromium draws its WebGPU on SwiftShader unless `onGpu`; the others draw on the
  * machine's GPU, and only Chromium is kept offline. Returns the browser,
  * whose `open(url)` opens a tab in a window as large as the largest view,
- * and `swiftshader`, whether its WebGPU should be SwiftShader. Chromium's
+ * and `swiftshader`, whether its WebGPU should name SwiftShader. Chromium's
  * also has `crashGpuProcess()`, which crashes its GPU process: every tab
  * loses its WebGPU devices and WebGL contexts, and Chromium starts another.
  */
@@ -90,7 +90,7 @@ export async function launch({
   });
   return {
     name: `${browser} ${instance.version()}${channel ? ` (${channel})` : ""}`,
-    swiftshader: isChromium && !onGpu,
+    swiftshader: isChromium && !onGpu && !baseline,
     open: (url) => open(context, url),
     close: () => instance.close(),
     crashGpuProcess: isChromium

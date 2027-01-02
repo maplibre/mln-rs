@@ -32,12 +32,15 @@ export function firstLines(error) {
   return error.split("\n").slice(0, 2).join(" ");
 }
 
-/** The name of the page's WebGPU adapter, or `"none"`. */
+/**
+ * The name of the page's WebGPU adapter, or `"none"`. Browsers from 2023 don't
+ * name it.
+ */
 export async function webgpuAdapter({ browser, server }) {
   const session = await browser.open(`${server.origin}/blank`);
   try {
     return await session.evaluate(
-      `navigator.gpu?.requestAdapter().then((a) => (a ? \`\${a.info.vendor} \${a.info.architecture}\` : 'none')) ?? 'none'`,
+      `navigator.gpu?.requestAdapter().then((a) => (a ? \`\${a.info?.vendor} \${a.info?.architecture}\` : 'none')) ?? 'none'`,
     );
   } finally {
     await session.close();
