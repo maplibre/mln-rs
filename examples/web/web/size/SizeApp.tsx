@@ -865,7 +865,6 @@ export function SizeApp() {
                 <p className="mt-2 text-[12.5px] leading-relaxed text-ink-muted">
                   Published builds populate snapshots of{" "}
                   <code className="font-mono text-ink">maplibre_native_c</code>{" "}
-                  and <code className="font-mono text-ink">mln_web_shaper</code>{" "}
                   automatically. Locally, generate a snapshot with{" "}
                   <code className="font-mono text-ink">
                     mise run web:size --json snapshot.json

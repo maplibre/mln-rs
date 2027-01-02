@@ -2,7 +2,7 @@
 //!
 //! 1. [`run_needs_harfrust`]: decides whether a text run can stay on the
 //!    browser `FontFace` + `OffscreenCanvas` fast path or must upgrade to
-//!    `mln_web_shaper` (HarfRust).
+//!    HarfRust (`split_shaper.wasm`).
 //! 2. [`SENTINEL_TTF`]: 580-byte OTS-valid TrueType font (`unitsPerEm = 1000`,
 //!    `cmap` Format 13 mapping `U+0001..=U+10FFFF` to empty glyph 1 with
 //!    advance `32000` = `32 em`) used as a CSS fallback so Canvas `measureText`

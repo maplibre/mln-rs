@@ -27,15 +27,71 @@ pub(crate) fn is_woff(data: &[u8]) -> bool {
     matches!(data.get(..4), Some(b"wOFF" | b"wOF2"))
 }
 
+/// Whether `data` starts with the WOFF2 signature (`wOF2`).
+#[cfg(any(target_family = "wasm", test))]
+#[must_use]
+pub(crate) fn is_woff2(data: &[u8]) -> bool {
+    data.get(..4) == Some(b"wOF2")
+}
+
+/// Location and validated uncompressed size of a WOFF2 file's single Brotli
+/// payload stream.
+#[cfg(any(target_family = "wasm", test))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Woff2BrotliStream {
+    pub(crate) offset: usize,
+    pub(crate) len: usize,
+    pub(crate) uncompressed_size: usize,
+}
+
 /// `data` as an SFNT font: decoded when it is a WOFF or WOFF2 file, with the
 /// same face, else `data` itself, uncopied and unchecked.
 pub(crate) fn to_sfnt(data: FontData) -> Result<FontData, WoffError> {
     let decoded = match data.as_bytes().get(..4) {
         Some(b"wOFF") => decode_woff(data.as_bytes())?,
+        // In split browser builds, WOFF2 decoding happens asynchronously before
+        // opening `Shaper` (either via `DecompressionStream("brotli")` or the
+        // lazy `split_brotli` chunk) so `split_shaper` never links Brotli.
+        #[cfg(not(all(target_family = "wasm", mln_wasm_split)))]
         Some(b"wOF2") => decode_woff2(data.as_bytes())?,
+        #[cfg(all(target_family = "wasm", mln_wasm_split))]
+        Some(b"wOF2") => return Err(WoffError::InvalidWoff2),
         _ => return Ok(data),
     };
     Ok(FontData::from(decoded).with_face_index(data.face_index()).with_variations(data.variations().to_vec()))
+}
+
+/// Validates a WOFF2 container's header, table directory, and plausibility
+/// bounds, returning the byte slice and expected uncompressed size of its
+/// Brotli stream without linking or running the Rust Brotli decoder.
+#[cfg(any(target_family = "wasm", test))]
+pub(crate) fn inspect_woff2_brotli_stream(data: &[u8]) -> Result<Woff2BrotliStream, WoffError> {
+    let mut found = None;
+    let base = data.as_ptr() as usize;
+    let end = base.saturating_add(data.len());
+    let _ = wuff::decompress_woff2_with_custom_brotli(data, &mut |compressed, uncompressed_size| {
+        let ptr = compressed.as_ptr() as usize;
+        if ptr >= base && ptr.saturating_add(compressed.len()) <= end {
+            found = Some(Woff2BrotliStream { offset: ptr - base, len: compressed.len(), uncompressed_size });
+        }
+        Err("probe only".into())
+    });
+    found.ok_or(WoffError::InvalidWoff2)
+}
+
+/// Reconstructs an SFNT font from a WOFF2 container and its already-decompressed
+/// Brotli payload (for example from the browser's `DecompressionStream("brotli")`).
+#[cfg(any(target_family = "wasm", test))]
+pub(crate) fn reconstruct_woff2(data: &[u8], decompressed: Vec<u8>) -> Result<Vec<u8>, WoffError> {
+    let mut payload = Some(decompressed);
+    wuff::decompress_woff2_with_custom_brotli(data, &mut |_, expected_size| {
+        let bytes = payload.take().ok_or("WOFF2 stream already consumed")?;
+        if bytes.len() != expected_size {
+            return Err("decompressed WOFF2 stream length mismatch".into());
+        }
+        Ok(bytes)
+    })
+    .map_err(|_| WoffError::InvalidWoff2)
 }
 
 /// Decodes a WOFF2 file. A collection decodes to a TrueType collection.

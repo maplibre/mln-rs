@@ -1,12 +1,11 @@
 // What GlyphStore shapes and rasterizes font files with: `Shaper`
 // behind a trait, so that a host can load it elsewhere.
 //
-// Natively, and for any build with the `font-face-shaper` feature, the
-// engine is `Shaper` in-process, ready at once. The browser build
-// (examples/web) turns the feature off, which leaves HarfRust, skrifa and
-// the glyph rasterizer out of its module, and sets an engine that loads them
-// as a second wasm module the first time a style declares font faces
-// (ffi/web-shaper).
+// Natively, and for any non-wasm build with the `font-face-shaper` feature, the
+// engine is `Shaper` in-process, ready at once. In the browser (`wasm32`),
+// `ShaperModuleEngine` handles simple LTR monochrome faces via `OffscreenCanvas`
+// and lazily loads `Shaper` (HarfRust, skrifa, glyph rasterizer) from a
+// secondary `wasm-split` chunk (`split_shaper.wasm`) on demand.
 
 use std::sync::Arc;
 
@@ -171,9 +170,18 @@ pub trait FontFaceEngine: Send + Sync {
 }
 
 /// The engine of a renderer that wasn't given one
+/// (`Renderer::set_font_face_engine`): `ShaperModuleEngine` in the browser,
+/// `Shaper` natively with `font-face-shaper`, else one that loads nothing.
+#[cfg(target_family = "wasm")]
+#[must_use]
+pub fn default_engine() -> Arc<dyn FontFaceEngine> {
+    Arc::new(crate::web::shaper::ShaperModuleEngine)
+}
+
+/// The engine of a renderer that wasn't given one
 /// (`Renderer::set_font_face_engine`): `Shaper` with the
 /// `font-face-shaper` feature, else one that loads nothing.
-#[cfg(feature = "font-face-shaper")]
+#[cfg(all(not(target_family = "wasm"), feature = "font-face-shaper"))]
 #[must_use]
 pub fn default_engine() -> Arc<dyn FontFaceEngine> {
     Arc::new(in_process::ShaperEngine)
@@ -182,7 +190,7 @@ pub fn default_engine() -> Arc<dyn FontFaceEngine> {
 /// Without the shaper, a style's font faces load nothing until a host sets
 /// an engine: their text is left out, as for a font file that fails to
 /// parse.
-#[cfg(not(feature = "font-face-shaper"))]
+#[cfg(all(not(target_family = "wasm"), not(feature = "font-face-shaper")))]
 #[must_use]
 pub(crate) fn default_engine() -> Arc<dyn FontFaceEngine> {
     struct NoEngine;
@@ -192,20 +200,30 @@ pub(crate) fn default_engine() -> Arc<dyn FontFaceEngine> {
 
 #[cfg(feature = "font-face-shaper")]
 mod in_process {
+    #[cfg(not(target_family = "wasm"))]
     use std::sync::Arc;
 
-    use super::{FontFaceEngine, FontFaceLoadOptions, FontFaceShaper};
-    use crate::text::glyph::{DEFAULT_COLOR_SCALE, FontData, Glyph, GlyphFont, GlyphID, PaletteIndices};
+    use super::FontFaceShaper;
+    #[cfg(not(target_family = "wasm"))]
+    use super::{FontFaceEngine, FontFaceLoadOptions};
+    #[cfg(not(target_family = "wasm"))]
+    use crate::text::glyph::FontData;
+    #[cfg(not(target_family = "wasm"))]
+    use crate::text::glyph::GlyphFont;
+    use crate::text::glyph::{DEFAULT_COLOR_SCALE, Glyph, GlyphID, PaletteIndices};
     use crate::text::{ShapeDirection, ShapedText, Shaper};
 
     /// `Shaper` in this thread.
+    #[cfg(not(target_family = "wasm"))]
     pub(super) struct ShaperEngine;
 
+    #[cfg(not(target_family = "wasm"))]
     fn open(font: GlyphFont, data: FontData, options: &FontFaceLoadOptions) -> Option<Shaper> {
         let shaper = Shaper::with_options(font, data, options);
         shaper.valid().then_some(shaper)
     }
 
+    #[cfg(not(target_family = "wasm"))]
     impl FontFaceEngine for ShaperEngine {
         fn load(&self, font: GlyphFont, data: FontData, weight: u16, italic: bool) -> Option<Box<dyn FontFaceShaper>> {
             self.load_with_options(font, data, &FontFaceLoadOptions { weight, italic, ..Default::default() })

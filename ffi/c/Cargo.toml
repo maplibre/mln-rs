@@ -76,7 +76,8 @@ sqlite-cache = ["mln_runtime/sqlite-cache"]
 # In-memory ambient cache for native builds without `sqlite-cache`.
 memory-cache = ["mln_runtime/memory-cache"]
 # In-process shaping and rasterization of style font faces (HarfRust, skrifa).
-# The browser build leaves this off and ships `ffi/web-shaper` separately.
+# In split browser builds, this is split into `split_shaper.wasm` and
+# `split_brotli.wasm` and loaded lazily on demand.
 font-face-shaper = [
   "mln_runtime/font-face-shaper",
   "mln_engine/font-face-shaper",

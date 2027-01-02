@@ -2,10 +2,10 @@
 //! the shared `OffscreenCanvas` 2D context, and `tiny_sdf`.
 //!
 //! Handles simple left-to-right monochrome `font-faces` (`.woff2`, `.woff`,
-//! `.ttf`, `.otf`) without downloading the secondary `mln_web_shaper` Wasm
-//! module. Complex scripts, RTL, vertical text, combining marks, OpenType
-//! `features`, language-specific `GSUB` forms, and Safari custom variation axes
-//! upgrade non-blockingly to `mln_web_shaper` (HarfRust).
+//! `.ttf`, `.otf`) without downloading the lazy `split_shaper.wasm` chunk.
+//! Complex scripts, RTL, vertical text, combining marks, OpenType `features`,
+//! language-specific `GSUB` forms, and Safari custom variation axes upgrade
+//! non-blockingly to HarfRust (`split_shaper.wasm`).
 
 use std::cell::Cell;
 

@@ -236,3 +236,73 @@ pub(crate) mod pmtiles {
         unsafe { __wasm_split_00pmtiles00_import_00000000000000000000000000000001(call) };
     }
 }
+
+#[cfg(feature = "font-face-shaper")]
+pub(crate) mod shaper {
+    use super::{LoadCallbackFn, SplitLoader, c_void};
+
+    #[link(wasm_import_module = "__wasm_split_placeholder__")]
+    unsafe extern "C" {
+        fn __wasm_split_load_shaper(callback: LoadCallbackFn, data: *const c_void);
+        fn __wasm_split_00shaper00_import_00000000000000000000000000000001(call: *mut c_void);
+    }
+
+    unsafe extern "C" fn on_shaper_loaded(_data: *const c_void, ok: bool) {
+        SHAPER_LOADER.with(|loader| loader.finish(ok));
+    }
+
+    thread_local! {
+        static SHAPER_LOADER: SplitLoader =
+            const { SplitLoader::new(__wasm_split_load_shaper, on_shaper_loaded) };
+    }
+
+    pub(crate) fn ensure_loaded(done: Box<dyn FnOnce(bool)>) {
+        SHAPER_LOADER.with(|loader| loader.ensure_loaded(done));
+    }
+
+    /// Calls the split font-face shaper dispatch entry point.
+    ///
+    /// # Safety
+    ///
+    /// The shaper split chunk must be loaded, and `call` must point to a valid
+    /// `ShaperCall` expected by `__wasm_split_00shaper00_export_00000000000000000000000000000001`.
+    pub(crate) unsafe fn call_dispatch(call: *mut c_void) {
+        // SAFETY: caller guarantees the shaper split chunk is loaded and `call` matches the export's layout.
+        unsafe { __wasm_split_00shaper00_import_00000000000000000000000000000001(call) };
+    }
+}
+
+#[cfg(feature = "font-face-shaper")]
+pub(crate) mod brotli {
+    use super::{LoadCallbackFn, SplitLoader, c_void};
+
+    #[link(wasm_import_module = "__wasm_split_placeholder__")]
+    unsafe extern "C" {
+        fn __wasm_split_load_brotli(callback: LoadCallbackFn, data: *const c_void);
+        fn __wasm_split_00brotli00_import_00000000000000000000000000000001(call: *mut c_void);
+    }
+
+    unsafe extern "C" fn on_brotli_loaded(_data: *const c_void, ok: bool) {
+        BROTLI_LOADER.with(|loader| loader.finish(ok));
+    }
+
+    thread_local! {
+        static BROTLI_LOADER: SplitLoader =
+            const { SplitLoader::new(__wasm_split_load_brotli, on_brotli_loaded) };
+    }
+
+    pub(crate) fn ensure_loaded(done: Box<dyn FnOnce(bool)>) {
+        BROTLI_LOADER.with(|loader| loader.ensure_loaded(done));
+    }
+
+    /// Calls the split WOFF2 Brotli decode entry point.
+    ///
+    /// # Safety
+    ///
+    /// The Brotli split chunk must be loaded, and `call` must point to a valid
+    /// `BrotliCall` expected by `__wasm_split_00brotli00_export_00000000000000000000000000000001`.
+    pub(crate) unsafe fn call_decode_woff2(call: *mut c_void) {
+        // SAFETY: caller guarantees the Brotli split chunk is loaded and `call` matches the export's layout.
+        unsafe { __wasm_split_00brotli00_import_00000000000000000000000000000001(call) };
+    }
+}

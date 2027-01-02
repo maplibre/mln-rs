@@ -1675,14 +1675,24 @@ async function showPluginSourceAndLayer() {
 
 /**
  * Verifies the browser FontFace + OffscreenCanvas fast path and lazy fallback
- * to `mln_web_shaper_bg.wasm`:
- * 1. Simple monochrome LTR (`fraction.ttf`, `"12"`): 0 shaper Wasm fetches.
- * 2. Complex script (`khmer.woff2`, `"ខ្មែរ"`): upgrades lazily to shaper Wasm.
- * 3. Color font (`colr-mvg.ttf`, `"V"`): bypasses monochrome canvas for color.
+ * to `split_shaper.wasm` (and `split_brotli.wasm` for WOFF2 when the browser
+ * lacks `DecompressionStream("brotli")`):
+ * 1. Simple monochrome LTR (`fraction.ttf`, `"12"`): 0 shaper/brotli fetches.
+ * 2. Color font (`colr-mvg.ttf`, `"V"`): loads `split_shaper.wasm`, 0 brotli.
+ * 3. Complex WOFF2 (`khmer.woff2`, `"ខ្មែរ"`): upgrades to `split_shaper.wasm`,
+ *    and loads `split_brotli.wasm` only if `DecompressionStream("brotli")` is
+ *    unavailable.
  */
 async function showFontFaces() {
   const origin = new URL(self.location.href).origin;
   const fetches = async () => (await fetch(`${origin}/__wasm_fetches`)).json();
+  let browserSupportsBrotli = false;
+  try {
+    new DecompressionStream("brotli");
+    browserSupportsBrotli = true;
+  } catch {
+    browserSupportsBrotli = false;
+  }
   const countPixels = (data, pred) => {
     let n = 0;
     for (let i = 0; i < data.length; i += 4)
@@ -1699,31 +1709,34 @@ async function showFontFaces() {
       file: "fraction.ttf",
       bg: "#000000",
       text: "12",
-      expectWasm: false,
+      expectShaper: false,
+      expectBrotli: false,
       checkPixels: (d) =>
         d[0] < 10 && d[1] < 10 && d[2] < 10 && countPixels(d, isWhite),
-    },
-    {
-      name: "lazy-complex-upgrade",
-      file: "khmer.woff2",
-      bg: "#002010",
-      text: "ខ្មែរ",
-      expectWasm: true,
-      checkPixels: (d) =>
-        d[0] < 10 && d[1] >= 20 && d[2] >= 10 && countPixels(d, isWhite),
     },
     {
       name: "lazy-color-font",
       file: "colr-mvg.ttf",
       bg: "#001830",
       text: "V",
-      expectWasm: true,
+      expectShaper: true,
+      expectBrotli: false,
       checkPixels: (d) =>
         d[0] < 10 &&
         d[1] >= 15 &&
         d[1] <= 35 &&
         d[2] >= 35 &&
         countPixels(d, isColored),
+    },
+    {
+      name: "lazy-complex-upgrade",
+      file: "khmer.woff2",
+      bg: "#002010",
+      text: "ខ្មែរ",
+      expectShaper: true,
+      expectBrotli: !browserSupportsBrotli,
+      checkPixels: (d) =>
+        d[0] < 10 && d[1] >= 20 && d[2] >= 10 && countPixels(d, isWhite),
     },
   ];
 
@@ -1803,10 +1816,15 @@ async function showFontFaces() {
         throw new Error(
           `${c.name}: font ${c.file} not fetched (${fontList.join(", ")})`,
         );
-      const loadedShaper = wasmList.includes("mln_web_shaper_bg.wasm");
-      if (loadedShaper !== c.expectWasm)
+      const loadedShaper = wasmList.includes("split_shaper.wasm");
+      if (loadedShaper !== c.expectShaper)
         throw new Error(
-          `${c.name}: expected mln_web_shaper_bg.wasm=${c.expectWasm}, got: ${wasmList.join(", ") || "none"}`,
+          `${c.name}: expected split_shaper.wasm=${c.expectShaper}, got: ${wasmList.join(", ") || "none"}`,
+        );
+      const loadedBrotli = wasmList.includes("split_brotli.wasm");
+      if (loadedBrotli !== c.expectBrotli)
+        throw new Error(
+          `${c.name}: expected split_brotli.wasm=${c.expectBrotli}, got: ${wasmList.join(", ") || "none"}`,
         );
       log(c.name, "passed; wasm fetches:", wasmList.join(", ") || "(none)");
     }

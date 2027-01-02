@@ -7,12 +7,8 @@
 # one of the browser builds for wasm32-unknown-unknown with cargo:
 #
 # - c-webgpu or c-gl: the C library's browser package for that backend;
-# - c-shaper-webgpu or c-shaper-gl: the font-face shaper (ffi/web-shaper) for
-#   the C library's package, built separately so its `font-face-shaper` feature
-#   does not unify into the main module;
 # - demo: the browser demo (examples/web) with WebGPU;
-# - demo-webgl: the browser demo with WebGL2, for browsers without WebGPU;
-# - demo-shaper: the demo's shared font-face shaper.
+# - demo-webgl: the browser demo with WebGL2, for browsers without WebGPU.
 #
 # All browser builds enable wasm's 128-bit SIMD (`simd128`): `OffscreenCanvas`
 # already requires Safari 16.4+, Chromium, or Firefox, all of which support
@@ -28,13 +24,11 @@
 # opt-level 3 so LLVM inlines its `v128` helpers instead of emitting
 # `(param ... v128)` functions (JSC ARM64 JIT safety).
 # Release map builds also enable MIR move elimination
-# (`-Z mir-move-elimination=yes`) to avoid redundant stack copies; shapers
-# leave it off because shrinking helpers pushes `skrifa` and `read-fonts`
-# routines past LLVM's inlining threshold. The
-# C library's release builds (`c-webgpu`, `c-gl`) and shapers also use
-# immediate-abort panics (`-C panic=immediate-abort`) and strip derived
-# `Debug` formatting (`-Z fmt-debug=none`), while the browser demo keeps panic
-# messages and debug formatting.
+# (`-Z mir-move-elimination=yes`) to avoid redundant stack copies. The
+# C library's release builds (`c-webgpu`, `c-gl`) also use immediate-abort
+# panics (`-C panic=immediate-abort`) and strip derived `Debug` formatting
+# (`-Z fmt-debug=none`), while the browser demo keeps panic messages and debug
+# formatting.
 #
 # `web_bind <target dir> <profile> <crate> <out dir> [flag]...` makes
 # wasm-bindgen's output for a crate's module into the out directory. When the
@@ -53,8 +47,7 @@
 # Pure-compute leaf crates whose inner loops decode tiles, validate UTF-8, or
 # decompress streams. Scoped per build inside `web_build`. (`earcut` is
 # omitted because `Earcut<N>` is generic and monomorphized in `mln_builtins`.)
-MAP_HOT_CRATES=(buffa fast-mvt mlt-core simdutf8 zlib-rs)
-SHAPER_HOT_CRATES=(ab_glyph_rasterizer zlib-rs)
+MAP_HOT_CRATES=(ab_glyph_rasterizer buffa fast-mvt mlt-core simdutf8 zlib-rs)
 
 web_build() {
     local checkout="$1" target="$2" profile="$3" build="$4"
@@ -67,7 +60,7 @@ web_build() {
     shift 4
     case "$build" in
         c-webgpu)
-            packages=(-p mln-rs-c --no-default-features --features "mln-rs-c/webgpu,mln-rs-c/mvt,mln-rs-c/pmtiles,mln-rs-c/spatial-expressions,mln-rs-c/locale,mln-rs-c/mlt,mln-rs-c/layers,mln-rs-c/video,mln-rs-c/plugins")
+            packages=(-p mln-rs-c --no-default-features --features "mln-rs-c/webgpu,mln-rs-c/mvt,mln-rs-c/pmtiles,mln-rs-c/spatial-expressions,mln-rs-c/locale,mln-rs-c/mlt,mln-rs-c/font-face-shaper,mln-rs-c/layers,mln-rs-c/video,mln-rs-c/plugins")
             hint_unused+=(hotpath)
             hot_crates=("${MAP_HOT_CRATES[@]}")
             immediate_abort=true
@@ -75,17 +68,12 @@ web_build() {
             split_wasm=true
             ;;
         c-gl)
-            packages=(-p mln-rs-c --no-default-features --features "mln-rs-c/gl,mln-rs-c/mvt,mln-rs-c/pmtiles,mln-rs-c/spatial-expressions,mln-rs-c/locale,mln-rs-c/mlt,mln-rs-c/layers,mln-rs-c/video,mln-rs-c/plugins")
+            packages=(-p mln-rs-c --no-default-features --features "mln-rs-c/gl,mln-rs-c/mvt,mln-rs-c/pmtiles,mln-rs-c/spatial-expressions,mln-rs-c/locale,mln-rs-c/mlt,mln-rs-c/font-face-shaper,mln-rs-c/layers,mln-rs-c/video,mln-rs-c/plugins")
             hint_unused+=(hotpath)
             hot_crates=("${MAP_HOT_CRATES[@]}")
             immediate_abort=true
             mir_move_elimination=true
             split_wasm=true
-            ;;
-        c-shaper-webgpu | c-shaper-gl)
-            packages=(-p mln-rs-web-shaper)
-            hot_crates=("${SHAPER_HOT_CRATES[@]}")
-            immediate_abort=true
             ;;
         demo)
             packages=(-p mln-rs-web)
@@ -100,11 +88,6 @@ web_build() {
             hot_crates=("${MAP_HOT_CRATES[@]}")
             mir_move_elimination=true
             split_wasm=true
-            ;;
-        demo-shaper)
-            packages=(-p mln-rs-web-shaper)
-            hot_crates=("${SHAPER_HOT_CRATES[@]}")
-            immediate_abort=true
             ;;
         *)
             echo "error: unknown browser build $build" >&2

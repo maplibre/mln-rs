@@ -396,12 +396,6 @@ export function createMapRuntime({ webgl2, post }: MapRuntimeHost): MapRuntime {
     };
     mlnWebConfigureTileWorkers(tileWorkerCount, spawnTileWorker);
 
-    const loadShaper = async () => {
-      const shaper = await import("./pkg/mln_web_shaper.js");
-      await shaper.default();
-      return shaper;
-    };
-
     let frameRequest: number | null = null;
     let frameTimer: { at: number; id: ReturnType<typeof setTimeout> } | null =
       null;
@@ -463,7 +457,6 @@ export function createMapRuntime({ webgl2, post }: MapRuntimeHost): MapRuntime {
         width,
         height,
         ratio,
-        loadShaper,
         fallbackFontFaces,
         localIdeographs,
         style,

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #MISE description="Report the browser build's size by crate and function, or compare it with another commit's"
-#USAGE flag "--module <module>" default="maplibre_native_c" help="The module: maplibre_native_c or maplibre_native_c_gl (the C library's browser package for WebGPU or WebGL2), mln_web_shaper, or mln_web or mln_web_webgl (the browser demo)"
+#USAGE flag "--module <module>" default="maplibre_native_c" help="The module: maplibre_native_c or maplibre_native_c_gl (the C library's browser package for WebGPU or WebGL2), or mln_web or mln_web_webgl (the browser demo)"
 #USAGE flag "--top <n>" default="20" help="Rows per table"
 #USAGE flag "--json <path>" help="Write a JSON snapshot for the browser demo's size inspector (size.html)"
 #USAGE arg "[base]" help="A Git ref to compare with, uncommitted changes against it"
@@ -12,11 +12,9 @@
 # this checkout builds (tools/web-build.sh).
 set -euo pipefail
 source tools/web-build.sh
-# The shaper as the C library's package ships it.
 case "$usage_module" in
     maplibre_native_c) build=c-webgpu crate=maplibre_native_c ;;
     maplibre_native_c_gl) build=c-gl crate=maplibre_native_c ;;
-    mln_web_shaper) build=c-shaper-webgpu crate=mln_web_shaper ;;
     mln_web) build=demo crate=mln_web ;;
     mln_web_webgl) build=demo-webgl crate=mln_web ;;
     *) echo "error: unknown module $usage_module" >&2; exit 1 ;;

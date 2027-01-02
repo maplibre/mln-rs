@@ -18,9 +18,11 @@
 //!   layouts, and raster and raster-dem tiles' image decodes. The renderer
 //!   sends them only bytes, multiplexed over `Worker.postMessage`. Both sides
 //!   make their registry with `registry`.
-//! - On the map's thread again, once a style declares font faces: the shaper
-//!   module (`ffi/web-shaper`), which shapes and rasterizes them
-//!   (`mln_engine::web::shaper`). Maps without font faces never load it.
+//! - On the map's thread again, when a style needs complex or color font
+//!   shaping: the lazy `split_shaper.wasm` chunk (and `split_brotli.wasm` for
+//!   WOFF2 when the browser lacks `DecompressionStream("brotli")`), driven by
+//!   `mln_engine::web::shaper`. Simple monochrome LTR fonts stay on
+//!   `OffscreenCanvas` and never load either chunk.
 //!
 //! An instance has no threads, so background work runs in the slices of its
 //! pump (`mln_engine::web::pump`) when its event loop runs them.

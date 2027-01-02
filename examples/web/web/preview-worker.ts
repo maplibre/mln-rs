@@ -223,14 +223,6 @@ async function run(start: StartPreviews) {
     1 << 20, // Each preview has its own cache in each shared worker.
   );
 
-  // A style's font faces are shaped by a second module, which the instance
-  // loads the first time a style declares them.
-  const loadShaper = async () => {
-    const shaper = await import("./pkg/mln_web_shaper.js");
-    await shaper.default();
-    return shaper;
-  };
-
   size = [start.width, start.height];
   ratio = start.ratio;
   currentProjection = start.projection;
@@ -249,7 +241,6 @@ async function run(start: StartPreviews) {
         size[0],
         size[1],
         ratio,
-        loadShaper,
         fallbackFontFaces,
         localIdeographs,
         id,

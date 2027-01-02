@@ -53,6 +53,18 @@ extern "C" {
     #[wasm_bindgen(js_name = decompressBytes)]
     pub(crate) fn decompress_bytes_js(bytes: &js_sys::Uint8Array, format: &str) -> js_sys::Promise;
 
+    #[cfg(feature = "font-face-shaper")]
+    #[wasm_bindgen(js_name = supportsBrotliDecompression)]
+    pub(crate) fn supports_brotli_decompression_js() -> bool;
+
+    #[cfg(feature = "font-face-shaper")]
+    #[wasm_bindgen(js_name = decompressBytesCapped)]
+    pub(crate) fn decompress_bytes_capped_js(
+        bytes: &js_sys::Uint8Array,
+        format: &str,
+        expected_len: u32,
+    ) -> js_sys::Promise;
+
     #[wasm_bindgen(js_name = startFetch)]
     pub(crate) fn start_fetch_js(
         url: &str,

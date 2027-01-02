@@ -101,6 +101,48 @@ export async function decompressBytes(bytes, format) {
   return new Uint8Array(await new Response(out).arrayBuffer());
 }
 
+let brotliDecompressionSupported;
+
+export function supportsBrotliDecompression() {
+  if (brotliDecompressionSupported === undefined) {
+    try {
+      new DecompressionStream("brotli");
+      brotliDecompressionSupported = true;
+    } catch {
+      brotliDecompressionSupported = false;
+    }
+  }
+  return brotliDecompressionSupported;
+}
+
+export async function decompressBytesCapped(bytes, format, expectedLen) {
+  const input = new Response(bytes);
+  if (!input.body) throw new Error("decompression stream unavailable");
+  const reader = input.body
+    .pipeThrough(new DecompressionStream(format))
+    .getReader();
+  const out = new Uint8Array(expectedLen);
+  let offset = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (offset + value.byteLength > expectedLen) {
+        await reader.cancel().catch(() => {});
+        throw new Error("decompressed output exceeds expected length");
+      }
+      out.set(value, offset);
+      offset += value.byteLength;
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  if (offset !== expectedLen) {
+    throw new Error("decompressed output shorter than expected length");
+  }
+  return out;
+}
+
 export function startFetch(
   url,
   range,

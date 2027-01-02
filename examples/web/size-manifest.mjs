@@ -3,16 +3,11 @@
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-const ORDER = [
-  "maplibre_native_c_bg.json",
-  "maplibre_native_c_gl_bg.json",
-  "mln_web_shaper_bg.json",
-];
+const ORDER = ["maplibre_native_c_bg.json", "maplibre_native_c_gl_bg.json"];
 
 const LABELS = {
   "maplibre_native_c_bg.json": "maplibre_native_c (WebGPU)",
   "maplibre_native_c_gl_bg.json": "maplibre_native_c (WebGL 2)",
-  "mln_web_shaper_bg.json": "mln_web_shaper",
 };
 
 const dir = process.argv[2];

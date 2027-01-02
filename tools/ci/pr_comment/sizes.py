@@ -16,7 +16,6 @@ SIZE_ORDER = (
     "libmaplibre_native_c.so",
     "mln_web_bg.wasm",
     "mln_web_webgl_bg.wasm",
-    "mln_web_shaper_bg.wasm",
 )
 
 # Short human-readable labels for the summary line.

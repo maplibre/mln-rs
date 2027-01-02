@@ -232,10 +232,7 @@ impl GlyphPaint {
         Self::from_planes(planes | Self::PALETTE)
     }
 
-    pub(crate) fn wire(self) -> u32 {
-        if self == Self::SDF { 0 } else { self.0.get() }
-    }
-
+    #[cfg(feature = "font-face-shaper")]
     pub(crate) fn from_planes(planes: u32) -> Self {
         NonZeroU32::new(planes).map_or(Self::SDF, Self)
     }

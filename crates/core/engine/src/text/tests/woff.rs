@@ -76,6 +76,25 @@ fn woff2_decodes_to_a_font() {
 }
 
 #[test]
+fn woff2_split_stream_inspect_and_reconstruct_matches_decode() {
+    assert!(woff::is_woff2(WOFF2) && !woff::is_woff2(WOFF) && !woff::is_woff2(TTF));
+    let stream = woff::inspect_woff2_brotli_stream(WOFF2).unwrap();
+    assert!(stream.offset > 0 && stream.len > 0 && stream.uncompressed_size > 0);
+    let compressed = &WOFF2[stream.offset..stream.offset + stream.len];
+    let _ = wuff::decompress_woff2_with_custom_brotli(WOFF2, &mut |slice, expected_len| {
+        assert_eq!(slice, compressed);
+        assert_eq!(expected_len, stream.uncompressed_size);
+        Err("probe".into())
+    });
+    assert_eq!(
+        woff::reconstruct_woff2(WOFF2, vec![0; stream.uncompressed_size.saturating_sub(1)]),
+        Err(WoffError::InvalidWoff2)
+    );
+    assert_eq!(woff::inspect_woff2_brotli_stream(TTF), Err(WoffError::InvalidWoff2));
+    assert_eq!(woff::inspect_woff2_brotli_stream(b"wOF2"), Err(WoffError::InvalidWoff2));
+}
+
+#[test]
 fn to_sfnt_keeps_other_data_uncopied() {
     let data = FontData::from(Arc::new(TTF.to_vec()));
     let sfnt = woff::to_sfnt(data.clone()).unwrap();

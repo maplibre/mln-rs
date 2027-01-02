@@ -22,7 +22,6 @@ pub mod constants;
 #[cfg(feature = "font-face-shaper")]
 mod face;
 pub mod font_face_engine;
-pub mod font_face_wire;
 #[cfg(any(feature = "system-fonts", target_family = "wasm"))]
 pub(crate) mod font_name;
 pub(crate) mod font_stack;
@@ -48,7 +47,7 @@ pub mod tiny_sdf;
 pub(crate) mod web_font_utils;
 pub(crate) mod weight;
 #[cfg(feature = "font-face-shaper")]
-mod woff;
+pub(crate) mod woff;
 
 pub use arabic::shape_arabic;
 pub use bidi::{BiDiRun, starts_right_to_left, visual_runs};

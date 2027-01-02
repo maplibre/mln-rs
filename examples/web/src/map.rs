@@ -30,7 +30,7 @@ use mln_engine::gestures::{
 use mln_engine::map::{CameraChange, CameraChangeSource, MapEvent};
 use mln_engine::query::{RenderedQueryGeometry, RenderedQueryOptions};
 use mln_engine::target::{DemandMode, FrameDisposition, Surface};
-use mln_engine::web::{pump, shaper};
+use mln_engine::web::pump;
 use mln_engine::{Context, ContextOptions, Map, MapOptions, MapTarget};
 use mln_example_common::app::{
     App, ControlEdit, HostRequest, Inspection, LiveCamera, LodState, MapPopup, StyleLoad, TapEvent, ToolState,
@@ -192,10 +192,7 @@ impl WebMap {
     /// attaches a surface target presenting to `canvas` (an `HTMLCanvasElement`
     /// or `OffscreenCanvas`) with the build's backend: the browser's WebGPU, or
     /// WebGL2 in the `webgl` build. The tiles' workers run in the Web Workers
-    /// that `mlnWebConfigureTileWorkers` set up.
-    /// `load_shaper()` returns a promise of the shaper module
-    /// (`web/pkg/mln_web_shaper.js`), initialized; the map calls it the first
-    /// time a style declares font faces. `fallback_font_faces` is the JSON
+    /// that `mlnWebConfigureTileWorkers` set up. `fallback_font_faces` is the JSON
     /// array of font files that every font stack falls back to, each an
     /// object with a `url` and an optional `unicode-range`, as in a font face
     /// of a style's `font-faces`. With `local_ideographs`, the map draws CJK
@@ -219,14 +216,12 @@ impl WebMap {
         width: u32,
         height: u32,
         pixel_ratio: f64,
-        load_shaper: js_sys::Function,
         fallback_font_faces: Option<String>,
         local_ideographs: bool,
         style: String,
         cap_drape_memory: Option<bool>,
         video_host: Option<VideoHost>,
     ) -> Result<WebMap, JsValue> {
-        shaper::set_loader(load_shaper);
         let options = ContextOptions {
             fetch_preloads: PRELOADS.with(|preloads| preloads.borrow().clone()),
             ..ContextOptions::default()

@@ -15,8 +15,7 @@ correctness, not another renderer's code.
 - `crates/`: the published Rust libraries (`core/`, `backends/`, `plugin-sdk/`,
   `plugins/`).
 - `ffi/`: the C API (`c/`), plugin ABI (`plugin-abi/`), C plugin adapter
-  (`plugin-c/`), runtime (`runtime/`), and browser font-shaper module
-  (`web-shaper/`).
+  (`plugin-c/`), and runtime (`runtime/`).
 - `examples/`: apps that run mln-rs.
 - `tools/`: tools for developing mln-rs.
 

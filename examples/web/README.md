@@ -115,11 +115,12 @@ page (main thread): WebMap: a context, its map and `<canvas>` target
 - The module comes in two builds, and a browser downloads only one: WebGPU
   (mln_webgpu), or WebGL2 (mln_gl, the `webgl` feature without the default ones)
   for browsers without a working WebGPU.
-- Shaping font faces (complex scripts, right-to-left text) needs HarfRust,
-  skrifa and the glyph rasterizer, a large share of the code, so it lives in a
-  second module, [ffi/web-shaper](../../ffi/web-shaper). The map loads it the
-  first time a style declares `font-faces`. A panic there drops the affected
-  text instead of stopping the map.
+- Shaping complex or color font faces (complex scripts, right-to-left text,
+  color glyphs) needs HarfRust, skrifa, and the glyph rasterizer, so browser
+  builds split them into a lazy `wasm-split` chunk (`split_shaper.wasm`) and
+  split the Rust WOFF2 Brotli fallback into `split_brotli.wasm` (only loaded
+  when the browser lacks `DecompressionStream("brotli")`). Simple monochrome LTR
+  faces stay on `OffscreenCanvas` without loading either chunk.
 - Images decode with the browser's decoders, so the module carries none.
 - Video sources play in `<video>` elements on the page's thread
   ([web/video.ts](web/video.ts)). The map's players (mln_builtins' `WebPlayers`)
@@ -148,11 +149,10 @@ with brotli, and `mise run web:size main` how that changed from another commit.
 The package exports the whole C API, so all of it is linked, as for a host that
 ships it. `--json <path>` writes a JSON snapshot that can be opened or compared
 in the browser demo's size inspector (`size.html`), which published builds
-populate with `maplibre_native_c` and `mln_web_shaper`. The task builds the
-module as the release build does, keeping the function names that
-tools/binary-size reads, and leaves out the name section, which the shipped
-module doesn't have. `--module` picks the package's WebGL2 build, the shaper, or
-this demo's modules instead.
+populate with `maplibre_native_c`. The task builds the module as the release
+build does, keeping the function names that tools/binary-size reads, and leaves
+out the name section, which the shipped module doesn't have. `--module` picks
+the package's WebGL2 build or this demo's modules instead.
 
 ## Check
 

@@ -10,9 +10,9 @@ include.workspace = true
 # The browser build: the map and its tile workers in Web Workers, each a
 # wasm instance of the same module with its own memory
 # (wasm32-unknown-unknown, no atomics). `mise run web:build` builds it into
-# web/pkg, with the font-face shaper the map loads for styles with font faces
-# (ffi/web-shaper; mln_engine's in-process shaper stays off here); never
-# released.
+# web/pkg with lazy wasm-split chunks for optional features (including
+# `split_shaper.wasm` and `split_brotli.wasm` for complex/color font faces);
+# never released.
 publish = false
 autotests = false
 
@@ -38,6 +38,7 @@ js-sys.workspace = true
 # The video sources' players (`WebPlayers`).
 mln_builtins = { workspace = true, default-features = true }
 mln_engine = { workspace = true, features = [
+  "font-face-shaper",
   "locale",
   "mlt",
   "mvt",

@@ -42,10 +42,10 @@ pmtiles = ["dep:bytes", "dep:pmtiles"]
 mvt = ["dep:fast-mvt"]
 # Exports the browser host's `mlnWeb*` `wasm-bindgen` entry points
 # (`mlnWebConfigureTileWorkers`, `mlnWebEnsureTileWorkers`,
-# `mlnWebTileWorkerMessage`, `mlnWebSetPanicHook`, `mlnWebSetShaperLoader`,
-# `mlnWebStopPump`) and map-only `libm` overrides. Standalone Wasm helper
-# modules that only link a subset of `mln_engine` (such as `ffi/web-shaper`)
-# leave this off so unused exports are not rooted in their Wasm binaries.
+# `mlnWebTileWorkerMessage`, `mlnWebSetPanicHook`, `mlnWebStopPump`) and
+# map-only `libm` overrides. Standalone Wasm helper modules that only link a
+# subset of `mln_engine` leave this off so unused exports are not rooted in
+# their Wasm binaries.
 web-exports = []
 # The backends that render targets draw with, each where its platform has it:
 # Metal on Apple's, Vulkan elsewhere but in the browser, D3D12 on Windows,
@@ -61,12 +61,10 @@ vulkan = ["dep:mln_vulkan", "mln_vulkan?/macos"]
 d3d12 = ["dep:mln_d3d12"]
 gl = ["dep:mln_gl", "mln_gl?/macos"]
 # The style's font faces shaped in-process with `text::Shaper`
-# (HarfRust), the default FontFaceEngine (src/text/font_face_engine.rs). The
-# workspace's packages depend on this crate without its default features,
-# and those that render natively (mln-rs-runtime, and mln-rs,
-# examples/desktop, tools/render-test and tools/bench) turn this one on. The browser build (examples/web) leaves it
-# off: HarfRust, skrifa and the glyph rasterizer go into its second module,
-# ffi/web-shaper, which its map loads only for styles with font faces.
+# (HarfRust), the default FontFaceEngine (src/text/font_face_engine.rs). In
+# split browser builds (`--cfg mln_wasm_split`), HarfRust, skrifa, and the
+# glyph rasterizer are split into `split_shaper.wasm` (and the WOFF2 Brotli
+# fallback into `split_brotli.wasm`) and loaded lazily on demand.
 font-face-shaper = [
   "dep:ab_glyph_rasterizer",
   "dep:harfrust",

@@ -35,7 +35,6 @@ lacks() {
 dev_shell cargo clippy --target wasm32-unknown-unknown -p mln-rs -p mln-rs-runtime
 lacks '^(rusqlite|i_overlay) ' -p mln-rs -p mln-rs-runtime --edges normal
 cargo clippy --target wasm32-unknown-unknown -p mln-rs-web
-cargo clippy --target wasm32-unknown-unknown -p mln-rs-web-shaper
 cargo clippy --target wasm32-unknown-unknown -p mln-rs-web --no-default-features --features webgl
 cargo clippy --target wasm32-unknown-unknown -p mln-rs-web --features gpu-check
 cargo clippy --target wasm32-unknown-unknown -p mln-rs-web --no-default-features --features webgl,gpu-check
@@ -45,21 +44,20 @@ lacks '^rusqlite ' -p mln-rs-web --edges normal
 lacks '^cc ' -p mln-rs-web --edges normal,build,no-proc-macro
 lacks '^(mln-rs-gl|glow|mln-rs-wgpu|wgpu) ' -p mln-rs-web --edges normal
 lacks '^(mln-rs-webgpu|mln-rs-wgpu|wgpu) ' -p mln-rs-web --no-default-features --features webgl --edges normal
-# `resvg` 0.50 enables `tiny-skia`'s default `png-format` feature, bringing
-# `png` into `mln-rs-web` via `mln-rs-vector-sprites` (stripped by LTO in
-# release builds); `mln-rs-c` below still forbids `png` outright.
-lacks '^(image-webp|harfrust|skrifa|ab_glyph_rasterizer|wuff) ' -p mln-rs-web --edges normal
+lacks '^image-webp ' -p mln-rs-web --edges normal
 lacks '^icu_' -p mln-rs-web --edges normal
 lacks '^(tracing|tracing-core|tracing-log|tracing-subscriber) ' -p mln-rs-web --edges normal
 for backend in webgpu gl; do
-    for features in "$backend" "$backend,mvt,pmtiles,spatial-expressions,locale,mlt,layers,video,plugins"; do
-        cargo clippy --target wasm32-unknown-unknown -p mln-rs-c --no-default-features --features "$features"
-        lacks '^(rusqlite|icu_|i_overlay|png|image-webp|harfrust|skrifa|ab_glyph_rasterizer|wuff|tracing|tracing-core|tracing-log) ' -p mln-rs-c --no-default-features --features "$features" --edges normal
-        lacks '^cc ' -p mln-rs-c --no-default-features --features "$features" --edges normal,build
-    done
+    cargo clippy --target wasm32-unknown-unknown -p mln-rs-c --no-default-features --features "$backend"
+    lacks '^(rusqlite|icu_|i_overlay|png|image-webp|harfrust|skrifa|ab_glyph_rasterizer|wuff|tracing|tracing-core|tracing-log) ' -p mln-rs-c --no-default-features --features "$backend" --edges normal
+    lacks '^cc ' -p mln-rs-c --no-default-features --features "$backend" --edges normal,build
+    full="$backend,mvt,pmtiles,spatial-expressions,locale,mlt,font-face-shaper,layers,video,plugins"
+    cargo clippy --target wasm32-unknown-unknown -p mln-rs-c --no-default-features --features "$full"
+    lacks '^(rusqlite|icu_|i_overlay|image-webp|tracing|tracing-core|tracing-log) ' -p mln-rs-c --no-default-features --features "$full" --edges normal
+    lacks '^cc ' -p mln-rs-c --no-default-features --features "$full" --edges normal,build
 done
-lacks '^(mln-rs-gl|glow|mln-rs-wgpu|wgpu) ' -p mln-rs-c --no-default-features --features webgpu,mvt,pmtiles,spatial-expressions,locale,mlt,layers,video,plugins --edges normal
-lacks '^(mln-rs-webgpu|mln-rs-wgpu|wgpu) ' -p mln-rs-c --no-default-features --features gl,mvt,pmtiles,spatial-expressions,locale,mlt,layers,video,plugins --edges normal
+lacks '^(mln-rs-gl|glow|mln-rs-wgpu|wgpu) ' -p mln-rs-c --no-default-features --features webgpu,mvt,pmtiles,spatial-expressions,locale,mlt,font-face-shaper,layers,video,plugins --edges normal
+lacks '^(mln-rs-webgpu|mln-rs-wgpu|wgpu) ' -p mln-rs-c --no-default-features --features gl,mvt,pmtiles,spatial-expressions,locale,mlt,font-face-shaper,layers,video,plugins --edges normal
 # Lint the lazy Wasm code-splitting runtime and split seams.
-RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }--cfg mln_wasm_split" cargo clippy --target wasm32-unknown-unknown -p mln-rs-c --no-default-features --features webgpu,mvt,pmtiles,spatial-expressions,locale,mlt,layers,video,plugins
+RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }--cfg mln_wasm_split" cargo clippy --target wasm32-unknown-unknown -p mln-rs-c --no-default-features --features webgpu,mvt,pmtiles,spatial-expressions,locale,mlt,font-face-shaper,layers,video,plugins
 RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }--cfg mln_wasm_split" cargo clippy --target wasm32-unknown-unknown -p mln-rs-web

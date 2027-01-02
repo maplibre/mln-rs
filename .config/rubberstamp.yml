@@ -6,10 +6,9 @@ context: >-
   and the browser. `src/` is the `mln-rs` facade crate, `crates/` holds the
   published Rust libraries (`core/`, `backends/`, `plugin-sdk/`, and
   `plugins/`), `ffi/` holds the C API (`c/`), plugin ABI (`plugin-abi/`), C
-  plugin adapter (`plugin-c/`), runtime (`runtime/`), and browser font-shaper
-  module (`web-shaper/`), `examples/` holds the desktop and browser apps,
-  `tools/` holds developer and test tooling, and `.config/mise/` defines build
-  and test tasks.
+  plugin adapter (`plugin-c/`), and runtime (`runtime/`), `examples/` holds the
+  desktop and browser apps, `tools/` holds developer and test tooling, and
+  `.config/mise/` defines build and test tasks.
 
 labels:
   context: >-
@@ -402,7 +401,6 @@ ci:
             files:
               - crates/backends/webgpu/**
               - crates/core/gfx/src/webgpu/**
-              - ffi/web-shaper/**
               - ffi/c/web-package/**
               - ffi/c/web-check/**
               - examples/web/**
