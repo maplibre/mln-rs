@@ -139,7 +139,8 @@ class PlanTest(unittest.TestCase):
     def test_outputs_name_each_job_once_and_build_matrices(self) -> None:
         result = outputs(selected(["linux-x64", "linux-arm64", "web"]), secrets=False)
         self.assertEqual(
-            result["jobs"], ["commits", "lint", "test", "backend", "web"]
+            result["jobs"],
+            ["commits", "lint", "test", "backend", "web", "web-baseline"],
         )
         self.assertFalse(result["secrets"])
         self.assertEqual(
@@ -387,7 +388,9 @@ class PlanCommandTest(unittest.TestCase):
             all_units="false",
             units='["web"]',
         )
-        self.assertEqual(json.loads(parsed["jobs"]), ["commits", "lint", "web"])
+        self.assertEqual(
+            json.loads(parsed["jobs"]), ["commits", "lint", "web", "web-baseline"]
+        )
         self.assertEqual(parsed["secrets"], "true")
         self.assertEqual(json.loads(parsed["test"]), {"include": []})
         self.assertEqual(json.loads(parsed["backend"]), {"include": []})

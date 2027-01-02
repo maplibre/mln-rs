@@ -394,7 +394,8 @@ ci:
     web:
       covers: >-
         Browser WASM builds (WebGPU and WebGL2) checked in headless Chromium
-        against native renders, the C library's browser packages, TypeScript
+        against native renders, WebGL2 also in the Chromium, Firefox and WebKit
+        of Baseline 2023, the C library's browser packages, TypeScript
         typechecking, and web unit tests. Catches wasm32, browser WebGPU and
         WebGL2 rendering, and JS/TS integration issues.
       rules:

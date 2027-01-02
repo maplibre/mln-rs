@@ -5,11 +5,12 @@
 // Firefox or WebKit (`playwright-core install firefox webkit`), or an
 // installed browser through a Playwright channel (`chrome`, `msedge`,
 // `moz-firefox`) or its executable, draw on the machine's GPU, as Chromium
-// does with `onGpu`.
+// does with `onGpu`. `baseline` takes the old browsers of baseline.mjs.
 
-import { chromium, firefox, webkit } from "playwright-core";
+import * as current from "playwright-core";
+import * as old from "playwright-core-baseline";
 
-const browsers = { chromium, firefox, webkit };
+import { baselineExecutable } from "./baseline.mjs";
 
 // Chromium on SwiftShader, for WebGPU and for compositing through Vulkan:
 // with headless Chromium's default GL compositing, the copy of the frame
@@ -38,28 +39,53 @@ const offline = "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1";
 
 /**
  * Launches `browser` (`chromium`, `firefox` or `webkit`) headless and
- * offline: Playwright's build, or the one of `channel` or at `executable`.
+ * offline: Playwright's build, the one of `channel` or at `executable`, or
+ * with `baseline` the one from Baseline 2023. `angle` names what Chromium's
+ * WebGL draws with, in place of the choice below.
  * Chromium draws its WebGPU on SwiftShader unless `onGpu`; the others draw on the
  * machine's GPU, and only Chromium is kept offline. Returns the browser,
  * whose `open(url)` opens a tab in a window as large as the largest view,
- * and `swiftshader`, whether its WebGPU should be SwiftShader. Chromium's
+ * and `swiftshader`, whether its WebGPU should name SwiftShader. Chromium's
  * also has `crashGpuProcess()`, which crashes its GPU process: every tab
  * loses its WebGPU devices and WebGL contexts, and Chromium starts another.
  */
-export async function launch({ browser, channel, executable, onGpu }) {
-  const type = browsers[browser];
+export async function launch({
+  browser,
+  channel,
+  executable,
+  onGpu,
+  baseline,
+  angle,
+}) {
+  const { chromium, firefox, webkit } = baseline ? old.default : current;
+  const type = { chromium, firefox, webkit }[browser];
   if (!type)
     throw new Error(`--browser is chromium, firefox or webkit, not ${browser}`);
   const env = { ...process.env };
   delete env.VK_DRIVER_FILES; // the native runner's driver
   const isChromium = browser === "chromium";
+  // Chromium's new headless mode, which is the full browser, rather than the
+  // headless shell: a channel of Playwright's, and for the old Playwright a
+  // flag that it doesn't know of.
+  const newHeadless = !isChromium
+    ? {}
+    : baseline
+      ? { headless: false }
+      : { channel: channel ?? "chromium" };
   const instance = await type.launch({
-    // Playwright's Chromium is the full Chromium, in its new headless mode,
-    // rather than the headless shell.
-    channel: channel ?? (isChromium ? "chromium" : undefined),
-    executablePath: executable,
+    channel,
+    ...newHeadless,
+    executablePath:
+      executable ?? (baseline ? await baselineExecutable(browser) : undefined),
     args: isChromium
-      ? [...(onGpu ? gpu : software), offline, "--use-mock-keychain"]
+      ? [
+          ...(onGpu ? gpu : software),
+          offline,
+          "--use-mock-keychain",
+          ...(baseline ? ["--headless=new"] : []),
+          // The last one counts.
+          ...(angle ? [`--use-angle=${angle}`] : []),
+        ]
       : [],
     env,
   });
@@ -68,7 +94,7 @@ export async function launch({ browser, channel, executable, onGpu }) {
   });
   return {
     name: `${browser} ${instance.version()}${channel ? ` (${channel})` : ""}`,
-    swiftshader: isChromium && !onGpu,
+    swiftshader: isChromium && !onGpu && !baseline,
     open: (url) => open(context, url),
     close: () => instance.close(),
     crashGpuProcess: isChromium
@@ -109,7 +135,8 @@ async function open(context, url) {
     // Only the console's calls: the browser's own messages, such as the
     // 404s of the fixtures that no asset directory has, come without arguments.
     if (message.args().length === 0) return;
-    const where = workers.get(message.worker()) ?? "page";
+    // The old Playwright doesn't say which worker.
+    const where = workers.get(message.worker?.()) ?? "page";
     if (process.env.MLN_WEB_CHECK_LOG)
       console.error(`[${where}] ${message.text()}`);
     if (message.type() === "error") report(`${where}: ${message.text()}`);

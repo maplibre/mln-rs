@@ -167,6 +167,10 @@ run = [
   "cargo clippy --target i686-unknown-linux-gnu -p mln-rs-c",
 ]
 
+[tasks."check:baseline"]
+description = "Check that the browser packages' JavaScript stays within Baseline 2023 (docs/browser-support.md)"
+run = "examples/web/node_modules/.bin/eslint --config examples/web/baseline.eslint.config.mjs 'crates/**/*.js' 'ffi/c/web-package/*.js'"
+
 [tasks."ci:test-scripts"]
 description = "Run unit tests for CI scripts in tools/ci/"
 run = "python3 -m unittest discover -s tools/ci -p '*_test.py'"

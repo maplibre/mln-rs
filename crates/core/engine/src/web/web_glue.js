@@ -16,6 +16,7 @@ let readbackCanvas;
 let readbackCtx;
 
 async function readFrameRaw(bitmap) {
+  // eslint-disable-next-line baseline-js/use-baseline -- Baseline 2024: decodeStraight reads a canvas where it's missing.
   const frame = new VideoFrame(bitmap, { timestamp: 0 });
   try {
     const { width, height } = bitmap;

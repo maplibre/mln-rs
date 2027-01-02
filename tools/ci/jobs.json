@@ -229,5 +229,6 @@
     "mise_env": "target-apple"
   },
   { "job": "web", "unit": "web" },
+  { "job": "web-baseline", "unit": "web" },
   { "job": "bench", "unit": "bench" }
 ]

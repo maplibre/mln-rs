@@ -39,6 +39,7 @@
 //                        (Firefox)
 //   --executable <path>  the browser's executable, instead of Playwright's or
 //                        the channel's
+//   --baseline           the browser from Baseline 2023 (baseline.mjs)
 //   --gpu                Chromium draws on the machine's GPU, not SwiftShader
 //
 // Chromium's WebGPU adapter is SwiftShader, which it bundles, so the
@@ -101,6 +102,7 @@ const { values: options } = parseArgs({
     browser: { type: "string", default: "chromium" },
     channel: { type: "string" },
     executable: { type: "string" },
+    baseline: { type: "boolean", default: false },
     gpu: { type: "boolean", default: false },
   },
 });
@@ -129,12 +131,14 @@ const server = await startServer({
   views: [...views, inspectionView],
   fixtures,
 });
-const browser = await launch({
+const launchOptions = {
   browser: options.browser,
   channel: options.channel,
   executable: options.executable,
   onGpu: options.gpu,
-});
+  baseline: options.baseline,
+};
+const browser = await launch(launchOptions);
 const context = { browser, server, workers, backend: options.backend };
 let failures = [];
 try {
@@ -151,9 +155,15 @@ try {
     throw new Error(`the page's WebGPU adapter is ${gpu}, not SwiftShader`);
 
   failures = await compare();
-  const gpuCheck = await checkGpu(context, views[0]);
-  console.log(`a check of the map's GPU: ${gpuCheck ?? "passed"}`);
-  if (gpuCheck) failures.push(`a check of the map's GPU: ${gpuCheck}`);
+  if (options.baseline && options.browser === "webkit") {
+    console.log(
+      "a check of the map's GPU: skipped, it needs WebGL2 on an OffscreenCanvas (baseline.mjs)",
+    );
+  } else {
+    const gpuCheck = await checkGpu(context, views[0]);
+    console.log(`a check of the map's GPU: ${gpuCheck ?? "passed"}`);
+    if (gpuCheck) failures.push(`a check of the map's GPU: ${gpuCheck}`);
+  }
   for (const [where, instance] of [
     ["map", "the map's instance"],
     ["tile", "a tile worker's instance"],
@@ -172,7 +182,7 @@ try {
     `a comparison with GL JS: ${comparing ?? "GL JS's map covers the page's, right of the divider"}`,
   );
   if (comparing) failures.push(`a comparison with GL JS: ${comparing}`);
-  const video = await checkVideo(context);
+  const video = await checkVideoSource();
   console.log(
     `a video source: ${video ?? "its quarters keep their colors and places, and it moves on"}`,
   );
@@ -194,6 +204,25 @@ try {
 if (failures.length > 0) {
   console.log(`\nfailed:\n  ${failures.join("\n  ")}`);
   process.exitCode = 1;
+}
+
+/**
+ * Checks a video source, for which the old Chromium gets a browser of its own,
+ * on SwiftShader: on Mesa's llvmpipe, which its WebGL may draw with, it loses
+ * the context or fails to make an ImageBitmap of a video, in any page.
+ */
+async function checkVideoSource() {
+  if (!options.baseline || options.browser !== "chromium")
+    return checkVideo(context);
+  const onSwiftshader = await launch({
+    ...launchOptions,
+    angle: "swiftshader",
+  });
+  try {
+    return await checkVideo({ ...context, browser: onSwiftshader });
+  } finally {
+    await onSwiftshader.close();
+  }
 }
 
 /** Loads every view, then compares the frames with native renders; returns what failed. */

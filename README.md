@@ -18,7 +18,8 @@ An experimental [MapLibre](https://maplibre.org) map renderer written in Rust
 [MapLibre Style Spec](https://maplibre.org/maplibre-style-spec/) across native
 platforms and the browser, usable as a Rust crate or through its
 [C API](ffi/c/README.md). You can also opt in to
-[experimental style extensions](docs/experimental-style.md).
+[experimental style extensions](docs/experimental-style.md). In the browser it
+supports [Baseline 2023](docs/browser-support.md).
 
 ## Getting Started
 
