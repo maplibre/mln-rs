@@ -196,8 +196,7 @@ Where the browser has no WebGPU, use `--backend webgl2`.
 `--baseline --backend webgl2` runs the check in a browser from 2023, which it
 downloads the first time (check/baseline.mjs): Chromium or Firefox on x64 Linux,
 where Firefox needs an X display (`xvfb-run`), and WebKit or Firefox on Apple
-silicon. That Firefox plays no video on current versions of macOS, so the check
-of a video source fails there.
+silicon.
 
 Before the first run, install the Chromium that the lockfile's playwright-core
 pins, and on Linux keep lavapipe installed for the native runner, or point
