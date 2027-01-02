@@ -22,7 +22,8 @@ mod math;
 pub mod pump;
 pub mod shaper;
 #[cfg(mln_wasm_split)]
-pub(crate) mod split;
+#[doc(hidden)]
+pub mod split;
 pub mod tile_worker;
 pub mod tile_workers;
 

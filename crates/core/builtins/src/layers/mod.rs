@@ -13,6 +13,80 @@
     allow(dead_code, reason = "shared layer helpers may be unused when only a subset of layer-* features is enabled")
 )]
 
+#[cfg(all(target_family = "wasm", mln_wasm_split))]
+macro_rules! define_lazy_layer_split {
+    (
+        chunk: $chunk_name:literal,
+        load_fn: $load_fn:ident,
+        import_fn: $import_fn:ident,
+        export_name: $export_name:literal,
+        layer: $layer_ty:ty $(,)?
+    ) => {
+        #[expect(unsafe_code, reason = "wasm-split placeholder import and export for lazy layer chunk")]
+        mod split {
+            use std::ffi::c_void;
+            use std::sync::Arc;
+
+            use mln_engine::layer::ErasedLayerType;
+            use mln_engine::web::split::{LoadCallbackFn, SplitChunk, SplitLoader};
+
+            #[link(wasm_import_module = "__wasm_split_placeholder__")]
+            unsafe extern "C" {
+                fn $load_fn(callback: LoadCallbackFn, data: *const c_void);
+                fn $import_fn(call: *mut c_void);
+            }
+
+            unsafe extern "C" fn on_loaded(_data: *const c_void, ok: bool) {
+                LOADER.with(|loader| loader.finish(ok));
+            }
+
+            thread_local! {
+                static LOADER: SplitLoader = const { SplitLoader::new($load_fn, on_loaded) };
+            }
+
+            fn is_loaded() -> bool {
+                LOADER.with(SplitLoader::is_loaded)
+            }
+
+            fn preload() {
+                LOADER.with(SplitLoader::preload);
+            }
+
+            fn ensure_loaded(done: Box<dyn FnOnce(bool)>) {
+                LOADER.with(|loader| loader.ensure_loaded(done));
+            }
+
+            pub(super) const fn chunk() -> SplitChunk {
+                SplitChunk { name: $chunk_name, is_loaded, preload, ensure_loaded }
+            }
+
+            struct InitCall {
+                entry: Option<Arc<dyn ErasedLayerType>>,
+            }
+
+            #[unsafe(export_name = $export_name)]
+            extern "C" fn split_init_export(call: *mut c_void) {
+                // SAFETY: `call` points to a live `InitCall` created by `init` on the stack.
+                let call = unsafe { &mut *call.cast::<InitCall>() };
+                call.entry = Some(mln_engine::layer::erased_entry::<$layer_ty>());
+            }
+
+            /// # Safety
+            ///
+            /// Caller must ensure `is_loaded()` is true.
+            pub(super) unsafe fn init() -> Option<Arc<dyn ErasedLayerType>> {
+                let mut call = InitCall { entry: None };
+                // SAFETY: caller guarantees this split chunk is loaded.
+                unsafe { $import_fn((&raw mut call).cast::<c_void>()) };
+                call.entry
+            }
+        }
+    };
+}
+
+#[cfg(all(target_family = "wasm", mln_wasm_split))]
+use define_lazy_layer_split;
+
 mod atlas_binding;
 #[cfg(feature = "layer-background")]
 pub mod background;

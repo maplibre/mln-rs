@@ -115,6 +115,28 @@ impl RegistryBuilder {
         Ok(())
     }
 
+    /// Registers a layer type whose render and layout halves live in a lazy
+    /// Wasm split chunk while its style half `S` stays in the primary module.
+    #[cfg(all(target_family = "wasm", mln_wasm_split))]
+    #[doc(hidden)]
+    pub fn add_lazy_layer_type<S: StyleLayerType + Default>(
+        &mut self,
+        chunk: crate::web::split::SplitChunk,
+        init: unsafe fn() -> Option<Arc<dyn ErasedLayerType>>,
+        extra_layout_split: Option<fn(&mln_style::layer::LayerStyle) -> Option<crate::web::split::SplitChunk>>,
+    ) -> Result<(), RegisterError> {
+        let style = S::default();
+        let name = style.name();
+        if self.layer_types.contains_key(name) {
+            return Err(RegisterError::Duplicate(name.to_owned()));
+        }
+        self.layer_types.insert(
+            Arc::from(name),
+            Arc::new(crate::layer::layer_type::LazyLayerEntry::new::<S>(chunk, init, extra_layout_split)),
+        );
+        Ok(())
+    }
+
     /// Adds the layer type of `P`, a placement participant, both its
     /// halves, whose layers place with `P` ([`Placement`]). Fails for a name
     /// that an earlier type took.

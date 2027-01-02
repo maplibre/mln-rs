@@ -25,6 +25,8 @@ mod radial;
 mod skeleton;
 mod straight_skeleton;
 
+use std::cell::Cell;
+
 use glam::{DVec2, Vec2};
 use mln_style::geometry::Point;
 use mln_style::hash::HashMap;
@@ -83,6 +85,17 @@ impl Roof {
         self.rises.len() + self.vertices.len()
     }
 
+    /// Runs `f` with a reusable thread-local [`Roof`] buffer.
+    pub(crate) fn with_shared<R>(f: impl FnOnce(&mut Roof) -> R) -> R {
+        thread_local! {
+            static SHARED_ROOF: Cell<Option<Roof>> = const { Cell::new(None) };
+        }
+        let mut roof = SHARED_ROOF.try_with(Cell::take).ok().flatten().unwrap_or_default();
+        let result = f(&mut roof);
+        let _ = SHARED_ROOF.try_with(|shared| shared.set(Some(roof)));
+        result
+    }
+
     /// Empties the roof, keeping its vectors for the next.
     fn clear(&mut self) {
         self.outline.iter_mut().for_each(Vec::clear);
@@ -132,20 +145,34 @@ pub(super) enum Direction {
     Facing(DVec2),
 }
 
-/// The roof of `shape` over `polygon`, an outer ring and its holes,
-/// built in `tessellator`'s scratch,
-/// which keeps it until the next. `None` for a flat roof, and for a polygon
-/// that a roof can't be laid out over, which is flat too.
+/// The roof of `shape` over `polygon`, an outer ring and its holes, built into
+/// `out`. `None` for a flat roof, and for a polygon that a roof can't be laid
+/// out over, which is flat too.
 pub(super) fn build<'t>(
     polygon: &[Vec<Point<i16>>],
     shape: FillExtrusionRoofShapeType,
     direction: Direction,
-    tessellator: &'t mut Tessellator,
+    tessellator: &mut Tessellator,
+    out: &'t mut Roof,
 ) -> Option<&'t Roof> {
-    use FillExtrusionRoofShapeType::{HalfHipped, Hipped, SideHalfHipped, SideHipped};
     if shape == FillExtrusionRoofShapeType::Flat {
         return None;
     }
+    #[cfg(all(target_family = "wasm", mln_wasm_split))]
+    let built = split::build_into(polygon, shape, direction, tessellator, out);
+    #[cfg(not(all(target_family = "wasm", mln_wasm_split)))]
+    let built = build_into_impl(polygon, shape, direction, tessellator, out);
+    built.then_some(&*out)
+}
+
+fn build_into_impl(
+    polygon: &[Vec<Point<i16>>],
+    shape: FillExtrusionRoofShapeType,
+    direction: Direction,
+    tessellator: &mut Tessellator,
+    out: &mut Roof,
+) -> bool {
+    use FillExtrusionRoofShapeType::{HalfHipped, Hipped, SideHalfHipped, SideHipped};
     // The bearing of a one-ended hip points along the ridge toward
     // the hip. Without it there is no way to choose an end.
     let (shape, direction) = match (shape, direction) {
@@ -154,21 +181,67 @@ pub(super) fn build<'t>(
         (SideHalfHipped, _) => (HalfHipped, direction),
         _ => (shape, direction),
     };
-    // The scratch is the tessellator's, which triangulates the roof too.
-    let mut scratch = std::mem::take(&mut tessellator.roof);
-    let built = scratch.build(polygon, shape, direction, tessellator);
-    if built && !scratch.roof.downward.is_empty() {
-        scratch.roof.flat_cap.extend(tessellator.triangulate(polygon).iter().map(|&[a, b, c]| [a, c, b]));
+    thread_local! {
+        static SCRATCH: Cell<Option<RoofScratch>> = const { Cell::new(None) };
     }
-    tessellator.roof = scratch;
-    built.then_some(&tessellator.roof.roof)
+    let mut scratch = SCRATCH.try_with(Cell::take).ok().flatten().unwrap_or_default();
+    let built = scratch.build(polygon, shape, direction, tessellator, out);
+    if built && !out.downward.is_empty() {
+        out.flat_cap.extend(tessellator.triangulate(polygon).iter().map(|&[a, b, c]| [a, c, b]));
+    }
+    let _ = SCRATCH.try_with(|shared| shared.set(Some(scratch)));
+    built
 }
 
-/// What building a roof keeps for the next: the roof, which [`build`]
-/// returns, and the vectors it is worked out in.
+#[cfg(all(target_family = "wasm", mln_wasm_split))]
+#[expect(unsafe_code, reason = "wasm-split export entry point for pitched roof generation")]
+mod split {
+    use std::ffi::c_void;
+
+    use mln_style::geometry::Point;
+    use mln_style::types::FillExtrusionRoofShapeType;
+
+    use super::{Direction, Roof, build_into_impl};
+    use crate::layers::fill_extrusion::roof_split;
+    use crate::layers::tessellator::Tessellator;
+
+    struct BuildCall<'a> {
+        polygon: &'a [Vec<Point<i16>>],
+        shape: FillExtrusionRoofShapeType,
+        direction: Direction,
+        tessellator: &'a mut Tessellator,
+        out: &'a mut Roof,
+        built: bool,
+    }
+
+    #[unsafe(export_name = "__wasm_split_00roof00_export_00000000000000000000000000000001")]
+    extern "C" fn split_build_export(call: *mut c_void) {
+        // SAFETY: `call` points to a live `BuildCall` created by `build_into` on the stack.
+        let call = unsafe { &mut *call.cast::<BuildCall<'_>>() };
+        call.built = build_into_impl(call.polygon, call.shape, call.direction, call.tessellator, call.out);
+    }
+
+    pub(super) fn build_into(
+        polygon: &[Vec<Point<i16>>],
+        shape: FillExtrusionRoofShapeType,
+        direction: Direction,
+        tessellator: &mut Tessellator,
+        out: &mut Roof,
+    ) -> bool {
+        if !roof_split::is_loaded() {
+            roof_split::preload();
+            return false;
+        }
+        let mut call = BuildCall { polygon, shape, direction, tessellator, out, built: false };
+        // SAFETY: `roof_split::is_loaded()` is true and `call` matches `split_build_export`'s layout.
+        unsafe { roof_split::call_build((&raw mut call).cast::<c_void>()) };
+        call.built
+    }
+}
+
+/// What building a roof keeps for the next: the vectors it is worked out in.
 #[derive(Default)]
-pub(crate) struct RoofScratch {
-    roof: Roof,
+struct RoofScratch {
     /// The polygon's rings from its corner, one after another without the
     /// vertex that closes each, and where each ends.
     points: Vec<DVec2>,
@@ -221,7 +294,7 @@ impl Work {
 }
 
 impl RoofScratch {
-    /// Builds the roof of [`build`] into `self.roof`, and returns whether
+    /// Builds the roof of [`build`] into `roof`, and returns whether
     /// there is one.
     fn build(
         &mut self,
@@ -229,8 +302,9 @@ impl RoofScratch {
         shape: FillExtrusionRoofShapeType,
         direction: Direction,
         tessellator: &mut Tessellator,
+        roof: &mut Roof,
     ) -> bool {
-        let RoofScratch { roof, points, ring_ends, face, work } = self;
+        let RoofScratch { points, ring_ends, face, work } = self;
         let Some(outer) = polygon.first() else { return false };
         let (Some(x), Some(y)) = (outer.iter().map(|p| p.x).min(), outer.iter().map(|p| p.y).min()) else {
             return false;

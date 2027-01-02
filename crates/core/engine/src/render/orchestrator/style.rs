@@ -71,9 +71,59 @@ fn is_visible_at(layer: &dyn RenderLayer, zoom: f64) -> bool {
 /// renderer register alike; the layer isn't drawn.
 fn create_render_layer(registry: &Registry, style: &Arc<LayerStyle>) -> Option<Box<dyn RenderLayer>> {
     let name = style.type_name();
-    let render_layer = registry.layer_type(name).and_then(|layer_type| layer_type.create_render_layer(style));
+    let layer_type = registry.layer_type(name);
+    #[cfg(all(target_family = "wasm", mln_wasm_split))]
+    if let Some(layer_type) = &layer_type
+        && let Some(chunk) = layer_type.layer_split()
+        && !(chunk.is_loaded)()
+    {
+        return None;
+    }
+    let render_layer = layer_type.and_then(|layer_type| layer_type.create_render_layer(style));
     debug_assert!(render_layer.is_some(), "the renderer's registry has no layer type '{name}'");
     render_layer
+}
+
+/// Tracks lazy Wasm layer split chunks loading on the main thread.
+#[cfg(all(target_family = "wasm", mln_wasm_split))]
+#[derive(Default)]
+pub(super) struct SplitLayerState {
+    in_flight: Vec<&'static str>,
+    failed: Vec<&'static str>,
+    completed: Arc<parking_lot::Mutex<Vec<(&'static str, bool)>>>,
+}
+
+#[cfg(all(target_family = "wasm", mln_wasm_split))]
+impl SplitLayerState {
+    pub(super) fn clear_failed(&mut self) {
+        self.failed.clear();
+    }
+
+    pub(super) fn drain_completed(&mut self) -> bool {
+        let completed = std::mem::take(&mut *self.completed.lock());
+        let any = !completed.is_empty();
+        for (name, ok) in completed {
+            self.in_flight.retain(|&entry| entry != name);
+            if !ok && !self.failed.contains(&name) {
+                self.failed.push(name);
+            }
+        }
+        any
+    }
+
+    fn request(&mut self, chunk: crate::web::split::SplitChunk, waker: &crate::tile_store::inbox::Waker) {
+        if (chunk.is_loaded)() || self.in_flight.contains(&chunk.name) || self.failed.contains(&chunk.name) {
+            return;
+        }
+        self.in_flight.push(chunk.name);
+        let completed = Arc::clone(&self.completed);
+        let waker = Arc::clone(waker);
+        let name = chunk.name;
+        (chunk.ensure_loaded)(Box::new(move |ok| {
+            completed.lock().push((name, ok));
+            waker();
+        }));
+    }
 }
 
 /// How an update evaluates and transitions the layers, the light and the
@@ -484,6 +534,8 @@ impl RenderOrchestrator {
             let mut style_to_render = Vec::new();
 
             for (new_idx, layer) in new_layers.iter().enumerate() {
+                #[cfg(all(target_family = "wasm", mln_wasm_split))]
+                self.request_layer_splits(layer.style());
                 let render_layer = match retained.get_mut(new_idx).and_then(Option::take) {
                     Some(render_layer) => Some(render_layer),
                     None if old_indices.get(new_idx).copied().flatten().is_none() => {
@@ -520,6 +572,10 @@ impl RenderOrchestrator {
 
         // Update render layers for changed layers.
         for &(new_idx, change) in layer_changes.changed() {
+            #[cfg(all(target_family = "wasm", mln_wasm_split))]
+            if let Some(layer) = new_layers.get(new_idx) {
+                self.request_layer_splits(layer.style());
+            }
             if !change.restyles() {
                 continue;
             }
@@ -532,6 +588,123 @@ impl RenderOrchestrator {
             let mut stacks = layer::font_stacks(layers.iter().map(Layer::style));
             stacks.extend(self.tile_store.images().sprite_fonts().map(|font| vec![font.clone()]));
             self.tile_store.glyphs().evict(&stacks);
+        }
+    }
+
+    #[cfg(all(target_family = "wasm", mln_wasm_split))]
+    fn request_layer_splits(&mut self, style: &LayerStyle) {
+        let Some(layer_type) = self.registry.layer_type(style.type_name()) else {
+            return;
+        };
+        if let Some(chunk) = layer_type.layer_split() {
+            self.split_layers.request(chunk, &self.waker);
+        }
+        if let Some(chunk) = layer_type.layout_split(style)
+            && !(chunk.is_loaded)()
+        {
+            (chunk.preload)();
+        }
+    }
+
+    #[cfg(all(target_family = "wasm", mln_wasm_split))]
+    pub(super) fn retry_failed_split_layers(&mut self, layers: &LayerList) {
+        self.split_layers.clear_failed();
+        for layer in layers.as_slice() {
+            self.request_layer_splits(layer.style());
+        }
+    }
+
+    /// Materializes any style layers that were previously deferred because
+    /// their lazy Wasm split chunk had not loaded yet, returning the style
+    /// indices that were newly created in this update.
+    #[cfg(all(target_family = "wasm", mln_wasm_split))]
+    pub(super) fn materialize_split_layers(&mut self, layers: &LayerList, clock: &FrameClock) -> Vec<usize> {
+        self.split_layers.drain_completed();
+        if self.style_to_render.is_empty() {
+            return Vec::new();
+        }
+        let slice = layers.as_slice();
+        let any_ready = slice.iter().enumerate().any(|(style_idx, layer)| {
+            self.style_to_render.get(style_idx).copied().flatten().is_none()
+                && self
+                    .registry
+                    .layer_type(layer.style().type_name())
+                    .and_then(|layer_type| layer_type.layer_split())
+                    .is_some_and(|chunk| (chunk.is_loaded)())
+        });
+        if !any_ready {
+            return Vec::new();
+        }
+
+        let mut old_layers: Vec<Option<Box<dyn RenderLayer>>> = self.layers.drain(..).map(Some).collect();
+        let old_style_to_render = std::mem::take(&mut self.style_to_render);
+        self.render_to_style.clear();
+
+        let mut next_layers = Vec::with_capacity(slice.len());
+        let mut render_to_style = Vec::new();
+        let mut style_to_render = Vec::new();
+        let mut materialized = Vec::new();
+
+        for (style_idx, layer) in slice.iter().enumerate() {
+            let existing = old_style_to_render
+                .get(style_idx)
+                .copied()
+                .flatten()
+                .and_then(|render_idx| old_layers.get_mut(render_idx).and_then(Option::take));
+            let render_layer = match existing {
+                Some(render_layer) => Some(render_layer),
+                None => create_render_layer(&self.registry, layer.style()).map(|mut render_layer| {
+                    render_layer.transition(&clock.added_layer_transition);
+                    materialized.push(style_idx);
+                    render_layer
+                }),
+            };
+            if let Some(render_layer) = render_layer {
+                let render_idx = next_layers.len();
+                next_layers.push(render_layer);
+                if !style_to_render.is_empty() {
+                    render_to_style.push(style_idx);
+                    style_to_render.push(Some(render_idx));
+                }
+            } else {
+                if style_to_render.is_empty() {
+                    render_to_style = (0..next_layers.len()).collect();
+                    style_to_render = Vec::with_capacity(slice.len());
+                    style_to_render.extend((0..next_layers.len()).map(Some));
+                }
+                style_to_render.push(None);
+            }
+        }
+
+        self.layers = next_layers;
+        self.render_to_style = render_to_style;
+        self.style_to_render = style_to_render;
+        materialized
+    }
+
+    #[cfg_attr(
+        not(all(target_family = "wasm", mln_wasm_split)),
+        expect(clippy::unused_self, reason = "split builds read split_layers")
+    )]
+    pub(super) fn has_loading_split_layers(&self, layers: &LayerList) -> bool {
+        #[cfg(all(target_family = "wasm", mln_wasm_split))]
+        {
+            if self.style_to_render.is_empty() {
+                return false;
+            }
+            layers.as_slice().iter().enumerate().any(|(style_idx, layer)| {
+                self.style_to_render.get(style_idx).copied().flatten().is_none()
+                    && self
+                        .registry
+                        .layer_type(layer.style().type_name())
+                        .and_then(|layer_type| layer_type.layer_split())
+                        .is_some_and(|chunk| !(chunk.is_loaded)() && !self.split_layers.failed.contains(&chunk.name))
+            })
+        }
+        #[cfg(not(all(target_family = "wasm", mln_wasm_split)))]
+        {
+            let _ = layers;
+            false
         }
     }
 
@@ -578,7 +751,12 @@ impl RenderOrchestrator {
     /// scheduled repaint time. Returns a per-layer mask (empty when none
     /// changed) of the layers whose evaluated constants changed, which lays
     /// their sources out again.
-    pub(super) fn evaluate_layers(&mut self, layer_changes: &LayerChanges, clock: &mut FrameClock) -> Vec<bool> {
+    pub(super) fn evaluate_layers(
+        &mut self,
+        layer_changes: &LayerChanges,
+        materialized_split_layers: &[usize],
+        clock: &mut FrameClock,
+    ) -> Vec<bool> {
         let zoom = self.zoom_history.last_zoom;
         let layer_count = self.layers.len();
         let has_style_map = !self.style_to_render.is_empty();
@@ -588,7 +766,8 @@ impl RenderOrchestrator {
         let mut constants_mask_changed: Vec<bool> = Vec::new();
         for (render_idx, layer) in self.layers.iter_mut().enumerate() {
             let style_idx = if has_style_map { render_to_style[render_idx] } else { render_idx };
-            let layer_added_or_changed = layer_changes.change_at(style_idx).is_some();
+            let layer_added_or_changed =
+                layer_changes.change_at(style_idx).is_some() || materialized_split_layers.contains(&style_idx);
             clock.evaluation.layer_changed = layer_added_or_changed;
             clock.evaluation.has_crossfade = layer.has_crossfade();
 
@@ -715,11 +894,13 @@ impl RenderOrchestrator {
     /// Chooses the layers the frame draws, into `frame`, and updates each
     /// source's tiles for the layers it has: whether it needs tiles at all,
     /// and whether they lay out again. Returns whether each layer draws.
+    #[expect(clippy::too_many_arguments, reason = "frame update source parameters")]
     pub(super) fn update_sources(
         &mut self,
         update_parameters: &UpdateParameters,
         layers: &LayerList,
         layer_changes: &LayerChanges,
+        materialized_split_layers: &[usize],
         constants_mask_changed: &[bool],
         clock: &FrameClock,
         frame: &mut Frame,
@@ -795,6 +976,7 @@ impl RenderOrchestrator {
                 &[],
                 update_parameters,
                 layer_changes,
+                materialized_split_layers,
                 constants_mask_changed,
                 clock,
                 &mut will_render,
@@ -859,6 +1041,7 @@ impl RenderOrchestrator {
                     &reads,
                     update_parameters,
                     layer_changes,
+                    materialized_split_layers,
                     constants_mask_changed,
                     clock,
                     &mut will_render,
@@ -879,6 +1062,7 @@ impl RenderOrchestrator {
         aux_reads: &[DataTileID],
         update_parameters: &UpdateParameters,
         layer_changes: &LayerChanges,
+        materialized_split_layers: &[usize],
         constants_mask_changed: &[bool],
         clock: &FrameClock,
         will_render: &mut [bool],
@@ -967,6 +1151,7 @@ impl RenderOrchestrator {
             source_needs_relayout = source_needs_relayout
                 || constants_mask_changed.get(index).copied().unwrap_or(false)
                 || layer_changes.change_at(style_idx).is_some_and(LayerChange::relayouts)
+                || materialized_split_layers.contains(&style_idx)
                 || global_state_requires_relayout
                 || host_requires_relayout;
             if layer_is_visible {

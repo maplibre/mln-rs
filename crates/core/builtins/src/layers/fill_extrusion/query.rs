@@ -126,35 +126,39 @@ pub(crate) fn hit(region: &QueryRegion<'_>, geometry: GeometryRef<'_>, extrusion
         // walls that rise to it.
         #[cfg(feature = "fill-extrusion-roof")]
         let pitched = Tessellator::with_shared(|tessellator| {
-            let laid_out = extrusion.roof.lay_out(&polygon, &region.tile_id.canonical, [x, y], tessellator)?;
-            let roof_height = if extrusion.roof_height < 0.0 { laid_out.pitch_height() } else { extrusion.roof_height };
-            let roof_height = roof_height.min((height - extrusion.base).max(0.0));
-            if roof_height == 0.0 && !laid_out.roof.downward.is_empty() {
-                return None;
-            }
-            let top = |p: &GeometryCoordinate, fraction: f32| {
-                show(p, ground + height - roof_height * (1.0 - f64::from(fraction)))
-            };
-            let roof = laid_out.roof;
-            let mut nearest = f64::INFINITY;
-            for triangle in &roof.triangles {
-                let face = triangle.map(|i| {
-                    let vertex = roof.vertices[i as usize];
-                    top(&vertex.at, vertex.fraction)
-                });
-                nearest = nearest.min(face_distance(&query, region.mask, &face));
-            }
-            for (ring, rises) in roof.rings() {
-                for (edge, rise) in ring.windows(2).zip(rises.windows(2)) {
-                    let (a, b) = (edge[0], edge[1]);
-                    if a == b || is_boundary_edge(a, b) {
-                        continue;
-                    }
-                    let face = [top(&a, rise[0]), top(&b, rise[1]), show(&b, ground + base), show(&a, ground + base)];
+            crate::layers::fill_extrusion::roof::Roof::with_shared(|out| {
+                let laid_out = extrusion.roof.lay_out(&polygon, &region.tile_id.canonical, [x, y], tessellator, out)?;
+                let roof_height =
+                    if extrusion.roof_height < 0.0 { laid_out.pitch_height() } else { extrusion.roof_height };
+                let roof_height = roof_height.min((height - extrusion.base).max(0.0));
+                if roof_height == 0.0 && !laid_out.roof.downward.is_empty() {
+                    return None;
+                }
+                let top = |p: &GeometryCoordinate, fraction: f32| {
+                    show(p, ground + height - roof_height * (1.0 - f64::from(fraction)))
+                };
+                let roof = laid_out.roof;
+                let mut nearest = f64::INFINITY;
+                for triangle in &roof.triangles {
+                    let face = triangle.map(|i| {
+                        let vertex = roof.vertices[i as usize];
+                        top(&vertex.at, vertex.fraction)
+                    });
                     nearest = nearest.min(face_distance(&query, region.mask, &face));
                 }
-            }
-            Some(nearest)
+                for (ring, rises) in roof.rings() {
+                    for (edge, rise) in ring.windows(2).zip(rises.windows(2)) {
+                        let (a, b) = (edge[0], edge[1]);
+                        if a == b || is_boundary_edge(a, b) {
+                            continue;
+                        }
+                        let face =
+                            [top(&a, rise[0]), top(&b, rise[1]), show(&b, ground + base), show(&a, ground + base)];
+                        nearest = nearest.min(face_distance(&query, region.mask, &face));
+                    }
+                }
+                Some(nearest)
+            })
         });
         #[cfg(not(feature = "fill-extrusion-roof"))]
         let pitched: Option<f64> = None;

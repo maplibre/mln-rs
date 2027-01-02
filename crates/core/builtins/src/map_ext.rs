@@ -408,6 +408,28 @@ impl GeoJsonBuildJob {
         let data = create_geojson_data_in(self.geojson, &self.options, &self.world);
         GeoJsonBuilt { source_id: self.source_id, build_id: self.build_id, load: self.load, data }
     }
+
+    /// Ensures the GeoJSON tiling module is loaded (on split browser Wasm
+    /// builds) before building the data and passing it to `done`.
+    pub fn build_async(self, done: impl FnOnce(GeoJsonBuilt) + 'static) {
+        if crate::sources::geojson::is_tiler_loaded() {
+            done(self.build());
+            return;
+        }
+        crate::sources::geojson::ensure_tiler_loaded(move |ok| {
+            let built = if ok {
+                self.build()
+            } else {
+                GeoJsonBuilt {
+                    source_id: self.source_id,
+                    build_id: self.build_id,
+                    load: self.load,
+                    data: Err(Error::failed("GeoJSON tiling module failed to load")),
+                }
+            };
+            done(built);
+        });
+    }
 }
 
 /// Outcome of submitting a GeoJSON update to [`CoalescedGeoJson`].
@@ -511,7 +533,7 @@ impl<C> CoalescedGeoJson<C> {
             Ok(prepared) => prepared,
             Err(error) => return Err((error, callback)),
         };
-        if synchronous {
+        if synchronous && crate::sources::geojson::is_tiler_loaded() {
             return match create_geojson_data_in(geojson, &options, &world) {
                 Ok(data) => match map.edit_style(|style| style.apply(set_data(source_id, Some(data)))) {
                     Ok(()) => {

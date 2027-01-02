@@ -25,37 +25,11 @@ use mlt_core::{GeometryType, GeometryValues, ParsedLayer01, ParsedProperty};
 use crate::tile::TileError;
 use crate::tile::tile_data::FeatureGroups;
 
-/// Whether the MLT decoder is ready to decode tiles on this thread.
-///
-/// Always `true` except on split browser Wasm builds before `split_mlt.wasm`
-/// has finished loading.
-#[must_use]
-pub(crate) fn is_decoder_loaded() -> bool {
-    #[cfg(all(target_family = "wasm", mln_wasm_split))]
-    {
-        crate::web::split::mlt::is_loaded()
-    }
-    #[cfg(not(all(target_family = "wasm", mln_wasm_split)))]
-    {
-        true
-    }
-}
-
 /// Starts loading the lazy MLT decoder chunk in the background on split browser
 /// Wasm builds; no-op elsewhere.
 pub(super) fn preload_decoder() {
     #[cfg(all(target_family = "wasm", mln_wasm_split))]
     crate::web::split::mlt::preload();
-}
-
-/// Runs `done(true)` once the MLT decoder is loaded, or `done(false)` if
-/// fetching the lazy split chunk failed. Calls `done(true)` immediately on
-/// non-split builds.
-pub(crate) fn ensure_decoder_loaded(done: impl FnOnce(bool) + 'static) {
-    #[cfg(all(target_family = "wasm", mln_wasm_split))]
-    crate::web::split::mlt::ensure_loaded(Box::new(done));
-    #[cfg(not(all(target_family = "wasm", mln_wasm_split)))]
-    done(true);
 }
 
 #[cfg(all(target_family = "wasm", mln_wasm_split))]
@@ -142,7 +116,7 @@ impl MltTile {
             return Ok(None);
         };
         #[cfg(all(target_family = "wasm", mln_wasm_split))]
-        if !is_decoder_loaded() {
+        if !crate::web::split::mlt::is_loaded() {
             preload_decoder();
             return Err(TileError::Mlt("MLT decoder is still loading".to_owned()));
         }

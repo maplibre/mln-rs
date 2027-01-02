@@ -216,16 +216,17 @@ impl RoofStyle<'_> {
     }
 
     /// The roof over `polygon`, an outer ring and its holes whose centroid
-    /// is `centroid`, in the tile `canonical`, built in `tessellator`'s
-    /// scratch. `None` for a flat roof, and for a polygon that no other can
-    /// be laid out over, which is flat too.
+    /// is `centroid`, in the tile `canonical`, built into `out`. `None` for a
+    /// flat roof, and for a polygon that no other can be laid out over, which
+    /// is flat too.
     #[cfg(feature = "fill-extrusion-roof")]
     pub(crate) fn lay_out<'t>(
         &self,
         polygon: &[GeometryCoordinates],
         canonical: &CanonicalTileID,
         centroid: [i16; 2],
-        tessellator: &'t mut Tessellator,
+        tessellator: &mut Tessellator,
+        out: &'t mut roof::Roof,
     ) -> Option<LaidOutRoof<'t>> {
         if self.shape == FillExtrusionRoofShapeType::Flat {
             return None;
@@ -248,7 +249,7 @@ impl RoofStyle<'_> {
         } else {
             orientation
         };
-        let roof = roof::build(polygon, self.shape, direction, tessellator)?;
+        let roof = roof::build(polygon, self.shape, direction, tessellator, out)?;
         // The roof's triangles index its outline's vertices and its own in
         // one segment: a roof spread over several would draw from copies of
         // them, and a copy of an outline vertex draws a wall.
@@ -1377,7 +1378,20 @@ impl FillExtrusionBucket {
         centroid: [i16; 2],
         tessellator: &mut Tessellator,
     ) -> bool {
-        let Some(laid_out) = style.lay_out(polygon, canonical, centroid, tessellator) else {
+        roof::Roof::with_shared(|out| self.add_pitched_with_roof(polygon, canonical, style, centroid, tessellator, out))
+    }
+
+    #[cfg(feature = "fill-extrusion-roof")]
+    fn add_pitched_with_roof(
+        &mut self,
+        polygon: &GeometryCollection,
+        canonical: &CanonicalTileID,
+        style: &RoofStyle<'_>,
+        centroid: [i16; 2],
+        tessellator: &mut Tessellator,
+        out: &mut roof::Roof,
+    ) -> bool {
+        let Some(laid_out) = style.lay_out(polygon, canonical, centroid, tessellator, out) else {
             return false;
         };
         // A vertex holds its slope as the roof's rise over a tile unit at

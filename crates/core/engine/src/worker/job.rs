@@ -475,7 +475,7 @@ struct ResolvedLayout {
 }
 
 impl ResolvedLayout {
-    #[cfg(feature = "mlt")]
+    #[cfg(all(feature = "mlt", target_family = "wasm", mln_wasm_split))]
     fn needs_mlt_decoder(&self) -> bool {
         self.data.as_ref().is_some_and(TileData::needs_mlt_decoder)
             || self.resolved_aux.iter().any(|(_, data)| data.as_ref().is_some_and(TileData::needs_mlt_decoder))
@@ -511,18 +511,71 @@ fn run_resolved_layout<F: FnOnce(Reply) + 'static>(
     memo: Option<&Arc<DiscoveryMemo>>,
     guard: ReplyGuard<F>,
 ) {
-    #[cfg(feature = "mlt")]
-    if resolved.needs_mlt_decoder() && !crate::tile::is_mlt_decoder_loaded() {
-        let memo = memo.cloned();
-        crate::tile::ensure_mlt_decoder_loaded(move |ok| {
-            let result = if ok {
-                layout(id, resolved, memo.as_deref())
-            } else {
-                JobResult::Failed(Error::failed("MLT decoder failed to load"))
-            };
-            guard.finish(result);
-        });
-        return;
+    #[cfg(all(target_family = "wasm", mln_wasm_split))]
+    {
+        let mut missing: smallvec::SmallVec<[crate::web::split::SplitChunk; 4]> = smallvec::SmallVec::new();
+        let mut push_missing = |chunk: crate::web::split::SplitChunk| {
+            if !(chunk.is_loaded)() && !missing.iter().any(|existing| existing.name == chunk.name) {
+                missing.push(chunk);
+            }
+        };
+        #[cfg(feature = "mlt")]
+        if resolved.needs_mlt_decoder() {
+            push_missing(crate::web::split::mlt::chunk());
+        }
+        for layer in &resolved.style.layers {
+            if let Some(chunk) = layer.entry().layer_split() {
+                push_missing(chunk);
+            }
+            if let Some(chunk) = layer.entry().layout_split(&layer.style) {
+                push_missing(chunk);
+            }
+        }
+        if !missing.is_empty() {
+            use std::cell::Cell;
+            use std::rc::Rc;
+
+            struct PendingLayout<F: FnOnce(Reply) + 'static> {
+                id: JobId,
+                resolved: ResolvedLayout,
+                memo: Option<Arc<DiscoveryMemo>>,
+                guard: ReplyGuard<F>,
+            }
+
+            struct SplitBarrier<F: FnOnce(Reply) + 'static> {
+                remaining: Cell<usize>,
+                failed: Cell<Option<&'static str>>,
+                pending: Cell<Option<PendingLayout<F>>>,
+            }
+
+            let barrier = Rc::new(SplitBarrier {
+                remaining: Cell::new(missing.len()),
+                failed: Cell::new(None),
+                pending: Cell::new(Some(PendingLayout { id, resolved, memo: memo.cloned(), guard })),
+            });
+            for chunk in missing {
+                let barrier = Rc::clone(&barrier);
+                let name = chunk.name;
+                (chunk.ensure_loaded)(Box::new(move |ok| {
+                    if !ok && barrier.failed.get().is_none() {
+                        barrier.failed.set(Some(name));
+                    }
+                    let left = barrier.remaining.get().saturating_sub(1);
+                    barrier.remaining.set(left);
+                    if left == 0
+                        && let Some(PendingLayout { id, resolved, memo, guard }) = barrier.pending.take()
+                    {
+                        let result = if let Some(failed) = barrier.failed.get() {
+                            JobResult::Failed(Error::failed(format!("Wasm split chunk '{failed}' failed to load")))
+                        } else {
+                            layout(id, resolved, memo.as_deref())
+                        };
+                        guard.finish(result);
+                    }
+                }));
+            }
+            return;
+        }
     }
     let result = layout(id, resolved, memo.map(Arc::as_ref));
     guard.finish(result);

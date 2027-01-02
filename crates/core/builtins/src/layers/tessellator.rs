@@ -9,8 +9,6 @@ use mln_style::geometry::Point;
 
 #[cfg(feature = "layer-fill")]
 use crate::layers::fill::mesh::FillScratch;
-#[cfg(all(feature = "layer-fill-extrusion", feature = "fill-extrusion-roof"))]
-use crate::layers::fill_extrusion::roof::RoofScratch;
 #[cfg(feature = "layer-line")]
 use crate::layers::line::mesh::LineScratch;
 
@@ -86,8 +84,8 @@ impl Earcut {
     }
 }
 
-/// Triangulates polygons with earcut and holds the fill, line, and roof
-/// meshers' scratch, keeping their buffers from one feature to the next.
+/// Triangulates polygons with earcut and holds the fill and line meshers'
+/// scratch, keeping their buffers from one feature to the next.
 #[derive(Default)]
 pub(crate) struct Tessellator {
     #[cfg(any(feature = "layer-fill", feature = "layer-fill-extrusion", feature = "layer-heatmap"))]
@@ -96,9 +94,6 @@ pub(crate) struct Tessellator {
     pub(crate) fill: FillScratch,
     #[cfg(feature = "layer-line")]
     pub(crate) line: LineScratch,
-    /// The scratch of the fill extrusions' roofs.
-    #[cfg(all(feature = "layer-fill-extrusion", feature = "fill-extrusion-roof"))]
-    pub(crate) roof: RoofScratch,
 }
 
 thread_local! {

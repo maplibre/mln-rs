@@ -17,7 +17,6 @@ use std::ffi::c_void;
 // `wasm_split_cli_support` (format version 1, plus `CfgDebugAssertions` when
 // debug assertions are enabled). The zero-sized exported `_WASM_SPLIT_MARKER_*`
 // statics keep `wasm-ld` from GC'ing the section.
-#[cfg(feature = "mlt")]
 #[unsafe(export_name = "_WASM_SPLIT_MARKER_mln_engine_version")]
 static _MARKER_VERSION: () = {
     #[used]
@@ -25,7 +24,7 @@ static _MARKER_VERSION: () = {
     static _SECTION: [u8; 3] = [1, 1, 1];
 };
 
-#[cfg(all(feature = "mlt", debug_assertions))]
+#[cfg(debug_assertions)]
 #[unsafe(export_name = "_WASM_SPLIT_MARKER_mln_engine_debug_asserts")]
 static _MARKER_DEBUG_ASSERTS: () = {
     #[used]
@@ -33,8 +32,26 @@ static _MARKER_DEBUG_ASSERTS: () = {
     static _SECTION: [u8; 3] = [2, 1, 1];
 };
 
-type LoadCallbackFn = unsafe extern "C" fn(*const c_void, bool);
-type LoadFn = unsafe extern "C" fn(LoadCallbackFn, *const c_void);
+/// Callback invoked by `__wasm_split.js` once a lazy split chunk finishes
+/// loading (or fails to load).
+pub type LoadCallbackFn = unsafe extern "C" fn(*const c_void, bool);
+
+/// Signature of a `__wasm_split_load_<chunk>` import rewritten by
+/// `wasm_split_cli_support`.
+pub type LoadFn = unsafe extern "C" fn(LoadCallbackFn, *const c_void);
+
+/// Handle to one lazy Wasm split chunk.
+#[derive(Clone, Copy)]
+pub struct SplitChunk {
+    /// Short identifier for deduplication and error diagnostics.
+    pub name: &'static str,
+    /// Returns whether the chunk is already instantiated in this Wasm instance.
+    pub is_loaded: fn() -> bool,
+    /// Starts fetching the chunk in the background if not already loading or loaded.
+    pub preload: fn(),
+    /// Invokes the callback with `true` once the chunk is loaded, or `false` if loading failed.
+    pub ensure_loaded: fn(Box<dyn FnOnce(bool)>),
+}
 
 #[derive(Default)]
 enum LoadState {
@@ -44,25 +61,37 @@ enum LoadState {
     Loaded,
 }
 
-struct SplitLoader {
+/// Per-instance lazy loader state for one `wasm_split` chunk.
+///
+/// Deduplicates concurrent callers while a fetch/instantiation is in flight,
+/// resets to `NotLoaded` on failure so a later attempt retries, and wakes the
+/// browser pump when settling.
+pub struct SplitLoader {
     load: LoadFn,
     on_done: LoadCallbackFn,
     state: Cell<LoadState>,
 }
 
 impl SplitLoader {
-    const fn new(load: LoadFn, on_done: LoadCallbackFn) -> Self {
+    /// Creates a loader bound to its `__wasm_split_load_<chunk>` import and
+    /// completion trampoline.
+    #[must_use]
+    pub const fn new(load: LoadFn, on_done: LoadCallbackFn) -> Self {
         Self { load, on_done, state: Cell::new(LoadState::NotLoaded) }
     }
 
-    fn is_loaded(&self) -> bool {
+    /// Whether the split chunk has finished instantiating in this instance.
+    #[must_use]
+    pub fn is_loaded(&self) -> bool {
         let state = self.state.take();
         let loaded = matches!(state, LoadState::Loaded);
         self.state.set(state);
         loaded
     }
 
-    fn preload(&self) {
+    /// Starts fetching the split chunk in the background if not already
+    /// loading or loaded.
+    pub fn preload(&self) {
         let should_start = match self.state.take() {
             LoadState::NotLoaded => {
                 self.state.set(LoadState::Loading(Vec::new()));
@@ -79,7 +108,9 @@ impl SplitLoader {
         }
     }
 
-    fn ensure_loaded(&self, waiter: Box<dyn FnOnce(bool)>) {
+    /// Runs `waiter(true)` once the split chunk is loaded, or `waiter(false)`
+    /// if loading failed.
+    pub fn ensure_loaded(&self, waiter: Box<dyn FnOnce(bool)>) {
         enum Step {
             Ready(Box<dyn FnOnce(bool)>),
             Wait,
@@ -110,7 +141,9 @@ impl SplitLoader {
         }
     }
 
-    fn finish(&self, ok: bool) {
+    /// Completes an in-flight load from the chunk's `LoadCallbackFn`
+    /// trampoline.
+    pub fn finish(&self, ok: bool) {
         let next = if ok { LoadState::Loaded } else { LoadState::NotLoaded };
         let waiters = match self.state.replace(next) {
             LoadState::Loading(waiters) => waiters,
@@ -125,7 +158,7 @@ impl SplitLoader {
 
 #[cfg(feature = "mlt")]
 pub(crate) mod mlt {
-    use super::{LoadCallbackFn, SplitLoader, c_void};
+    use super::{LoadCallbackFn, SplitChunk, SplitLoader, c_void};
 
     #[link(wasm_import_module = "__wasm_split_placeholder__")]
     unsafe extern "C" {
@@ -139,6 +172,10 @@ pub(crate) mod mlt {
 
     thread_local! {
         static MLT_LOADER: SplitLoader = const { SplitLoader::new(__wasm_split_load_mlt, on_mlt_loaded) };
+    }
+
+    pub(crate) const fn chunk() -> SplitChunk {
+        SplitChunk { name: "mlt", is_loaded, preload, ensure_loaded }
     }
 
     pub(crate) fn is_loaded() -> bool {
@@ -162,5 +199,40 @@ pub(crate) mod mlt {
     pub(crate) unsafe fn call_decode(call: *mut c_void) {
         // SAFETY: caller guarantees the MLT split chunk is loaded and `call` matches the export's layout.
         unsafe { __wasm_split_00mlt00_import_00000000000000000000000000000001(call) };
+    }
+}
+
+#[cfg(feature = "pmtiles")]
+pub(crate) mod pmtiles {
+    use super::{LoadCallbackFn, SplitLoader, c_void};
+
+    #[link(wasm_import_module = "__wasm_split_placeholder__")]
+    unsafe extern "C" {
+        fn __wasm_split_load_pmtiles(callback: LoadCallbackFn, data: *const c_void);
+        fn __wasm_split_00pmtiles00_import_00000000000000000000000000000001(call: *mut c_void);
+    }
+
+    unsafe extern "C" fn on_pmtiles_loaded(_data: *const c_void, ok: bool) {
+        PMTILES_LOADER.with(|loader| loader.finish(ok));
+    }
+
+    thread_local! {
+        static PMTILES_LOADER: SplitLoader =
+            const { SplitLoader::new(__wasm_split_load_pmtiles, on_pmtiles_loaded) };
+    }
+
+    pub(crate) fn ensure_loaded(done: Box<dyn FnOnce(bool)>) {
+        PMTILES_LOADER.with(|loader| loader.ensure_loaded(done));
+    }
+
+    /// Calls the split PMTiles source constructor entry point.
+    ///
+    /// # Safety
+    ///
+    /// The PMTiles split chunk must be loaded, and `call` must point to a valid
+    /// `CreateCall` expected by `__wasm_split_00pmtiles00_export_00000000000000000000000000000001`.
+    pub(crate) unsafe fn call_create(call: *mut c_void) {
+        // SAFETY: caller guarantees the PMTiles split chunk is loaded and `call` matches the export's layout.
+        unsafe { __wasm_split_00pmtiles00_import_00000000000000000000000000000001(call) };
     }
 }

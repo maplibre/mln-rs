@@ -380,9 +380,10 @@ impl Map {
 fn spawn_geojson_build(map_id: MapId, job: Box<GeoJsonBuildJob>, background: Background) {
     let next = background.clone();
     background.pool.spawn(move || {
-        let built = job.build();
-        post(&background.queue, move |core, outbox| {
-            install_geojson(core, map_id, built, next, outbox);
+        job.build_async(move |built| {
+            post(&background.queue, move |core, outbox| {
+                install_geojson(core, map_id, built, next, outbox);
+            });
         });
     });
 }

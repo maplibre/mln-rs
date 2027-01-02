@@ -136,6 +136,9 @@ pub use crate::layer::feature_transform::{
 };
 pub use crate::layer::layer_drawing::BucketChanges;
 pub use crate::layer::layer_type::EvaluatedLayer;
+#[cfg(all(target_family = "wasm", mln_wasm_split))]
+#[doc(hidden)]
+pub use crate::layer::layer_type::{ErasedLayerType, erased_entry};
 pub use crate::layer::layout::{BuildCx, Layout, LayoutCx, layers_by_id};
 pub use crate::layer::render_layer::{
     DynamicPlacementParams, EvaluateCx, Evaluation, FrameQuery, GroundDepth, Layer, LayerValues, OnTerrain, PrepareCx,

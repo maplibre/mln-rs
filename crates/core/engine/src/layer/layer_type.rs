@@ -237,6 +237,19 @@ pub trait ErasedLayerType: Send + Sync + 'static {
     fn dynamic(&self) -> Option<&DynamicLayerType> {
         None
     }
+
+    /// The lazy Wasm split chunk backing this layer type, if any.
+    #[cfg(all(target_family = "wasm", mln_wasm_split))]
+    fn layer_split(&self) -> Option<crate::web::split::SplitChunk> {
+        None
+    }
+
+    /// Any additional lazy Wasm split chunk required to lay out a layer with
+    /// `style`.
+    #[cfg(all(target_family = "wasm", mln_wasm_split))]
+    fn layout_split(&self, _style: &LayerStyle) -> Option<crate::web::split::SplitChunk> {
+        None
+    }
 }
 
 /// The [`ErasedLayerType`] of `L`, which [`entry`] returns, with its style
@@ -395,6 +408,110 @@ impl<L: Layout> ErasedLayout for TypedLayout<L> {
 /// The layer type `L` as a value.
 pub(crate) fn entry<L: Layer>() -> Arc<dyn ErasedLayerType> {
     Arc::new(LayerEntry::<L> { style: style_entry::<L::Style>(), layer: PhantomData })
+}
+
+/// The layer type `L` as a type-erased value, for split-chunk entry points
+/// outside `mln-rs-engine`.
+#[cfg(all(target_family = "wasm", mln_wasm_split))]
+#[doc(hidden)]
+#[must_use]
+pub fn erased_entry<L: Layer>() -> Arc<dyn ErasedLayerType> {
+    entry::<L>()
+}
+
+/// A layer type whose render/layout half lives in a lazy Wasm split chunk,
+/// while its style half stays in the primary module.
+#[cfg(all(target_family = "wasm", mln_wasm_split))]
+pub(crate) struct LazyLayerEntry {
+    style: Arc<dyn StyleLayerType>,
+    chunk: crate::web::split::SplitChunk,
+    init: unsafe fn() -> Option<Arc<dyn ErasedLayerType>>,
+    extra_layout_split: Option<fn(&LayerStyle) -> Option<crate::web::split::SplitChunk>>,
+    resolved: std::sync::OnceLock<Arc<dyn ErasedLayerType>>,
+}
+
+#[cfg(all(target_family = "wasm", mln_wasm_split))]
+impl LazyLayerEntry {
+    pub(crate) fn new<S: StyleLayerType + Default>(
+        chunk: crate::web::split::SplitChunk,
+        init: unsafe fn() -> Option<Arc<dyn ErasedLayerType>>,
+        extra_layout_split: Option<fn(&LayerStyle) -> Option<crate::web::split::SplitChunk>>,
+    ) -> Self {
+        Self { style: style_entry::<S>(), chunk, init, extra_layout_split, resolved: std::sync::OnceLock::new() }
+    }
+
+    fn inner(&self) -> Option<&Arc<dyn ErasedLayerType>> {
+        if let Some(inner) = self.resolved.get() {
+            return Some(inner);
+        }
+        if !(self.chunk.is_loaded)() {
+            return None;
+        }
+        #[expect(unsafe_code, reason = "split chunk is loaded so its init export is live in the table")]
+        let entry = unsafe { (self.init)() }?;
+        Some(self.resolved.get_or_init(|| entry))
+    }
+}
+
+#[cfg(all(target_family = "wasm", mln_wasm_split))]
+impl ErasedLayerType for LazyLayerEntry {
+    fn style(&self) -> Arc<dyn StyleLayerType> {
+        Arc::clone(&self.style)
+    }
+
+    fn fades_tiles(&self) -> bool {
+        self.inner().is_some_and(|inner| inner.fades_tiles())
+    }
+
+    fn places(&self) -> bool {
+        self.inner().is_some_and(|inner| inner.places())
+    }
+
+    fn draws_heights(&self) -> bool {
+        self.inner().is_some_and(|inner| inner.draws_heights())
+    }
+
+    fn tile_fade(&self, layer: &EvaluatedLayer) -> Duration {
+        self.inner().map_or(Duration::ZERO, |inner| inner.tile_fade(layer))
+    }
+
+    fn create_render_layer(&self, style: &Arc<LayerStyle>) -> Option<Box<dyn RenderLayer>> {
+        let inner = self.inner()?;
+        inner.create_render_layer(style)
+    }
+
+    fn needs_resources(&self, group: &[Arc<EvaluatedLayer>]) -> bool {
+        self.inner().is_some_and(|inner| inner.needs_resources(group))
+    }
+
+    fn create_layout(
+        &self,
+        group: &[Arc<EvaluatedLayer>],
+        parameters: LayoutParameters<'_>,
+    ) -> Result<Option<Box<dyn ErasedLayout>>, Error> {
+        match self.inner() {
+            Some(inner) => inner.create_layout(group, parameters),
+            None => Err(Error::failed(format!("layer split chunk '{}' is not loaded", self.chunk.name))),
+        }
+    }
+
+    fn query_radius(&self, contents: &GeometryContents, layer: &EvaluatedLayer) -> f32 {
+        self.inner().map_or(0.0, |inner| inner.query_radius(contents, layer))
+    }
+
+    fn read_bucket(&self, r: &mut Reader<'_>) -> Option<Box<dyn ErasedBucket>> {
+        let inner = self.inner()?;
+        inner.read_bucket(r)
+    }
+
+    fn layer_split(&self) -> Option<crate::web::split::SplitChunk> {
+        Some(self.chunk)
+    }
+
+    fn layout_split(&self, style: &LayerStyle) -> Option<crate::web::split::SplitChunk> {
+        let f = self.extra_layout_split?;
+        f(style)
+    }
 }
 
 #[cfg(test)]

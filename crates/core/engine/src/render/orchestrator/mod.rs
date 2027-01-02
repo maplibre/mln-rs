@@ -173,6 +173,10 @@ pub(crate) struct RenderOrchestrator {
     /// layer draws across frames.
     draw_epochs: DrawFrameEpochs,
     draw_frame_state: Option<DrawFrameState>,
+    #[cfg(all(target_family = "wasm", mln_wasm_split))]
+    waker: Waker,
+    #[cfg(all(target_family = "wasm", mln_wasm_split))]
+    split_layers: style::SplitLayerState,
 
     /// Last, so that they drop after the fields above: the render sources'
     /// tiles free their data on the thread pool (`drop_on_workers`).
@@ -222,6 +226,10 @@ impl RenderOrchestrator {
             threads => JOBS_PER_THREAD.saturating_mul(threads),
         };
         let pool_workers = PoolWorkers::new(thread_pool.clone(), jobs);
+        #[cfg(all(target_family = "wasm", mln_wasm_split))]
+        let tile_store_waker = Arc::clone(&waker);
+        #[cfg(not(all(target_family = "wasm", mln_wasm_split)))]
+        let tile_store_waker = waker;
         let tile_store = TileStore::new(
             Box::new(pool_workers),
             glyph_store,
@@ -229,7 +237,7 @@ impl RenderOrchestrator {
             max_texture_size,
             Arc::clone(&registry),
             drops.clone(),
-            waker,
+            tile_store_waker,
         );
         let placements = Placements::new(&registry);
         RenderOrchestrator {
@@ -264,6 +272,10 @@ impl RenderOrchestrator {
             tile_projections: TileProjections::default(),
             draw_epochs: DrawFrameEpochs::default(),
             draw_frame_state: None,
+            #[cfg(all(target_family = "wasm", mln_wasm_split))]
+            waker,
+            #[cfg(all(target_family = "wasm", mln_wasm_split))]
+            split_layers: style::SplitLayerState::default(),
             _wait_for_thread_pool: WaitOnDrop(thread_pool.clone()),
             _wait_for_drops: WaitOnDrop(drops.clone()),
             thread_pool,
@@ -371,8 +383,22 @@ impl RenderOrchestrator {
             self.draw_epochs.images = self.tile_store.images().images_version();
         }
 
+        let new_still = !clock.continuous
+            && update_parameters.still_image.is_some()
+            && update_parameters.still_image != self.still_image;
+        #[cfg(all(target_family = "wasm", mln_wasm_split))]
+        if new_still {
+            self.retry_failed_split_layers(&layers);
+        }
+
         self.apply_layer_changes(&layer_changes, &layers, &clock);
-        if style_changed && (style.registry().experimental_style() || !self.routing.is_empty()) {
+        #[cfg(all(target_family = "wasm", mln_wasm_split))]
+        let materialized_split_layers = self.materialize_split_layers(&layers, &clock);
+        #[cfg(not(all(target_family = "wasm", mln_wasm_split)))]
+        let materialized_split_layers: [usize; 0] = [];
+        let materialized_split_layers = materialized_split_layers.as_slice();
+        let layers_rebuilt = !materialized_split_layers.is_empty();
+        if (style_changed || layers_rebuilt) && (style.registry().experimental_style() || !self.routing.is_empty()) {
             self.routing = Routing::of(style, |style_index| self.render_index_of(style_index));
             // The frame's draws route only while the routing has routes.
             if self.routing.is_empty() {
@@ -385,10 +411,15 @@ impl RenderOrchestrator {
         if !feature_transforms.is_empty() && style_changed {
             self.transform_plan = TransformPlanning::of(feature_transforms, style);
         }
-        if self.layer_maps_dirty || sources_changed || layer_changes.order_changed || !layer_changes.is_empty() {
+        if self.layer_maps_dirty
+            || sources_changed
+            || layer_changes.order_changed
+            || !layer_changes.is_empty()
+            || layers_rebuilt
+        {
             self.rebuild_layer_maps();
         }
-        let constants_mask_changed = self.evaluate_layers(&layer_changes, &mut clock);
+        let constants_mask_changed = self.evaluate_layers(&layer_changes, materialized_split_layers, &mut clock);
         self.apply_source_diff(previous_sources_by_id, &source_diff, update_parameters);
         let mut image_source_changed = false;
         for (style_source, source) in self.sources_by_id.iter().zip(&mut self.render_sources) {
@@ -404,9 +435,6 @@ impl RenderOrchestrator {
         // A still image fails at the first resource error, and nothing
         // requests a failed resource again on its own: each new still image
         // retries them instead of waiting on them or rendering without them.
-        let new_still = !clock.continuous
-            && update_parameters.still_image.is_some()
-            && update_parameters.still_image != self.still_image;
         self.tile_store.set_still_mode(!clock.continuous && update_parameters.still_image.is_some(), new_still);
         if new_still {
             self.still_image = update_parameters.still_image;
@@ -449,6 +477,7 @@ impl RenderOrchestrator {
             update_parameters,
             &layers,
             &layer_changes,
+            materialized_split_layers,
             &constants_mask_changed,
             &clock,
             &mut frame,
@@ -508,6 +537,7 @@ impl RenderOrchestrator {
             && !self.tile_store.has_pending_replies()
             && grounded
             && paint_resources_settled
+            && !self.has_loading_split_layers(&layers)
             && self.is_loaded();
         if frame.loaded && !self.tile_store.waiting_for_layer_images() {
             self.initial_load_complete = true;
@@ -570,6 +600,8 @@ impl RenderOrchestrator {
         self.tile_store.clear();
         self.sprites = sprites::Frames::default();
         self.leave_layers();
+        #[cfg(all(target_family = "wasm", mln_wasm_split))]
+        self.split_layers.clear_failed();
 
         self.placements.forget_buckets();
 
@@ -755,6 +787,10 @@ impl RenderOrchestrator {
         self.tile_store.receive();
         self.tile_store.drive();
         self.forward_store_events();
+        #[cfg(all(target_family = "wasm", mln_wasm_split))]
+        if self.split_layers.drain_completed() {
+            self.events.push(RendererEvent::Invalidate);
+        }
     }
 
     /// Resets the per-frame tile ingestion budget after a frame finishes.

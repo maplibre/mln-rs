@@ -15,7 +15,7 @@ use mln_style::sources::geojson::features_to_world;
 use mln_style::tile_id::CanonicalTileID;
 use mln_style::tileset::{RasterEncoding, Scheme};
 
-use super::geojson::{TileFeatures, tile};
+use super::geojson::{self, TileFeatures, tile};
 
 /// Defaults for a registered source type, overridden by each style source.
 #[derive(Clone, Debug, Default)]
@@ -199,10 +199,26 @@ pub fn deliver(
             let geojson = parse_tile_geojson(input)?;
             let geometry = options.geometry;
             let size = options.grid.tile_size;
-            request.build(times, move |req| {
-                let features = tile_features(geojson, &req.canonical(), &geometry, size, req.world());
-                TileReply::Data(TilePayload::Geometry(TileData::Features(Arc::new(features))))
-            });
+            let build = move |request: TileRequest| {
+                request.build(times, move |req| {
+                    let features = tile_features(geojson, &req.canonical(), &geometry, size, req.world());
+                    TileReply::Data(TilePayload::Geometry(TileData::Features(Arc::new(features))))
+                });
+            };
+            if geojson::is_tiler_loaded() {
+                build(request);
+            } else {
+                geojson::ensure_tiler_loaded(move |ok| {
+                    if request.is_cancelled() {
+                        return;
+                    }
+                    if !ok {
+                        request.respond(Err(Error::failed("GeoJSON tiling module failed to load")));
+                        return;
+                    }
+                    build(request);
+                });
+            }
             return Ok(());
         }
         (SourceKind::Geometry, Response::Mvt(bytes)) => {
@@ -242,7 +258,7 @@ fn tile_features(
     };
     let wrap = options.wrap && world.wraps();
     let features = features_to_world(features, world);
-    tile::cut_tile(&features, tile_id.z, tile_id.x, tile_id.y, &tile_options, wrap, options.clip)
+    geojson::cut_tile(&features, tile_id.z, tile_id.x, tile_id.y, &tile_options, wrap, options.clip)
 }
 
 /// Parses GeoJSON (`FeatureCollection`, Feature, or Geometry) from UTF-8 text,

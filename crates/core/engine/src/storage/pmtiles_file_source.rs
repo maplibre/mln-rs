@@ -718,12 +718,14 @@ impl TileStream {
     }
 }
 
+#[cfg(not(all(target_family = "wasm", mln_wasm_split)))]
 /// The `Pmtiles` file source: `pmtiles://` URLs of local or remote archives.
 pub(crate) struct PMTilesFileSource {
     state: Arc<State>,
     pool: Pool,
 }
 
+#[cfg(not(all(target_family = "wasm", mln_wasm_split)))]
 impl PMTilesFileSource {
     /// A PMTiles file source that reads archives through `archives`, and
     /// starts its requests on `pool`.
@@ -738,6 +740,7 @@ impl PMTilesFileSource {
     }
 }
 
+#[cfg(not(all(target_family = "wasm", mln_wasm_split)))]
 impl FileSource for PMTilesFileSource {
     fn load(&self, resource: &Resource, responder: Responder) {
         let runner = Runner::new(Arc::clone(&self.state), resource.clone(), &responder);
@@ -750,6 +753,144 @@ impl FileSource for PMTilesFileSource {
 
     fn supports_cache_only(&self) -> bool {
         self.state.file_source.supports_cache_only()
+    }
+}
+
+#[cfg(all(target_family = "wasm", mln_wasm_split))]
+struct PMTilesInner {
+    state: Arc<State>,
+    pool: Pool,
+}
+
+#[cfg(all(target_family = "wasm", mln_wasm_split))]
+impl FileSource for PMTilesInner {
+    fn load(&self, resource: &Resource, responder: Responder) {
+        let runner = Runner::new(Arc::clone(&self.state), resource.clone(), &responder);
+        self.pool.spawn(move || runner.start());
+    }
+
+    fn can_request(&self, resource: &Resource) -> bool {
+        accepts_url(&resource.url)
+    }
+
+    fn supports_cache_only(&self) -> bool {
+        self.state.file_source.supports_cache_only()
+    }
+}
+
+#[cfg(all(target_family = "wasm", mln_wasm_split))]
+struct CreateCall {
+    archives: Option<Arc<dyn FileSource>>,
+    decompressor: Option<Arc<dyn Decompressor>>,
+    pool: Option<Pool>,
+    out: Option<Arc<dyn FileSource>>,
+}
+
+#[cfg(all(target_family = "wasm", mln_wasm_split))]
+#[expect(unsafe_code, reason = "wasm-split export entry point for lazy PMTiles source construction")]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn __wasm_split_00pmtiles00_export_00000000000000000000000000000001(call: *mut std::ffi::c_void) {
+    // SAFETY: `create_pmtiles_inner` passes a valid stack-allocated `CreateCall`.
+    let call = unsafe { &mut *call.cast::<CreateCall>() };
+    if let (Some(archives), Some(decompressor), Some(pool)) =
+        (call.archives.take(), call.decompressor.take(), call.pool.take())
+    {
+        call.out = Some(Arc::new(PMTilesInner { state: Arc::new(State::new(archives, decompressor)), pool }));
+    }
+}
+
+#[cfg(all(target_family = "wasm", mln_wasm_split))]
+#[expect(unsafe_code, reason = "invokes the loaded wasm-split PMTiles constructor entry point")]
+fn create_pmtiles_inner(
+    archives: Arc<dyn FileSource>,
+    decompressor: Arc<dyn Decompressor>,
+    pool: Pool,
+) -> Option<Arc<dyn FileSource>> {
+    let mut call =
+        CreateCall { archives: Some(archives), decompressor: Some(decompressor), pool: Some(pool), out: None };
+    let ptr: *mut std::ffi::c_void = (&raw mut call).cast();
+    // SAFETY: caller only invokes this after `split::pmtiles::ensure_loaded` succeeds.
+    unsafe { crate::web::split::pmtiles::call_create(ptr) };
+    call.out
+}
+
+/// The `Pmtiles` file source: `pmtiles://` URLs of local or remote archives.
+///
+/// On split browser Wasm builds, `PMTilesInner` (along with the `pmtiles` and
+/// `bytes` crates and its LRU caches) lives in `split_pmtiles.wasm` and loads
+/// asynchronously on the first `pmtiles://` request.
+#[cfg(all(target_family = "wasm", mln_wasm_split))]
+pub(crate) struct PMTilesFileSource {
+    archives: Arc<dyn FileSource>,
+    decompressor: Arc<dyn Decompressor>,
+    pool: Pool,
+    inner: Arc<std::sync::OnceLock<Arc<dyn FileSource>>>,
+}
+
+#[cfg(all(target_family = "wasm", mln_wasm_split))]
+impl PMTilesFileSource {
+    /// A PMTiles file source that reads archives through `archives`, and
+    /// starts its requests on `pool`.
+    #[must_use]
+    pub(crate) fn new(archives: Arc<dyn FileSource>, pool: Pool) -> Self {
+        PMTilesFileSource {
+            archives,
+            decompressor: Arc::new(PlatformDecompressor),
+            pool,
+            inner: Arc::new(std::sync::OnceLock::new()),
+        }
+    }
+}
+
+#[cfg(all(target_family = "wasm", mln_wasm_split))]
+impl FileSource for PMTilesFileSource {
+    fn load(&self, resource: &Resource, responder: Responder) {
+        if let Some(inner) = self.inner.get() {
+            inner.load(resource, responder);
+            return;
+        }
+        if responder.is_cancelled() {
+            return;
+        }
+        let resource = resource.clone();
+        let archives = Arc::clone(&self.archives);
+        let decompressor = Arc::clone(&self.decompressor);
+        let pool = self.pool.clone();
+        let inner_slot = Arc::clone(&self.inner);
+        crate::web::split::pmtiles::ensure_loaded(Box::new(move |ok| {
+            if responder.is_cancelled() {
+                return;
+            }
+            if !ok {
+                send_answer(
+                    &responder,
+                    resource.loading_method == LoadingMethod::CacheOnly,
+                    err_response("PMTiles loader failed to load"),
+                );
+                return;
+            }
+            let inner = if let Some(existing) = inner_slot.get() {
+                Arc::clone(existing)
+            } else if let Some(created) = create_pmtiles_inner(archives, decompressor, pool) {
+                Arc::clone(inner_slot.get_or_init(|| created))
+            } else {
+                send_answer(
+                    &responder,
+                    resource.loading_method == LoadingMethod::CacheOnly,
+                    err_response("PMTiles loader failed to initialize"),
+                );
+                return;
+            };
+            inner.load(&resource, responder);
+        }));
+    }
+
+    fn can_request(&self, resource: &Resource) -> bool {
+        accepts_url(&resource.url)
+    }
+
+    fn supports_cache_only(&self) -> bool {
+        self.archives.supports_cache_only()
     }
 }
 

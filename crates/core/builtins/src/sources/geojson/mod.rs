@@ -13,6 +13,8 @@
 //! changes from the source's URL or the style.
 
 pub mod cluster;
+#[cfg(all(target_family = "wasm", mln_wasm_split))]
+mod split;
 pub mod tile;
 
 use std::sync::Arc;
@@ -55,6 +57,7 @@ impl SourceType for GeoJsonSource {
     /// The GeoJSON at the source's URL, or the GeoJSON the style gives,
     /// which the source indexes as it describes it.
     fn load(source: &SourceData<GeoJsonSourceType>) -> Load<Arc<dyn GeoJSONData>> {
+        preload_tiler();
         match &source.options.input {
             Some(GeoJsonInput::Url(url)) => Load::Fetch(Fetch::Source(url.clone())),
             Some(GeoJsonInput::Inline(_)) => Load::Describe,
@@ -71,11 +74,20 @@ impl SourceType for GeoJsonSource {
         data: Option<Data>,
         respond: Respond<Described<Arc<dyn GeoJSONData>>>,
     ) {
-        respond(match (data, &options.input) {
-            (Some(data), _) => Ok(build_geojson(&data, options, world)),
-            (None, Some(GeoJsonInput::Inline(inline))) => Ok(build_inline(inline, options, world)),
-            (None, _) => Err(Error::failed("unexpectedly empty GeoJSON")),
-        });
+        #[cfg(all(target_family = "wasm", mln_wasm_split))]
+        if !split::is_loaded() {
+            let options = options.clone();
+            let world = world.clone();
+            split::ensure_loaded(Box::new(move |ok| {
+                if !ok {
+                    respond(Err(Error::failed("GeoJSON tiling module failed to load")));
+                    return;
+                }
+                respond(describe_loaded(&options, &world, data));
+            }));
+            return;
+        }
+        respond(describe_loaded(options, world, data));
     }
 
     fn attribution(source: &SourceData<GeoJsonSourceType>) -> Option<String> {
@@ -332,6 +344,70 @@ pub fn create_geojson_data(geojson: GeoJson, options: &Arc<GeoJSONOptions>) -> R
     create_geojson_data_in(geojson, options, &WorldMapping::default())
 }
 
+pub(crate) fn is_tiler_loaded() -> bool {
+    #[cfg(all(target_family = "wasm", mln_wasm_split))]
+    {
+        split::is_loaded()
+    }
+    #[cfg(not(all(target_family = "wasm", mln_wasm_split)))]
+    {
+        true
+    }
+}
+
+pub(crate) fn preload_tiler() {
+    #[cfg(all(target_family = "wasm", mln_wasm_split))]
+    split::preload();
+}
+
+pub(crate) fn ensure_tiler_loaded(done: impl FnOnce(bool) + 'static) {
+    #[cfg(all(target_family = "wasm", mln_wasm_split))]
+    split::ensure_loaded(Box::new(done));
+    #[cfg(not(all(target_family = "wasm", mln_wasm_split)))]
+    done(true);
+}
+
+pub(crate) fn cut_tile(
+    features: &[Feature<f64>],
+    z: u8,
+    x: u32,
+    y: u32,
+    options: &tile::TileOptions,
+    wrap: bool,
+    clip: bool,
+) -> TileFeatures {
+    #[cfg(all(target_family = "wasm", mln_wasm_split))]
+    {
+        split::cut_tile(features, z, x, y, options, wrap, clip)
+    }
+    #[cfg(not(all(target_family = "wasm", mln_wasm_split)))]
+    {
+        tile::cut_tile(features, z, x, y, options, wrap, clip)
+    }
+}
+
+fn describe_loaded(
+    options: &GeoJsonSourceOptions,
+    world: &WorldMapping,
+    data: Option<Data>,
+) -> Described<Arc<dyn GeoJSONData>> {
+    match (data, &options.input) {
+        (Some(data), _) => Ok(build_geojson(&data, options, world)),
+        (None, Some(GeoJsonInput::Inline(inline))) => Ok(build_inline(inline, options, world)),
+        (None, _) => Err(Error::failed("unexpectedly empty GeoJSON")),
+    }
+}
+
+fn create_geojson_data_in_impl(
+    geojson: GeoJson,
+    options: &Arc<GeoJSONOptions>,
+    world: &WorldMapping,
+) -> Result<Arc<dyn GeoJSONData>, Error> {
+    let collection = geojson.is_feature_collection();
+    let features = SourceFeatures::new(geojson, options);
+    create(features, collection, options, world)
+}
+
 /// [`create_geojson_data`], tiled or clustered in the world square of
 /// `world`: in that of the map that draws a source
 /// ([`View::world`](mln_engine::camera::View::world)), the data draws
@@ -341,9 +417,14 @@ pub fn create_geojson_data_in(
     options: &Arc<GeoJSONOptions>,
     world: &WorldMapping,
 ) -> Result<Arc<dyn GeoJSONData>, Error> {
-    let collection = geojson.is_feature_collection();
-    let features = SourceFeatures::new(geojson, options);
-    create(features, collection, options, world)
+    #[cfg(all(target_family = "wasm", mln_wasm_split))]
+    {
+        split::create_geojson_data_in(geojson, options, world)
+    }
+    #[cfg(not(all(target_family = "wasm", mln_wasm_split)))]
+    {
+        create_geojson_data_in_impl(geojson, options, world)
+    }
 }
 
 /// The data of GeoJSON text `data`, built with `options`, or `None` when

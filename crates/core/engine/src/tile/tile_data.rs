@@ -114,7 +114,7 @@ impl TileData {
     }
 
     /// Whether decoding layers from this tile requires the MLT decoder.
-    #[cfg(feature = "mlt")]
+    #[cfg(all(feature = "mlt", target_family = "wasm", mln_wasm_split))]
     #[must_use]
     pub(crate) fn needs_mlt_decoder(&self) -> bool {
         match self {
